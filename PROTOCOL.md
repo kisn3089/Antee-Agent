@@ -1,0 +1,355 @@
+# Antee 프로토콜 설계
+
+- 작성: 2026-12-11
+- 상태: 초안 v0.1
+- 관련: `docs/DESIGN.md` §6(요약), ADR-006(JSON Schema 단일 원천), ADR-009(AG-UI 채택), ADR-010(상태 모델 = OSC 7501 의미 체계)
+
+이 문서는 앱 ↔ 커넥터, 커넥터 ↔ 에이전트, 커넥터 ↔ 센서 브리지 사이에 오가는 메시지를 정의한다. 핵심 결정은 두 가지다.
+
+1. **에이전트 대화·도구·사람 개입 이벤트는 AG-UI 표준을 그대로 쓴다.** 직접 이벤트 체계를 만들지 않는다.
+2. **"에이전트가 지금 어떤 상태인가"는 OSC 7501(Program Status Protocol)의 의미 체계로 통일한다.** 입력이 AG-UI든, 터미널 OSC 7501이든, Hermes 고유 이벤트든 하나의 상태 레코드 모델로 정규화하고, 아바타·알림·위젯·워치가 전부 이 모델만 본다.
+
+---
+
+## 1. 전체 구조
+
+```
+                   ┌──────────────────── 커넥터 (Go) ────────────────────┐
+[에이전트 입력]     │                                                      │      [앱]
+Hermes (OpenAI SSE)─┤▶ 어댑터 ─▶ AG-UI 이벤트 스트림 ──────────────────────┼─▶ 대화·도구·승인 UI
+Claude Agent SDK ───┤▶ (AG-UI 네이티브)        │                           │
+터미널 에이전트 ────┤▶ PTY 래퍼 ─▶ OSC 7501 파서 │                           │
+(Claude Code·Codex) │                  │        ▼                           │
+                    │                  └──▶ 상태 레코드 저장소 ─────────────┼─▶ 아바타·알림·위젯·워치
+                    │                       (OSC 7501 의미 체계)            │
+센서 브리지 ────────┤▶ sensor.event, 접근 로그 (Antee 확장)                  │
+                   └──────────────────────────────────────────────────────┘
+```
+
+- **AG-UI 스트림:** "무슨 말을 하고 무슨 도구를 쓰는가"를 세밀하게 전달 (대화 화면용)
+- **상태 레코드:** "지금 일하는 중인가, 나를 기다리는가, 끝났는가"를 요약 (아바타·알림·워치용)
+- **Antee 확장:** 센서, 파일, 기기 등록, 루틴처럼 AG-UI 범위 밖의 것
+
+## 2. 전송과 봉투
+
+- 전송: tailnet 위 WebSocket, JSON 텍스트 프레임. (AG-UI 스펙은 HTTP+SSE와 HTTP+Protobuf 바인딩을 정의하고 전송 방식은 자유롭다. Antee는 양방향이 필요하므로 WebSocket 위에 AG-UI 이벤트를 싣는다.)
+- 모든 프레임은 공통 봉투를 가진다.
+
+```json
+{
+  "v": 1,
+  "id": "b6f1…-uuid",
+  "ch": "agui",
+  "ts": "2026-12-11T14:41:00+09:00",
+  "agentId": "hermes",
+  "threadId": "t_123",
+  "runId": "r_456",
+  "body": { "type": "TEXT_MESSAGE_CONTENT", "messageId": "m_1", "delta": "안녕" }
+}
+```
+
+| 필드 | 설명 |
+|---|---|
+| `ch` | 채널. `agui`(AG-UI 이벤트 원형), `status`(상태 레코드), `a2ui`(A2UI 생성형 UI 메시지 원형, §6A), `antee`(Antee 확장) |
+| `body` | `ch=agui`면 AG-UI 이벤트, `ch=a2ui`면 A2UI v1.0 메시지를 **수정 없이** 그대로. 나머지는 각 채널 스키마 |
+| `id` | 앱→커넥터 프레임은 멱등 처리 키 |
+
+스키마 단일 원천(ADR-006): `proto/schema/`에 Antee 봉투·확장 스키마를 두고, AG-UI 1.0이 배포하는 JSON Schema를 `proto/vendor/ag-ui/`에 고정 버전으로 포함해 Go·Swift 타입을 함께 생성한다.
+
+## 3. AG-UI 채널 (`ch: "agui"`)
+
+### 3.1 채택 범위
+
+AG-UI 1.0은 안정화된 스펙과 JSON Schema를 제공한다. Antee가 쓰는 이벤트 계열:
+
+| AG-UI 계열 | 이벤트 | Antee에서의 쓰임 |
+|---|---|---|
+| 실행·단계 | `RUN_STARTED`, `RUN_FINISHED`, `RUN_ERROR`, `STEP_STARTED`, `STEP_FINISHED` | 작업 단위 경계. 상태 레코드 갱신의 주요 입력 |
+| 텍스트 | `TEXT_MESSAGE_START/CONTENT/END`, `TEXT_MESSAGE_CHUNK` | 스트리밍 대화, 아바타 `speaking` |
+| 도구 | `TOOL_CALL_START/ARGS/END/RESULT`, `TOOL_CALL_CHUNK` | 작업 로그, 말풍선의 "지금 하는 일" |
+| 상태 | `STATE_SNAPSHOT`, `STATE_DELTA`(JSON Patch), `MESSAGES_SNAPSHOT` | 재연결 시 화면 복원, 공유 상태 |
+| 추론 | `REASONING_*` | 아바타 `thinking`, "생각 중" 접힘 표시 (본문 표시는 설정에 따름) |
+| 활동 | `ACTIVITY_SNAPSHOT`, `ACTIVITY_DELTA` | 진행 카드(예: "파일 12개 중 7개 처리") |
+| 하위 에이전트 | `SUBAGENT_STARTED/FINISHED/ERROR` | 상태 레코드의 자식 레코드 (§4.4) |
+| 확장 | `CUSTOM`, `RAW` | 에이전트 고유 이벤트 전달 (예: Hermes 원본) |
+
+### 3.2 사람 개입 (승인)
+
+- AG-UI에서 실행은 `interrupt` 결과로 끝날 수 있고, 사용자가 승인·수정·거절하면 다음 실행이 재개된다.
+- Antee는 이 흐름을 승인 UI로 그대로 쓴다.
+  - interrupt로 끝난 실행 → 커넥터가 상태 레코드를 `blocked`(kind=`permission`/`question`/`auth`)로 갱신 → 앱 승인 화면 + 푸시
+  - 사용자 응답 → 커넥터가 AG-UI 재개 입력으로 에이전트에 전달
+- Hermes는 Runs API의 `approval`·`clarify` 엔드포인트로 사람 개입을 지원한다. 두 응답 모두 같은 권한 경로를 쓰며 `execution_generation`으로 오래된 응답을 막는다(§3.3 확정 사항).
+- 에이전트가 interrupt를 지원하지 않으면 커넥터 정책(도구 이름·인자 기반)으로 승인을 끼워 넣는다. DESIGN.md §14 열린 질문 3.
+
+### 3.3 어댑터별 매핑
+
+| 에이전트 | 원본 | 변환 |
+|---|---|---|
+| Hermes (1차: Runs API) | `POST /v1/runs` + `GET /v1/runs/{id}/events` 스트림(`tool.started`·`tool.completed` 등), `approval`·`clarify`·`stop` 엔드포인트 | 실행 → `RUN_STARTED/FINISHED`, 도구 → `TOOL_CALL_START/END`, approval 대기 → 상태 레코드 `blocked(permission)`, clarify 대기(`pending_controls[kind=clarify]`) → `blocked(question)`, 사용자 응답 → 해당 엔드포인트 호출, 취소 → `stop`. 필드 구조는 아래 확정 사항 |
+| Hermes (대비책: Chat Completions) | OpenAI 호환 SSE(`chat.completion.chunk`) + `hermes.tool.progress` | chunk → `TEXT_MESSAGE_*`, tool progress → `TOOL_CALL_START`/`TOOL_CALL_END` + 원본은 `CUSTOM(name="hermes.tool.progress")`로 보존. 요청 시작/종료 → `RUN_STARTED`/`RUN_FINISHED` |
+| Claude Agent SDK | AG-UI 공식 통합이 존재 | 거의 그대로 통과 (후순위 어댑터) |
+| 터미널 에이전트 (Claude Code, Codex 등) | PTY 출력 + OSC 7501 | AG-UI 텍스트 스트림은 만들지 않는다(화면 출력은 터미널 영역). 상태 레코드만 생성 (§5) |
+| 일반 OpenAI 호환 | SSE | Hermes와 같되 tool progress 없음 |
+
+**주의:** Hermes 이벤트 필드 구조는 실제 응답을 `connector/adapters/hermes/testdata/`에 캡처한 뒤 매핑한다. 현재 캡처 원본은 맥미니 `/Users/Shared/antee-workspace/fixtures/`에 있다(`capture-hermes.sh`로 재생성).
+
+#### Hermes Runs API 확정 사항 (2026-12-15 캡처 + 설치된 Hermes 소스 기준)
+
+출처 표기: **[캡처]** 실제 응답으로 확인, **[소스]** `gateway/platforms/api_server_runs.py`·`api_server_authority_runs.py`를 읽고 확인(응답은 아직 캡처하지 않음).
+
+- **이벤트 스트림** `GET /v1/runs/{id}/events` **[캡처]**: SSE의 `data:` JSON 안 `event` 필드로 종류를 구분한다. 모든 이벤트에 `run_id`·`timestamp`·`seq`가 있다.
+  - `tool.started` {tool, tool_call_id, preview} / `tool.completed` {tool, tool_call_id, duration, error}
+  - `message.delta`, `run.completed` {output, usage, completed, partial, interrupted}, `run.cancelled` {interrupted, turn_exit_reason}
+  - `approval.request`, `approval.settled` (아래)
+- **실행 상태** `GET /v1/runs/{id}` **[캡처]**: `status`(queued·running·waiting_for_approval·completed·failed·cancelled), `pending_controls`, `execution_generation`, `admission_id`, `session_id`, `output`, `usage`.
+- **세션** **[캡처]**: `session_id`는 라벨이 아니라 대화 맥락이다. 같은 값이면 이전 대화를 기억하고, 다르면 격리된다. `execution_generation`은 세션 안에서 실행이 시작될 때마다 1씩 증가한다.
+- **승인** **[캡처]**
+  - `approval.request` {prompt_id, execution_generation, command(가려짐), description(걸린 위험 규칙), choices: [once, deny, session, always]}
+  - `POST /v1/runs/{id}/approval` 본문 키는 정확히 `{request_id(=prompt_id), execution_generation, choice}`. 키가 하나라도 다르면 `400 invalid_params`.
+  - 성공: `200 {run_id, status:"resolved", prompt_id}` → `approval.settled` {prompt_id, execution_generation}. `approval.responded` 이벤트는 없다. 300초 타임아웃도 `settled`로 정리된다.
+  - **[소스]** generation 불일치는 `409 stale_generation`, 대기 중이 아닌 prompt는 `409 approval_not_pending`.
+- **되묻기(clarify)**
+  - **[소스]** 모델이 `clarify` 도구를 호출할 때만 생긴다. 질문은 1~5개, 질문당 보기 최대 4개 + 자유 입력.
+  - **[소스]** 대기 중인 질문은 `pending_controls[kind="clarify"]`와 run 이벤트 스트림에 나온다. **`status`는 `running` 그대로다**(approval만 `waiting_for_approval`로 바뀜). 커넥터는 status가 아니라 `pending_controls`로 대기를 판단한다.
+  - **[소스]** `POST /v1/runs/{id}/clarify` 본문 키는 정확히 `{request_id, execution_generation, answer}`. 대기 기본값 90초(`clarify_timeout`), 넘기면 "응답 없음"으로 실행이 계속된다.
+  - **[캡처]** 기본 설정의 API 세션에서는 모델에게 clarify 도구가 주어지지 않는다. 모델은 질문을 텍스트로 쓰고 `run.completed`로 끝낸다. 이 경우 답은 같은 `session_id`의 새 run으로 보낸다.
+  - 미확정: 스트림 이벤트 이름, `answer` 값 형식(문자열/질문별 객체). clarify를 켠 뒤 캡처해 확정한다.
+- **중단** **[캡처]**: `POST /v1/runs/{id}/stop` → `{run_id, status:"stopping", admission_id}` → `run.cancelled` {completed:false, interrupted:true, turn_exit_reason:"interrupted_by_user"} → 최종 status `cancelled`. 실행 중이던 도구는 `tool.completed {error:true}`로 끝난다.
+- **Responses API** **[캡처]**: `previous_response_id`와 `conversation`(문자열 id) 모두 맥락을 이어간다. 단, 응답 객체의 두 필드는 항상 `null`로 돌아오므로 커넥터가 직접 기록한다. 스트림 이벤트는 OpenAI 표준(`response.created` → `output_item.added` → `output_text.delta`… → `output_text.done` → `output_item.done` → `response.completed`).
+
+**상태 레코드 매핑:** `approval.request` → `blocked(kind=permission)`, clarify 대기 → `blocked(kind=question)`, `approval.settled`/clarify 해소 → `working` 복귀, `run.completed` → `done`, `run.cancelled` → `idle`, `failed` → `error`.
+
+### 3.4 SDK
+
+- AG-UI 공식 SDK는 TypeScript·Python·.NET이고, Swift·Go는 커뮤니티 SDK다.
+- Antee는 커뮤니티 SDK에 의존하지 않고 **AG-UI JSON Schema에서 Go·Swift 타입을 직접 생성**한다. 필요하면 커뮤니티 SDK 코드는 참고만 한다.
+
+## 4. 상태 레코드 (`ch: "status"`) — OSC 7501 의미 체계
+
+### 4.1 왜 OSC 7501인가
+
+- OSC 7501(Program Status Protocol)은 Ghostty 메인테이너가 만든 범용 터미널 프로토콜로, 프로그램이 터미널에 "대기 / 작업 중 / 사용자 대기 / 완료 / 실패와 그 이유"를 알리는 표준이다. Rex가 구현하고 있다.
+- 상태 종류, 사용자 대기의 세부 종류(권한·질문·인증), 진행률, 계층 id, 그리고 **언제 상태가 사라지는가**(수명 규칙)까지 정의돼 있다. 에이전트 상태를 사용자에게 보여주는 데 필요한 것이 이미 정리돼 있으므로, 자체 상태 체계(`agent.status`)를 만들지 않고 이 의미 체계를 따른다.
+- 스펙 원칙도 Antee 철학과 같다. **프로토콜은 상태만 전달하고, 표현은 받는 쪽이 정한다.** Antee에서는 아바타·알림·워치가 표현을 맡는다.
+- 기준 버전: Program Status Protocol revision 0.4 (2026-10-10).
+
+### 4.2 상태 값
+
+| state | 의미 (스펙) | 수명 (스펙) | Antee 표현 |
+|---|---|---|---|
+| `idle` | 쉬는 중, 다음 지시 대기 | 교체·삭제될 때까지 | 아바타 숨쉬기 |
+| `working` | 실행 중, `progress` 선택 | 교체·삭제·프로세스 종료·다음 셸 프롬프트까지 | 작업 모션 + 진행률 링 |
+| `blocked` | 사용자가 행동해야 진행 가능. `kind`·`msg` 사용 | `working`과 같음 | 손 들기 + 배지 + 푸시 |
+| `done` | 끝났고 **사용자가 아직 결과를 안 봄** | 프로세스 종료·셸 프롬프트에도 유지 | "결과 있어요" 배지. 사용자가 열람하면 `idle`로 |
+| `error` | 실패하고 멈춤 | `done`과 같음 | 난처한 표정 + 오류 요약 |
+| `clear` | 상태가 아님. 해당 레코드와 자식 삭제 | — | 표시 제거 |
+
+`blocked`의 `kind`:
+
+| kind | 의미 | Antee 동작 |
+|---|---|---|
+| `permission` | 권한 승인 필요 | 승인 UI [허락/거절], 워치 승인 가능 |
+| `question` | 사용자 답변 필요 | 답변 입력 UI, 음성 답변 |
+| `auth` | 인증 필요 (로그인, 비밀번호 등) | "맥미니에서 직접 처리해 주세요" 안내 (자격증명은 원격으로 받지 않음) |
+
+### 4.3 Antee 레코드 스키마
+
+OSC 7501의 키를 그대로 쓰고, Antee에 필요한 필드만 덧붙인다.
+
+```json
+{
+  "agentId": "hermes",
+  "id": "deploy/us-east",
+  "state": "blocked",
+  "kind": "permission",
+  "progress": 40,
+  "app": "hermes",
+  "title": "us-east 배포",
+  "msg": "프로덕션 DB 마이그레이션을 실행해도 될까요?",
+  "source": "agui",
+  "updatedAt": "2026-12-11T14:41:03+09:00",
+  "seenAt": null,
+  "approvalId": "ap_789"
+}
+```
+
+| 필드 | 출처 | 설명 |
+|---|---|---|
+| `id`, `state`, `kind`, `progress`, `app`, `title`, `msg` | OSC 7501 | 의미·제약 동일. 단, Antee 내부에서는 `msg`·`title`을 base64가 아닌 UTF-8 문자열로 저장 |
+| `agentId` | Antee | 어느 에이전트(어느 커넥터 세션)의 레코드인지 |
+| `source` | Antee | `agui` / `osc7501` / `hermes` / `connector` |
+| `seenAt` | Antee | `done`·`error`를 사용자가 확인한 시각. 확인하면 `idle`로 전환 |
+| `approvalId` | Antee | `blocked(permission)`일 때 연결된 승인 요청 |
+
+규칙 (스펙 준수):
+- 레코드는 id당 하나. 갱신은 **전체 교체**다(부분 갱신 없음). 키를 매번 반복한다.
+- 알 수 없는 state가 오면 그 보고 전체를 무시한다.
+- `progress`가 없으면 진행률 미정(스피너)이다.
+- 에이전트당 레코드 상한 256개, 초과 시 가장 오래 갱신되지 않은 레코드부터 제거한다.
+
+### 4.4 계층 (id 경로)
+
+- `/`로 부모·자식을 표현한다(최대 8단계, 128바이트). 부모가 없어도 자식이 존재할 수 있다.
+- 루트(id 없음) = 에이전트 전체 상태. 자식 = 하위 작업·하위 에이전트.
+- 매핑:
+  - AG-UI `SUBAGENT_STARTED` → 자식 레코드 `sub/<subagentId>` `working`
+  - AG-UI `STEP_STARTED` → 자식 레코드 `step/<stepName>` (설정으로 표시 여부 선택)
+  - 터미널 에이전트의 OSC 7501 자식 레코드 → 그대로
+- UI: 아바타는 **루트 레코드**를 표현하고, 상세 화면에서 자식 트리를 펼쳐 보여준다. 자식 중 하나라도 `blocked`이면 루트에 배지를 단다.
+
+### 4.5 입력별 정규화 규칙
+
+| 입력 | 레코드 변환 |
+|---|---|
+| AG-UI `RUN_STARTED` | 루트 `working` |
+| AG-UI `TEXT_MESSAGE_*` 진행 중 | 루트 `working` 유지 (아바타는 별도로 `speaking` 표현) |
+| AG-UI `TOOL_CALL_START` | 루트 `working`, `msg`에 도구 요약 |
+| AG-UI `ACTIVITY_*`에 진행률 정보 | `progress` 반영 |
+| AG-UI `RUN_FINISHED` (정상) | 루트 `done` (사용자 미확인) |
+| AG-UI `RUN_FINISHED` (interrupt) | 루트 `blocked` + `kind` |
+| AG-UI `RUN_ERROR` | 루트 `error` |
+| Hermes `hermes.tool.progress` | 루트 `working`, `msg`=도구 이름·요약 |
+| 터미널 OSC 7501 | 파싱 후 그대로 (§5) |
+| 커넥터가 에이전트와 연결 끊김 | 루트 `error`(msg="에이전트 응답 없음"), 앱 연결 끊김은 앱이 로컬에서 `offline` 표현 |
+| 사용자가 실행을 중단 | 루트 `idle` (스펙: 사용자 인터럽트 시 idle 보고) |
+| `antee_ui.show(mode=ask)` | 루트(또는 해당 하위 작업) `blocked(kind=question)`, `msg`=surface `title` (`docs/GENERATIVE-UI.md` §3.3) |
+| `ask` surface에 action 수신 또는 만료 | `working` |
+
+### 4.6 아바타 표현 상태와의 관계
+
+상태 레코드는 **에이전트의 상태**이고, 아바타에는 **표현 상태**가 몇 개 더 있다. 앱이 둘을 합성한다.
+
+| 아바타 표현 | 결정 근거 |
+|---|---|
+| idle / working / blocked / done / error | 루트 상태 레코드 |
+| thinking | AG-UI `REASONING_*` 진행 중 (레코드는 working) |
+| speaking | TTS 재생 중 또는 `TEXT_MESSAGE_CONTENT` 수신 중 (레코드는 working) |
+| offline | 앱이 커넥터에 연결하지 못함 (레코드와 무관, 앱 로컬 판단) |
+
+### 4.7 프레임 예시
+
+```json
+{
+  "v": 1, "id": "…", "ch": "status", "ts": "2026-12-11T14:41:03+09:00",
+  "agentId": "hermes",
+  "body": {
+    "op": "upsert",
+    "record": { "id": null, "state": "working", "progress": 65, "app": "hermes", "msg": "PR 리뷰 코멘트 정리 중" }
+  }
+}
+```
+
+- `op`: `upsert` / `clear` / `snapshot`(재연결 시 전체 레코드 목록)
+- 앱은 재연결 시 `snapshot`으로 전체 상태를 복원한다.
+
+### 4.8 상태 변화와 푸시
+
+- 스펙은 터미널이 레코드가 바뀔 때 알림을 보내도 되고, 알림 같은 외부 효과는 빈도를 제한해야 한다고 정한다. Antee 푸시 규칙:
+
+| 전환 | 푸시 | 비고 |
+|---|---|---|
+| → `blocked` | 즉시 (승인 버튼 포함) | 워치로 미러링 |
+| → `done` | 설정에 따라 (기본: 5분 이상 걸린 작업만) | |
+| → `error` | 즉시 | |
+| → `working`, `idle` | 없음 | 위젯·Live Activity만 갱신 |
+
+- 같은 레코드의 푸시는 최소 간격(기본 30초)을 둔다.
+- 알림에는 출처(어느 커넥터·어느 에이전트)를 표시한다.
+
+## 5. 터미널 에이전트와 OSC 7501 수신
+
+### 5.1 목적
+
+Claude Code·Codex처럼 **터미널에서 도는 에이전트**도 Antee 아바타와 알림으로 보이게 한다. 이런 에이전트는 AG-UI를 말하지 않지만 OSC 7501을 보고할 수 있다(스펙 발표 시점에 Terraform, Claude 등에서 프로토타입이 나왔다고 알려짐. 실제 지원 범위는 실측 필요).
+
+### 5.2 방식 A: Antee PTY 래퍼 (기본)
+
+- `antee run -- claude` 처럼 커넥터가 PTY를 열고 그 안에서 에이전트를 실행한다. 사용자는 터미널에서 평소처럼 쓴다.
+- 래퍼는 출력 스트림에서 `ESC ] 7501 ; … ST`를 찾아 파싱해 상태 레코드로 만든다. 터미널 표시용 출력은 그대로 통과시킨다.
+- **기능 질의 응답:** 프로그램이 `ESC ] 7501 ; ? ST`를 보내면, 래퍼는 지원 터미널처럼 `?`(그리고 `states=`·`kinds=` 목록)로 응답한다. 상위 터미널(Rex, Ghostty 등)도 지원한다면 원본 시퀀스를 그대로 전달해 양쪽 모두 상태를 받게 한다.
+- OSC 133(셸 통합)의 프롬프트 시작(`133;A`)을 감지하면 스펙대로 `working`·`blocked` 레코드를 제거한다. 프로세스 종료 시에도 제거하고, `done`·`error`는 유지한다.
+- 같은 PTY에 OSC 9;4(진행률)만 오는 프로그램은 루트 레코드로 매핑하되, OSC 7501을 한 번이라도 받으면 매핑을 멈춘다(스펙 권고).
+
+### 5.3 방식 B: Rex 연동 (선택)
+
+- 사용자가 에이전트를 Rex에서 돌리는 경우, Rex 서버가 이미 OSC 7501 레코드를 저장하고 Lua 이벤트(`program_status`)를 발생시키는 것으로 알려져 있다.
+- Rex 설정(Lua)에서 이 이벤트를 커넥터의 로컬 엔드포인트로 전달하면, PTY 래퍼 없이 Rex 세션의 에이전트 상태를 Antee로 가져올 수 있다.
+- Rex의 Lua 이벤트 형식과 외부 전송 가능 여부는 실측이 필요하다.
+
+### 5.4 파서 보안 규칙 (스펙 준수)
+
+- 시퀀스 전체 4096바이트 초과, base64 오류, 디코딩된 `msg`·`title`에 제어 문자가 있으면 **보고 전체를 버린다.**
+- 키는 `[a-z]+`, 값은 `[A-Za-z0-9_.,+/=-]*`만 허용. 잘못된 쌍은 건너뛰고, 모르는 키는 무시, 중복 키는 마지막 값.
+- `msg`·`title`은 **절대 마크업으로 해석하지 않는다.** bidi 오버라이드·보이지 않는 서식 문자는 무력화한 뒤 표시한다.
+- 터미널(래퍼)은 기능 질의 응답 외에는 프로그램에 아무 데이터도 돌려주지 않는다.
+- 파서는 퍼징 테스트를 포함한다.
+
+### 5.5 Antee가 OSC 7501을 "보내는" 경우
+
+- 커넥터 자체 CLI(`antee` 명령)도 긴 작업(예: 사진 인덱싱, 메시지 백필)에서 OSC 7501을 보고해, 사용자가 Rex·Ghostty에서 커넥터 작업 상태를 볼 수 있게 한다. 우선순위 낮음.
+
+## 6. Antee 확장 채널 (`ch: "antee"`)
+
+AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
+
+| 방향 | type | 설명 |
+|---|---|---|
+| 앱→커넥터 | `hello` | 앱 버전, 기기 id, 지원 기능(지원 AG-UI 버전, 상태 프로토콜 버전, A2UI 버전과 `a2uiRendererCapabilities.supportedCatalogIds`) |
+| 커넥터→앱 | `welcome` | 커넥터 버전, 에이전트 목록, 서버 시각, 지원 기능 |
+| 앱→커넥터 | `device.register` | APNs 토큰 + 기기 공개키 |
+| 앱→커넥터 | `run.start` | 사용자 메시지로 실행 시작 (AG-UI RunAgentInput 형식을 body에 포함) |
+| 앱→커넥터 | `run.resume` | interrupt 응답(승인·수정·거절)으로 재개 |
+| 앱→커넥터 | `run.cancel` | 실행 중단 |
+| 앱→커넥터 | `status.seen` | `done`·`error` 레코드 확인 처리 |
+| 앱→커넥터 | `routine.run` | 루틴 실행 |
+| 앱→커넥터 | `sensor.event` | 센서 이벤트 (`docs/SENSORS.md` §9) |
+| 앱→커넥터 | `file.list` / `file.read` | 공유 작업 폴더 파일 |
+| 커넥터→앱 | `file.chunk` | 파일 데이터 조각 |
+| 커넥터→앱 | `access.log` | 접근 로그 항목 (`docs/SENSORS.md` §11) |
+| 커넥터→앱 | `registry.snapshot` | 센서 레지스트리·Antee 폴더 단축어 목록 |
+| 커넥터→앱 | `surface.closed` | 생성형 UI surface가 응답·만료·닫힘으로 읽기 전용이 됨 (`surfaceId`, `reason`, `answeredBy`) |
+| 양방향 | `error` | 코드, 메시지, 원 요청 id |
+
+승인 요청은 별도 메시지가 아니라 **상태 레코드 `blocked(kind=permission)` + `approvalId`**로 표현하고, 응답은 `run.resume`(AG-UI interrupt를 지원하는 에이전트) 또는 `approval.respond`(커넥터 정책 승인, 파일 복사 승인 등)로 보낸다.
+
+| 방향 | type | 설명 |
+|---|---|---|
+| 앱→커넥터 | `approval.respond` | 커넥터 정책 승인 응답 (approvalId, 결정, 기기) |
+
+## 6A. 생성형 UI 채널 (`ch: "a2ui"`)
+
+- `body`는 A2UI v1.0 메시지 원형이다. 전체 설계: `docs/GENERATIVE-UI.md`.
+- 커넥터→앱: `createSurface`, `updateComponents`, `updateDataModel`, `deleteSurface`. 봉투의 `threadId`·`runId`로 대화 타임라인 위치를 정한다. Antee 전용 값(`mode`, `title`, `fallbackText`, `expiresAt`)은 `createSurface.metadata.extensions.antee`에 싣는다.
+- 앱→커넥터: `action`. 유실 금지 규칙(오프라인 큐, 봉투 `id` 멱등)을 따른다. 커넥터는 `context` 값을 surface 선언과 대조해 다시 검증하고, surface당 첫 응답만 채택한다.
+- v1에서는 A2UI 함수 호출 메시지(`callRendererFunction`, `callAgentFunction` 등)를 쓰지 않는다. 받으면 `error`로 거절한다.
+- 스키마: A2UI JSON Schema는 `proto/vendor/a2ui/`(고정 버전), Antee 카탈로그는 `proto/catalogs/`.
+- AG-UI 이벤트 안에 A2UI를 싣는 공식 방식이 확인되면 이 채널을 유지할지 다시 판단한다(`docs/GENERATIVE-UI.md` §11).
+
+## 7. 커넥터 ↔ 센서 브리지
+
+- 전송: 공유 작업 폴더의 Unix 도메인 소켓, 줄 단위 JSON(JSON Lines) 요청/응답 + 브리지 발신 이벤트.
+- 요청 종류: `messages.query`, `messages.watch`, `reminders.query`, `calendar.query`, `photos.query`, `shortcuts.list`, `shortcuts.run`, `files.copy`(승인 토큰 필수).
+- 브리지 발신: `sensor.event`, `access.log`, `bridge.status`(로그인 세션 상태).
+- 스키마는 `proto/schema/bridge/`에 둔다.
+
+## 8. 버전 관리
+
+- 봉투 `v`: Antee 프로토콜 버전.
+- `hello`/`welcome`에서 교환: `agui` 버전(예: `1.0`), `status` 의미 체계 버전(예: `osc7501-0.4`), `a2ui` 버전(예: `1.0`)과 지원 카탈로그 id.
+- AG-UI·OSC 7501 스펙이 바뀌면 `proto/vendor/`의 고정 버전을 올리고, 변경 사항을 이 문서에 기록한다.
+
+## 9. 테스트
+
+- AG-UI: 어댑터별로 원본 캡처(`testdata/`) → AG-UI 이벤트 기대값 비교(골든 테스트).
+- 상태 레코드: §4.5 정규화 표를 테이블 기반 테스트로 구현.
+- OSC 7501 파서: 스펙 예시(brew, 다중 리전 배포) + 경계값(4096바이트, 8단계 id, 잘못된 base64, 제어 문자) + 퍼징.
+- 수명 규칙: 프로세스 종료·OSC 133 A 수신 시 `working`·`blocked` 제거, `done`·`error` 유지.
+- A2UI: 카탈로그 검증기·바인딩·action 멱등 테스트와 디코더 퍼징 (`docs/GENERATIVE-UI.md` §9).
+
+## 10. 참고
+
+- AG-UI: https://github.com/ag-ui-protocol/ag-ui (1.0, JSON Schema, 이벤트 8계열)
+- A2UI v1.0: https://a2ui.org/specification/v1.0-a2ui/
+- Program Status Protocol (OSC 7501) rev 0.4: https://www.superlogical.com/rex/docs/build/program-status
+- Mitchell Hashimoto, "A Terminal Protocol for Program Status (OSC 7501)" (mitchellh.com)

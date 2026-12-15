@@ -1,0 +1,558 @@
+# Antee 설계 문서
+
+- 작성: 2026-12-11
+- 상태: 초안 v0.6 (P0 착수 전) — v0.2: 앱 이름 Antee 확정 / v0.3: 센서·데이터 소스 문서(SENSORS.md) 분리, 접근 로그 추가 / v0.4: 두 계정 구조, 센서 브리지(Swift, ADR-008), 공유 작업 폴더, 권한 단계, P3.5 추가 / v0.5: 프로토콜 문서(PROTOCOL.md) 분리, AG-UI 채택(ADR-009), 상태 레코드 = OSC 7501 의미 체계(ADR-010), 아바타 상태 재정의 / v0.6: 권한 문서(PERMISSIONS.md), JSON 매니페스트 기반 설정(ADR-011), 메일 Mail 앱 경유(ADR-012), 에이전트 네트워크 권한 / v0.7: 생성형 UI 문서(GENERATIVE-UI.md), A2UI v1.0 채택(ADR-013), Apple 카탈로그
+- 독자: 개발자 본인 + Claude Code. 기능을 추가하거나 구조를 바꿀 때 이 문서의 원칙(§2)과 결정 기록(§12)을 먼저 확인한다.
+
+---
+
+## 목차
+
+1. 배경과 문제
+2. 제품 철학
+3. 타깃 사용자
+4. 시스템 아키텍처
+5. 구성 요소별 책임
+6. 프로토콜
+7. 보안 모델
+8. 핵심 기능 설계 (대화 · 아바타 · 파일 · 알림/승인 · 루틴/단축어 · 워치 · 생성형 UI)
+9. 저장소 구조
+10. 로드맵과 완료 기준
+11. 하지 않을 것 (Non-goals)
+12. 결정 기록 (ADR)
+13. 용어집
+14. 열린 질문
+15. 참고 자료
+
+---
+
+## 1. 배경과 문제
+
+맥미니 같은 로컬 머신에 Hermes Agent, Claude Code 같은 에이전트를 상시 띄워 두는 사람들이 늘고 있다. 이들은 보통 Slack·Telegram 봇으로 알림을 받고 지시를 내린다. 이 방식의 문제는 다음과 같다.
+
+- **보이지 않는다.** 에이전트가 지금 일하는 중인지, 멈췄는지, 무엇을 하는지 알기 어렵다. Meta Muse 리뷰에서도 에이전트가 오래 조용해지면 작동 여부를 알 수 없다는 불만이 나왔다.
+- **텍스트뿐이다.** 결과 파일을 보려면 다시 컴퓨터를 열어야 한다.
+- **맥락이 없다.** 메신저는 사용자가 어디에 있는지, 언제인지 같은 상황을 에이전트에 전달하지 못한다.
+- **승인 흐름이 불편하다.** 위험한 작업 승인이 일반 메시지와 섞인다.
+
+Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었지만, 에이전트가 **그 회사의 클라우드**에서 돈다. 이 앱은 같은 경험을 **사용자 소유 하드웨어 위의 에이전트**에 제공한다.
+
+## 2. 제품 철학
+
+### 2.1 세 가지 원칙
+
+1. **두뇌는 맥미니.** 판단·기억·작업 실행은 맥미니의 에이전트가 한다. 맥미니는 브라우저·computer use·CLI·MCP를 갖춘 컴퓨터 한 대이므로, Muse의 클라우드 VM에 해당하는 능력을 사용자 소유 하드웨어에서 갖는다.
+2. **앱은 엣지 단말.** 앱의 역할은 감각(입력) · 표현(출력) · 승인(사람의 확인) 세 가지로 한정한다.
+3. **OS가 더 잘하는 일은 OS에 맡긴다.** 위치·시간·Siri·NFC·집중 모드 등 트리거는 iOS 단축어 + App Intents에 위임한다. 앱은 단축어가 조합할 수 있는 "부품"(인텐트)만 제공한다.
+
+### 2.2 파생 규칙
+
+| 규칙 | 이유 |
+|---|---|
+| 앱에 비즈니스 로직 금지. 진실의 원천은 커넥터 | iPhone·iPad·Mac·Watch가 항상 같은 상태를 보여야 함. 새 단말(Android, CarPlay) 추가 비용 최소화 |
+| 센서 이벤트 유실 금지 (오프라인 큐 + 멱등 id) | 맥미니가 꺼져 있거나 tailnet이 끊겨도 트리거가 사라지면 안 됨 |
+| 메시지 중계 서버 없음. tailnet 직결 | 운영 비용 0, 프라이버시. 타깃 사용자는 Tailscale을 이미 씀 |
+| 푸시 게이트웨이만 예외, 암호문만 전달 | 앱이 꺼져 있을 때 깨울 수 있는 건 APNs뿐이고, APNs 키는 개발자 소유라 사용자 머신에 배포할 수 없음 |
+| 되돌릴 수 없는 작업은 승인 필수 | 사용자 신뢰, App Store 심사 |
+| 단말은 얇게 | "멀티"를 서버 쪽(여러 커넥터)뿐 아니라 단말 쪽으로도 확장 가능하게 |
+
+### 2.3 포지셔닝
+
+| | Meta Muse · Pickle | Antee |
+|---|---|---|
+| 두뇌 | 회사 클라우드 | 사용자의 맥미니(또는 사용자 서버) |
+| 작업 수단 | 회사가 만든 연동 | 컴퓨터 전체 (브라우저, CLI, MCP, computer use) |
+| 폰의 역할 | 대화 창구 | 대화 창구 + 센서(위치·시간·Siri) + 승인 단말 |
+| 모델 | 회사 모델 고정 | 사용자가 선택 (에이전트가 모델 비종속) |
+
+## 3. 타깃 사용자
+
+- 맥미니·홈서버·VPS에 에이전트를 상시 구동하는 AI 얼리어답터.
+- Tailscale을 이미 쓰거나 설치에 거부감이 없다.
+- 단축어 자동화를 직접 조합하는 데 익숙하거나 즐긴다.
+- "일반인 대상 원클릭 설정"은 1차 목표가 아니다. 설정 난이도보다 **가시성과 통제감**을 우선한다.
+
+## 4. 시스템 아키텍처
+
+```
+┌──────────────────────── Apple 기기 (엣지 단말) ────────────────────────┐
+│  iPhone / iPad / Mac / Watch  ─ SwiftUI 앱                              │
+│   - 대화, 아바타, 파일 뷰어, 승인 UI                                    │
+│   - App Intents  ◀── iOS 단축어 (위치·시간·Siri 트리거)                 │
+│   - Notification Service Extension (알림 복호화)                        │
+│   - 오프라인 이벤트 큐                                                  │
+└───────────────┬──────────────────────────────────▲──────────────────────┘
+                │ ① tailnet 직결 WebSocket          │ ② APNs (앱이 꺼져 있을 때)
+                │   (앱이 켜져 있을 때)              │
+                │                          ┌───────┴────────┐
+                │                          │ push-gateway    │  Cloudflare Worker
+                │                          │ APNs 키 보관    │  암호문만 전달
+                │                          └───────▲────────┘
+                ▼                                  │ HTTPS (암호화된 payload)
+┌──────────────────────── 맥미니 (두뇌) ─────────────┴──────────────────────┐
+│ [에이전트 계정]                                                          │
+│  connector (Go, tsnet 노드)                                              │
+│   - WebSocket API / 인증(tailnet 신원)                                   │
+│   - 세션·루틴·이벤트·권한 정책·레지스트리 저장 (SQLite)                  │
+│   - 파일 접근 (공유 작업 폴더, 읽기 전용 기본)                           │
+│   - 어댑터 ─┬─ Hermes  → http://127.0.0.1:8642 (OpenAI 호환 API)         │
+│             ├─ Claude Code (Agent SDK, 후순위)                           │
+│             └─ 일반 OpenAI 호환 엔드포인트                               │
+│        ▲ 로컬 소켓 (정해진 요청만)          ▲                            │
+│        ▼                                    │ /Users/Shared/antee-workspace│
+│ [본인 계정 · iCloud 로그인]                 ▼  (공유 작업 폴더)          │
+│  Antee.app (메뉴바) + 센서 브리지 (Swift)                                │
+│   - 메시지 실시간 감시, EventKit, 사진 조회, shortcuts 실행              │
+│   - 승인 후 파일 복사, 접근 로그                                         │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+- **두 계정 구조:** 에이전트는 별도 macOS 계정에서 격리 실행하고, 사용자 데이터 접근은 본인 계정의 센서 브리지를 통해서만 한다. 상세: §5.4, `docs/SENSORS.md` §3.
+
+- **연결 ①:** 앱이 포그라운드일 때. iOS 기기는 시스템 Tailscale 앱(VPN)으로 tailnet에 참가한 상태를 전제한다(MVP). 앱이 Tailscale을 내장하는 방식은 후순위.
+- **연결 ②:** 앱이 백그라운드·종료 상태일 때. 커넥터가 알림 내용을 기기 공개키로 암호화해 게이트웨이에 보내고, 게이트웨이는 APNs로 전달만 한다.
+- **멀티 서버:** 커넥터는 머신마다 하나씩 설치한다. 앱은 여러 커넥터를 등록해 각 커넥터의 에이전트들을 "에이전트 카드"로 나열한다.
+
+## 5. 구성 요소별 책임
+
+### 5.1 connector (Go)
+
+책임:
+- tsnet으로 tailnet에 노드로 참가 (`hostname` 예: `agent-macmini`). 별도 tailscaled 없이 동작.
+- WebSocket 엔드포인트 제공. 연결 시 `tsnet.LocalClient().WhoIs()`로 상대의 tailnet 사용자/태그를 확인하고 설정의 허용 목록과 대조.
+- 에이전트 어댑터 관리, 세션 생성·스트리밍 중계.
+- 루틴 정의 저장·실행, 실행 기록 보관.
+- 파일 목록/읽기 (허용 폴더만).
+- 승인 요청 생성·대기·타임아웃 처리.
+- 푸시 발송: 등록된 기기 토큰·공개키로 알림 payload 암호화 후 게이트웨이 호출.
+- 상태 보관: SQLite (세션, 메시지, 루틴, 이벤트, 기기 등록).
+
+하지 않는 것: 에이전트 자체의 추론·도구 실행 (그건 Hermes 등의 몫).
+
+설정 예시 (`connector.yaml`):
+
+```yaml
+node:
+  hostname: agent-macmini
+  state_dir: ~/.antee/tsnet
+auth:
+  allow_users: ["stems@github"]      # tailnet 사용자 또는 tag:...
+agents:
+  - id: hermes
+    kind: hermes
+    base_url: http://127.0.0.1:8642
+    api_key_env: HERMES_API_SERVER_KEY
+files:
+  roots:
+    - path: /Users/Shared/antee-workspace
+      mode: read
+  max_file_bytes: 20000000
+bridge:
+  socket: /Users/Shared/antee-workspace/.bridge.sock   # 그룹 antee만 접근
+sources:                       # 권한 단계 (SENSORS.md §4)
+  messages: { level: read, realtime: true, history_days: 30 }
+  reminders: { level: read }
+  calendar: { level: read }
+  photos: { level: metadata }
+  shortcuts: { level: antee_folder }
+  user_files: { level: approve_each }
+push:
+  gateway_url: https://push.{{domain}}
+storage:
+  sqlite_path: ~/.antee/connector.db
+```
+
+### 5.2 Apple 앱 (Swift)
+
+타깃 구성:
+
+| 타깃 | 역할 |
+|---|---|
+| iOS/iPadOS 앱 | 메인 단말. 대화, 아바타, 파일, 승인, 설정 |
+| macOS 앱 | 같은 SwiftUI 코드 재사용 + 메뉴바 상주. 추후 커넥터 내장 옵션 (Rex의 macOS 앱이 서버를 내장하는 방식과 유사) |
+| watchOS 앱 | 알림, 승인/거절, 컴플리케이션(에이전트 상태), 음성 지시 |
+| Notification Service Extension | 암호화된 푸시 복호화 후 표시 |
+| App Intents (앱 내) | 단축어·Siri용 부품 |
+| Widget / Live Activity (후순위) | 진행 중인 작업 표시 |
+
+공용 패키지 `AgentKit`:
+- `Protocol/` — `proto/`에서 생성된 모델
+- `Client/` — 커넥터 연결, 재연결, 스트림 처리
+- `Queue/` — 오프라인 이벤트 큐 (SwiftData 또는 SQLite), 재전송
+- `Crypto/` — 기기 키 쌍 생성, 키체인(App Group 공유) 저장, 복호화
+- `State/` — 에이전트 상태 → 아바타 상태 매핑
+
+### 5.3 push-gateway (TypeScript, Cloudflare Workers)
+
+- 입력: `{ deviceToken, ciphertext, nonce, collapseId?, priority }`
+- 동작: APNs에 `mutable-content: 1` 알림으로 전달. payload 내용은 해석하지 않는다.
+- 저장: 원칙적으로 없음. 남용 방지용 커넥터 토큰 검증만 (§14 열린 질문).
+
+### 5.4 센서 브리지 (Swift, macOS 앱에 포함)
+
+- **무엇:** 본인 macOS 계정(iCloud 로그인 계정)에서 도는 창구 프로그램. 에이전트 계정의 커넥터가 사용자 데이터를 쓰려면 반드시 이걸 거친다.
+- **형태:** Antee macOS 앱(메뉴바)에 포함된 로그인 항목/헬퍼. 직접 만든다. 기성품을 그대로 가져다 쓰는 게 아니다. 다만 부품은 참고하거나 활용한다(아래).
+- **책임:**
+  - 메시지 실시간 감시 (`chat.db` + WAL, FSEvents, ROWID 워터마크)
+  - EventKit (미리 알림·캘린더) 조회와 변경 감지
+  - 사진 조회 (MVP: osxphotos CLI 호출)
+  - Antee 폴더 단축어 목록 조회와 실행 (`shortcuts` CLI)
+  - 승인 토큰 확인 후 사용자 파일을 공유 작업 폴더로 복사
+  - 민감정보 가림, 접근 로그 생성
+- **통신:** 공유 작업 폴더 안의 Unix 도메인 소켓(그룹 `antee`만 접근). 커넥터가 정의한 요청 종류만 받고, 매 요청을 커넥터의 권한 정책과 대조한다.
+- **활용·참고할 부품:** BlueBubbles 서버(메시지 DB 감시 구조), imessage-kit·imsg 등(WAL 감시 방식), osxphotos(사진 DB 조회), Apple `shortcuts` CLI.
+- **같은 계정 모드:** 에이전트를 본인 계정에서 돌리는 사용자도 브리지를 관문으로 유지한다(접근 로그·승인 흐름 동일).
+- 상세: `docs/SENSORS.md` §3~§7, ADR-008.
+
+## 6. 프로토콜
+
+전체 정의는 **`docs/PROTOCOL.md`**에 있다. 요약:
+
+- **전송:** tailnet 위 WebSocket, JSON 프레임. 공통 봉투에 채널(`ch`)을 둔다.
+- **`agui` 채널:** 에이전트 대화·도구·추론·하위 에이전트·사람 개입 이벤트는 **AG-UI 1.0 표준 이벤트를 수정 없이** 싣는다(ADR-009).
+- **`status` 채널:** "에이전트가 지금 어떤 상태인가"는 **OSC 7501(Program Status Protocol) 의미 체계**의 상태 레코드로 통일한다. 상태: `idle / working / blocked(kind: permission·question·auth) / done / error`, 진행률, 계층 id, 수명 규칙(ADR-010). 아바타·알림·위젯·워치는 이 레코드만 본다.
+- **`a2ui` 채널:** 에이전트가 대화 중에 내려주는 생성형 UI. **A2UI v1.0 메시지를 수정 없이** 싣는다(ADR-013). 상세: `docs/GENERATIVE-UI.md`.
+- **`antee` 채널:** 기기 등록, 실행 시작·재개·취소, 센서 이벤트, 파일, 루틴, 접근 로그, 레지스트리 등 AG-UI 범위 밖의 것.
+- **입력 정규화:** Hermes(OpenAI SSE + tool progress), Claude Agent SDK(AG-UI 네이티브), 터미널 에이전트(PTY 래퍼가 OSC 7501 파싱, 선택적으로 Rex 연동)를 모두 위 두 채널로 변환한다.
+- **승인:** 별도 메시지 대신 상태 레코드 `blocked(kind=permission)` + `approvalId`로 표현하고, AG-UI interrupt 재개(`run.resume`) 또는 커넥터 정책 승인(`approval.respond`)으로 응답한다.
+- **스키마:** Antee 스키마는 `proto/schema/`, AG-UI JSON Schema는 `proto/vendor/ag-ui/`에 고정 버전으로 포함해 Go·Swift 타입을 생성한다.
+
+### 6.1 Hermes 어댑터
+
+- 호출: `POST http://127.0.0.1:8642/v1/chat/completions`, `stream: true`, `Authorization: Bearer <API_SERVER_KEY>`.
+- 스트림: 표준 `chat.completion.chunk` SSE + Hermes 고유 named SSE 이벤트 `hermes.tool.progress`. Responses API 엔드포인트도 존재.
+- 매핑: chunk → AG-UI `TEXT_MESSAGE_*`, tool progress → `TOOL_CALL_START/END` + `CUSTOM` 원본 보존, 상태 레코드 `working`. 상세: `docs/PROTOCOL.md` §3.3, §4.5.
+- **주의:** 이벤트 필드 구조는 실제 응답을 `connector/adapters/hermes/testdata/`에 캡처한 뒤 매핑한다.
+- 승인: Hermes 자체 승인 흐름과의 연결은 열린 질문(§14). 지원하지 않으면 커넥터 정책 승인으로 시작.
+
+## 7. 보안 모델
+
+| 위협 | 대응 |
+|---|---|
+| tailnet 밖에서의 접근 | 커넥터는 tsnet 리스너로만 노출. 공용 포트 개방 없음 |
+| tailnet 내 다른 사용자/기기 | `WhoIs`로 사용자·태그 확인 후 허용 목록 대조 (Rex와 같은 "전송 계층 신원" 방식) |
+| 푸시 내용 노출 | 기기별 X25519 키 쌍. 커넥터가 공개키로 암호화, NSE가 키체인의 비밀키로 복호화. 게이트웨이는 평문을 보지 못함 |
+| 파일 경로 탈출 | 요청 경로를 `filepath.Clean` + 심볼릭 링크 해석 후 허용 루트 하위인지 검사. 테스트 필수 |
+| 에이전트의 위험 작업 | 승인 요청 필수, 만료 시 자동 거절 |
+| 키 유출 | Hermes API 키는 커넥터 환경변수로만. 앱에 전달하지 않음 |
+| 기기 분실 | 커넥터에서 기기 등록 해제 → 토큰·공개키 폐기 |
+| 에이전트의 임의 외부 연결 (SSH·DB·SMTP 등) | Antee macOS 앱의 Network Extension 콘텐츠 필터가 에이전트 계정 프로세스의 연결만 판정. 프로토콜별 차단/연결마다 승인, 접근 로그. 상세: `docs/PERMISSIONS.md` §5.2 |
+| 사용자 데이터 과다 수집 (Muse 메시지 논란 유형) | 명시적으로 켠 경로로만 수집, 모든 접근을 접근 로그로 기록하고 앱에서 열람, 민감정보는 단말에서 가림. 상세: `docs/SENSORS.md` |
+
+## 8. 핵심 기능 설계
+
+### 8.1 대화
+
+- 에이전트 카드 목록 → 세션 → 스트리밍 대화.
+- 진행 상황(AG-UI `TOOL_CALL_*`·`ACTIVITY_*`)은 메시지 사이에 접히는 "작업 로그"로 표시. **조용한 시간이 없도록** 하는 것이 핵심 UX 목표.
+- 에이전트가 텍스트 대신 선택지·폼·지도·차트 같은 UI를 내려줄 수 있다(§8.8).
+
+### 8.2 아바타
+
+- MVP: Rive 2D 상태머신. 입력값 하나(`state`)로 구동.
+- 아바타는 **상태 레코드(OSC 7501 의미 체계)의 루트 레코드**를 표현하고, 앱이 표현 전용 상태(thinking, speaking, offline)를 합성한다. 상세: `docs/PROTOCOL.md` §4.6.
+
+| 아바타 상태 | 근거 | 표현 |
+|---|---|---|
+| idle | 레코드 `idle` | 숨쉬기, 가끔 깜빡임 |
+| working | 레코드 `working` (+progress) | 작업 중 모션 + 말풍선에 현재 도구 + 진행률 링 |
+| thinking | AG-UI `REASONING_*` 진행 중 | 생각하는 포즈 |
+| speaking | TTS 재생 또는 텍스트 스트리밍 중 | 립싱크 (viseme 있으면 사용, 없으면 진폭 기반) |
+| blocked · permission | 레코드 `blocked(kind=permission)` | 손 들기 + 승인 배지 |
+| blocked · question | 레코드 `blocked(kind=question)` | 고개 갸웃 + 말풍선 "물어볼 게 있어요" |
+| blocked · auth | 레코드 `blocked(kind=auth)` | 자물쇠 + "맥미니에서 직접 처리해 주세요" |
+| done | 레코드 `done` (사용자 미확인) | 선물 상자 들기 + "결과 있어요" 배지. 열람 시 idle |
+| error | 레코드 `error` | 난처한 표정 + 오류 요약 |
+| offline | 앱이 커넥터에 연결 못함 | 잠든 모습 + "맥미니 연결 안 됨" |
+
+- 자식 레코드(하위 작업·하위 에이전트) 중 하나라도 `blocked`이면 루트 아바타에 배지를 단다. 상세 화면에서 자식 트리를 펼쳐 본다.
+- 표시 모드: 작은 아바타(대화 옆) / 전체화면 / 숨김. (Muse의 음성 전용·작게·전체화면 3모드를 참고)
+- 실시간 3D·영상 아바타는 Non-goal(§11).
+
+### 8.3 파일 뷰어
+
+- 커넥터 allowlist 루트만 탐색. 기본 읽기 전용.
+- 미리보기: QuickLook으로 md·코드·이미지·PDF 우선.
+- 큰 파일은 청크 스트리밍 + 크기 제한.
+- 에이전트가 만든 결과물은 메시지에 파일 참조로 첨부되어 탭 한 번에 열린다.
+
+### 8.4 알림과 승인
+
+- 포그라운드: WebSocket 이벤트로 인앱 표시.
+- 백그라운드: 암호화 푸시 → NSE 복호화 → 알림. 승인 요청 알림에는 [승인] / [거절] 액션 버튼.
+- 승인 액션은 백그라운드에서 tailnet으로 `approval.response` 전송. 실패 시 큐에 저장 후 재시도하고, 결과를 다시 알림으로 알려줌.
+- Apple Watch로 자동 미러링되며, 워치에서도 승인 가능.
+
+### 8.5 루틴과 단축어 (원칙 3의 구현)
+
+- 루틴은 **커넥터에 저장**된다: `{ id, name, description, params: [{name, type, options}], prompt_template, requires_approval }`.
+- 앱은 루틴 목록을 App Intents의 `AppEntity`로 노출하고, 루틴이 바뀌면 Siri용 단축어 매개변수를 갱신한다.
+- MVP 인텐트 4개:
+
+| 인텐트 | 매개변수 | 동작 |
+|---|---|---|
+| `RunRoutineIntent` | 루틴(AppEntity), 매개변수 | `routine.run` 전송 |
+| `AskAgentIntent` | 에이전트, 텍스트 | 질문 후 결과 텍스트를 반환 (다른 단축어 동작과 연결 가능) |
+| `ConfirmAndRunIntent` | 루틴, 확인 메시지 | 앱 알림을 [실행]/[패스] 버튼과 함께 표시. 탭하면 실행 |
+| `GetAgentStatusIntent` | 에이전트 | 현재 상태 반환 (위젯·컴플리케이션에서도 재사용) |
+
+- 센서용 인텐트(`ReportEventIntent`, `ReportMessageIntent`)와 트리거 카탈로그, 메시지 수신 처리는 `docs/SENSORS.md`에 정의한다.
+- 위치·시간 트리거는 사용자가 단축어 자동화(도착/출발, 시간 범위, 요일 조건)로 만든다. 앱은 **iCloud 단축어 템플릿 링크**를 제공해 원탭으로 추가하게 한다.
+- 템플릿 안내문에 자동화 "즉시 실행" 설정을 켜도록 명시한다.
+- Siri 호출:
+  - App Shortcut 문구는 앱 이름을 포함해야 한다. 예: "Antee로 안산 매머드 실행"
+  - 사용자가 단축어 이름을 "안산 매머드"로 만들면 앱 이름 없이 호출할 수 있다.
+- 예시 시나리오: "회사 앞 역 출구 도착(평일 07–10시)" → `ConfirmAndRunIntent("출근 커피")` → 알림 [주문/패스] → [주문] → 맥미니 에이전트가 루틴 실행.
+- **결제가 따르는 루틴**(커피 주문 등)은 브랜드의 공개 주문 API가 없으면 에이전트가 최종 결제까지 자동화하지 않는다. 기본안은 해당 앱의 메뉴 화면을 열고(딥링크 또는 앱 실행) 결제는 사용자가 누르게 하는 것이다.
+
+### 8.6 Apple Watch
+
+- 알림 미러링 + 승인 액션.
+- 컴플리케이션: 에이전트 상태 아이콘(아바타 축소판).
+- 음성 받아쓰기로 `message.send`.
+
+### 8.8 생성형 UI (에이전트가 그리는 대화 UI)
+
+전체 정의는 **`docs/GENERATIVE-UI.md`**. 요약:
+
+- **에이전트는 선언만, 앱은 네이티브로 그린다.** 와이어 형식은 A2UI v1.0(ADR-013). 에이전트는 커넥터가 MCP로 제공하는 `antee_ui.show`/`update`/`close` 도구를 호출하고, 커넥터가 검증 후 `ch: "a2ui"`로 보낸다.
+- **Apple 카탈로그:** A2UI 기본 컴포넌트를 SwiftUI로 매핑하고, Apple 확장 컴포넌트(`Map`=MapKit, `Chart`=Swift Charts, `FilePreview`=QuickLook, `EventCard`=EventKitUI 시스템 시트, `ShareButton`=ShareLink, `OpenLink`, `RunShortcut`=Antee 폴더 단축어, `Timer`)를 더한다. 워치는 축약 카탈로그. 카탈로그 원천은 `proto/catalogs/`.
+- **모드:** `show`(보여주기만) / `ask`(응답 대기 → 상태 레코드 `blocked(kind=question)` → 아바타·푸시·워치가 자동으로 따라옴).
+- **표면:** iPhone·iPad·Mac 대화, Mac 메뉴바, 워치, Siri 스니펫. 위젯·Live Activity·컴플리케이션에는 나오지 않는다(상태 레코드만).
+- **보안:** 승인 화면은 생성하지 않는다. 비밀번호 입력 컴포넌트 없음. 미디어는 커넥터 파일 참조만(기기가 임의 URL에 접속하지 않음). 모든 surface에 `fallbackText` 필수, 모르는 컴포넌트가 있으면 전체를 평문으로.
+- 커넥터가 surface의 진실의 원천이며, 재연결 시 다시 보내 복원한다.
+
+### 8.7 오프라인 동작
+
+- 앱: 보낼 이벤트를 큐에 영속 저장 → 재연결 시 순서대로 전송 → 커넥터의 응답 id로 큐 정리.
+- 커넥터에 닿지 못하면 아바타를 `offline`으로 표시하고, 마지막 동기화 시각을 보여준다.
+
+## 9. 저장소 구조
+
+```
+.
+├── CLAUDE.md
+├── docs/
+│   ├── DESIGN.md
+│   ├── PROTOCOL.md
+│   ├── PERMISSIONS.md
+│   ├── GENERATIVE-UI.md
+│   └── SENSORS.md
+├── proto/
+│   ├── schema/            # Antee JSON Schema (단일 원천, bridge/ 포함)
+│   ├── vendor/ag-ui/      # AG-UI 1.0 JSON Schema (고정 버전)
+│   ├── vendor/a2ui/       # A2UI v1.0 JSON Schema (고정 버전)
+│   ├── catalogs/          # Antee A2UI 카탈로그 (apple-v1, apple-watch-v1)
+│   └── gen.sh             # Go/Swift 코드 생성 스크립트
+├── connector/             # Go
+│   ├── cmd/connector/
+│   ├── internal/
+│   │   ├── server/        # tsnet + WebSocket
+│   │   ├── auth/          # WhoIs 기반 인가
+│   │   ├── adapters/
+│   │   │   ├── hermes/
+│   │   │   │   └── testdata/
+│   │   │   └── openai/
+│   │   ├── files/
+│   │   ├── routines/
+│   │   ├── approvals/
+│   │   ├── genui/         # antee_ui MCP 도구, A2UI 검증기, surface 저장
+│   │   ├── status/        # 상태 레코드 저장소·정규화 (OSC 7501 의미 체계)
+│   │   ├── osc7501/       # OSC 7501 파서 (+ 퍼징 테스트)
+│   │   ├── ptywrap/       # `antee run --` PTY 래퍼
+│   │   ├── push/
+│   │   └── store/         # SQLite
+│   └── protocol/          # 생성 코드
+├── apps/apple/
+│   ├── Antee.xcodeproj
+│   ├── Shared/            # SwiftUI 화면 (플랫폼 공용)
+│   ├── iOS/ macOS/ watchOS/
+│   ├── macOS/Bridge/      # 센서 브리지 (로그인 항목/헬퍼)
+│   ├── NotificationService/
+│   └── Packages/
+│       ├── AgentKit/      # 프로토콜·연결·오프라인 큐 (공용)
+│       └── BridgeKit/     # 메시지 DB·EventKit·사진·단축어 접근 (macOS 전용)
+└── push-gateway/          # Cloudflare Worker (TS)
+```
+
+## 10. 로드맵과 완료 기준
+
+기준: 주 15~20시간, AI 보조 개발, Swift·Go 학습 포함. 합계 약 16~23주 (P3.5 센서 브리지 포함).
+
+| 단계 | 내용 | 예상 | 완료 기준 (Definition of Done) |
+|---|---|---|---|
+| P0 | connector 뼈대: tsnet 노드, WebSocket, `hello/welcome`, Hermes 어댑터, `message.send→delta` | 2–3주 | tailnet의 다른 기기에서 `websocat`으로 접속해 Hermes와 스트리밍 대화가 됨. 허용 목록 밖 사용자는 거절됨 |
+| P1 | iOS/iPadOS 앱: 커넥터 등록, 에이전트 목록, 스트리밍 대화(AG-UI), 도구 작업 로그, 상태 레코드 기반 상태 표시 | 3–4주 | 폰에서 맥미니 Hermes와 대화하고 도구 진행 상황이 실시간으로 보임 |
+| P2 | push-gateway, 기기 등록, 암호화 푸시, NSE, 승인 액션, 루틴 + App Intents 4종 | 2–3주 | 앱 종료 상태에서 승인 알림 수신 → 버튼으로 승인 → 에이전트가 진행. 단축어로 루틴 실행 성공 |
+| P2.5 | 생성형 UI: A2UI 검증·저장(커넥터), `antee_ui` MCP 도구, SwiftUI 렌더러(기본 카탈로그 + Map·Chart·FilePreview·OpenLink), `ask` 모드 ↔ `blocked(question)` | 2–3주 | Hermes가 `antee_ui.show(mode=ask)`로 선택지를 띄우고, iPhone에서 고른 값이 도구 결과로 에이전트에 돌아감. 카탈로그 밖 surface는 커넥터가 거절. 재연결 후 열린 surface 복원 |
+| P3 | macOS 앱 (공용 SwiftUI + 메뉴바) | 2주 | Mac에서 같은 세션이 동기화되어 보임 |
+| P3.5 | 센서 브리지: 두 계정 구조, 공유 작업 폴더, 메시지 실시간 감시, 승인 후 복사, 접근 로그 (사진·단축어 실행은 이후) | 2–3주 | 새 iMessage/SMS가 수 초 안에 커넥터에 `sensor.event`로 도착. 승인 후 파일 복사 동작. 접근 기록 화면에 표시 |
+| P4 | 파일 뷰어 | 1–2주 | allowlist 폴더 탐색, md·PDF·이미지 미리보기. path traversal 테스트 통과 |
+| P5 | 아바타 (Rive 상태머신) | 2–3주 | §8.2의 상태 7종이 실제 이벤트로 전환됨 |
+| P6 | watchOS | 1–2주 | 워치에서 승인, 상태 컴플리케이션, 음성 지시 |
+| P7 | 출시 준비: 온보딩(Tailscale 안내), 개인정보처리방침, TestFlight → App Store | 2주 | 심사 통과 |
+
+## 11. 하지 않을 것 (Non-goals)
+
+- Android·Windows 클라이언트 (Apple 플랫폼 효용 검증 후 재검토)
+- 크로스플랫폼 UI 프레임워크(React Native, Flutter, Skip 등) 사용
+- 메시지 중계 서버 운영
+- 앱 내 지오펜스·상시 위치 수집
+- 에이전트를 회사(우리) 클라우드에서 대신 구동
+- 폰 안에서 다른 앱을 자율 조작 (iOS 샌드박스상 불가)
+- 사람 확인 없는 결제·주문
+- 실시간 3D·영상 아바타 (MVP 이후 검토)
+- 에이전트가 HTML·웹뷰·실행 코드로 UI를 그리는 방식 (생성형 UI는 선언형 카탈로그 컴포넌트만)
+- 일반인 대상 원클릭 설정 (Tailscale 사용 전제)
+
+## 12. 결정 기록 (ADR)
+
+### ADR-001 Apple 네이티브(Swift/SwiftUI)로 시작
+- 결정: iOS·iPadOS·macOS·watchOS를 SwiftUI 단일 프로젝트로 만든다.
+- 근거: 로드맵의 핵심 기능(watchOS 앱, Notification Service Extension, App Intents, 위젯/Live Activity, 메뉴바)이 Swift에서만 제대로 지원된다. Apple 플랫폼끼리는 SwiftUI로 대부분 코드가 공유된다. 성능은 결정 이유가 아니다.
+- 대안: React Native/Expo(개발자의 TS 숙련도는 활용 가능하지만 watchOS·확장 기능은 결국 Swift 필요), Swift+Skip(Android 동시 지원 가능하지만 SwiftUI 일부 미지원, 아바타 구현 부담).
+- 대가: Swift 학습 비용, Android는 나중에 별도 구현.
+
+### ADR-002 tsnet 직결, 메시지 중계 서버 없음
+- 결정: 커넥터가 tsnet으로 tailnet에 참가하고, 앱은 tailnet을 통해 직접 연결한다.
+- 근거: 타깃이 Tailscale 사용자다. 서버 운영 비용이 없고, 데이터가 제3자를 거치지 않는다. Rex(Superlogical)가 같은 방식(tsnet 내장, 전송 계층 신원 인증, 별도 relay 없음)을 쓴다.
+- 대가: Tailscale을 쓰지 않는 사용자는 사용할 수 없다. 앱이 꺼져 있을 때는 수신할 수 없어서 ADR-003이 필요하다.
+
+### ADR-003 푸시 게이트웨이만 운영, payload E2E 암호화
+- 결정: APNs 키를 가진 상태 없는(stateless) Worker를 하나 둔다. 알림 내용은 기기 공개키로 암호화한다.
+- 근거: iOS는 백그라운드 앱의 소켓을 유지하지 않으므로 APNs가 유일한 깨우기 수단이다. APNs 키는 개발자 소유라 사용자 머신에 배포할 수 없다.
+
+### ADR-004 커넥터 본체는 Go
+- 결정: 커넥터 본체(네트워크·어댑터·정책·저장)를 Go로 작성한다.
+- 근거: tsnet이 Go 라이브러리다. 단일 바이너리로 배포가 쉽다. Rex도 서버를 Go로 작성했다.
+- 대가: 개발자에게는 새 언어다. TS로 작성하면 tsnet을 쓸 수 없다.
+- 범위: macOS 프레임워크를 다루는 부분은 ADR-008에 따라 Swift 센서 브리지로 분리한다.
+
+### ADR-008 센서 브리지는 Swift, macOS 앱에 포함
+- 결정: 사용자 데이터 접근(메시지 DB, EventKit, 사진, 단축어 실행, 파일 복사)을 맡는 센서 브리지를 Swift로 직접 구현하고, Antee macOS 앱의 로그인 항목/헬퍼로 배포한다.
+- 근거:
+  - EventKit·PhotoKit·FSEvents 같은 macOS 프레임워크는 Swift에서 바로 쓸 수 있다. Go는 cgo/Objective-C 브리징이 필요하다.
+  - 메시지 본문이 들어 있는 `attributedBody`(NSAttributedString 직렬화)를 Foundation으로 직접 디코딩할 수 있다. Go는 바이너리 포맷 파서를 따로 짜야 한다.
+  - macOS 권한(전체 디스크 접근 등)은 서명된 앱 번들에 부여하는 것이 사용자에게 자연스럽고 안정적이다.
+  - 어차피 Apple 앱을 Swift로 만들므로 학습 비용이 겹치고, 공용 패키지를 재사용할 수 있다.
+  - Rex의 macOS 앱도 서버를 내장한다. 데스크톱 앱이 로컬 구성 요소를 품는 패턴과 같다.
+- 대안: Go 커넥터에 전부 포함(언어는 하나지만 macOS 연동 비용이 큼), 기성 서버(BlueBubbles 등) 그대로 사용(범위가 메시지에 한정되고 정책·로그 통합이 어려움).
+- 대가: 커넥터(Go)와 브리지(Swift) 사이의 로컬 프로토콜을 하나 더 관리해야 한다 → `proto/`에 브리지 요청 스키마도 포함한다.
+
+### ADR-005 트리거는 iOS 단축어에 위임
+- 결정: 위치·시간·Siri 트리거를 앱에서 구현하지 않는다. App Intents로 부품만 제공한다.
+- 근거: 원칙 3. 구현량이 1–2주 줄어들고, 위치 권한이 필요 없어 심사가 가벼워진다. Siri 호출 문구도 단축어 이름으로 자유롭게 정할 수 있다. 위치 트리거 정확도는 같은 OS 지오펜스를 쓰므로 차이가 없다.
+- 대가: 사용자가 직접 설정해야 한다 → 템플릿 링크로 완화한다.
+
+### ADR-006 프로토콜 스키마 단일 원천 = JSON Schema
+- 결정: `proto/`의 JSON Schema에서 Go·Swift 타입을 생성한다.
+- 근거: 언어가 둘이라 타입 공유가 불가능하다. 수작업 동기화는 버그의 원천이다.
+
+### ADR-007 앱 이름: Antee
+- 결정: 앱 이름은 **Antee**(발음 "앤티")로 한다. 코드·번들 ID 등 식별자는 소문자 `antee`.
+- 근거:
+  - Antenna(안테나)에서 따왔다. "앱은 엣지 단말, 즉 감각기관"이라는 철학(§2)을 담는다.
+  - 라틴어 ante("먼저, 앞에")와 연결되어, 묻기 전에 먼저 움직이는 에이전트라는 의미도 갖는다.
+  - 영어 auntie(이모)와 발음이 같아 귀엽고 친근한 캐릭터성을 준다. 아바타 콘셉트와 맞는다.
+  - 철자 Ante는 나라마다 "안테/앤티/안떼"로 읽혀서, 영어권 발음에 맞춰 Antee로 바꿨다.
+  - 2음절이라 Siri 호출 문구("Antee로 ○○ 실행")에 넣기 쉽다.
+- 검토 후 제외한 이름: Huse (Meta Muse와 한 글자 차이라 상표·짝퉁 인식 리스크), Homi, Pulse, Sense, Fuse 등.
+- 확인 필요: App Store 동명 앱, 도메인, GitHub 조직명, 상표 검색, Siri가 "Auntie"나 "Andy"로 오인식하는지 실측.
+
+### ADR-009 에이전트↔UI 이벤트는 AG-UI 1.0 표준을 채택
+- 결정: 대화·도구·추론·하위 에이전트·사람 개입 이벤트는 자체 정의 대신 AG-UI(Agent-User Interaction Protocol) 1.0 이벤트를 그대로 쓴다. 커넥터 어댑터는 각 에이전트의 원본을 AG-UI로 변환한다.
+- 근거:
+  - AG-UI 1.0은 안정화(frozen)된 스펙과 JSON Schema를 제공하므로 ADR-006(JSON Schema 단일 원천)과 그대로 맞물린다.
+  - MCP(도구), A2A(에이전트 간)와 짝을 이루는 "에이전트 ↔ 사용자 화면" 표준이고, Claude Agent SDK 등 여러 프레임워크가 이미 지원한다. 어댑터를 새로 만들 때 변환할 대상이 명확하다.
+  - interrupt(승인·수정·거절 후 재개) 개념이 표준에 있어 승인 UI를 표준 흐름에 얹을 수 있다.
+- 대가: Swift·Go SDK는 커뮤니티 수준이다 → JSON Schema에서 직접 타입 생성. 스펙 전송 바인딩은 SSE·Protobuf라 WebSocket 위에 싣는 방식은 Antee 정의.
+- 상세: `docs/PROTOCOL.md` §3.
+
+### ADR-010 에이전트 상태는 OSC 7501 의미 체계로 통일
+- 결정: 아바타·알림·위젯·워치가 보는 "에이전트 상태"는 OSC 7501(Program Status Protocol, rev 0.4)의 상태·kind·progress·계층 id·수명 규칙을 따르는 상태 레코드로 통일한다. 자체 `agent.status` 열거형은 폐기한다. 터미널 에이전트의 OSC 7501 보고는 PTY 래퍼(또는 Rex 연동)로 직접 수집한다.
+- 근거:
+  - 사용자에게 보여줄 상태 구분(대기 / 작업 중 / 사용자 대기(권한·질문·인증) / 완료(미확인) / 실패)이 이미 정의돼 있고, "결과를 사용자가 아직 안 봤다"(`done`) 같은 UX 핵심이 표준에 들어 있다.
+  - "프로토콜은 상태만, 표현은 받는 쪽이"라는 원칙이 Antee 철학(앱 = 표현 단말)과 같다.
+  - Claude Code·Codex 같은 터미널 에이전트도 같은 모델로 수용할 수 있다. Rex 생태계와 상호운용된다.
+- 대가: 터미널 프로토콜의 규칙(셸 프롬프트 시 제거 등)을 비터미널 입력(AG-UI)에 적용하려면 정규화 규칙이 필요하다 → `docs/PROTOCOL.md` §4.5. 스펙이 아직 0.x라 변경될 수 있다 → 버전 고정·변경 기록.
+- 상세: `docs/PROTOCOL.md` §4~§5.
+
+### ADR-011 권한 설정은 JSON 매니페스트 + 범용 렌더러
+- 결정: 데이터 소스·커넥터·네트워크·에이전트의 권한 항목을 커넥터가 JSON 매니페스트(`antee.permissions/v1`)로 선언하고, 앱은 범용 SwiftUI 렌더러로 그린다. 권한 값은 허용/요청하기/차단, 되돌릴 수 없는 동작은 하한선(`floor: ask`), 항목은 영향 범위(나만/공유/외부) 기준으로 나눈다. 판정·강제는 커넥터와 센서 브리지에서만 한다.
+- 근거:
+  - 앱 = 표현 단말 원칙. 새 소스·어댑터가 생겨도 앱 업데이트 없이 iPhone·Mac·Watch 설정 화면에 나타난다(앱 심사 주기와 분리).
+  - Meta Muse의 커넥터 권한 화면(읽기 / 쓰기 및 삭제 / 백그라운드, 항목별 허용·요청하기)과 직접 네트워크 프로토콜 화면이 검증된 정보 구조를 보여준다.
+  - 같은 매니페스트로 에이전트 스킬 문서(할 수 있음/승인 필요/할 수 없음)도 생성할 수 있다.
+- 대가: 렌더러가 모르는 타입이 생길 수 있다 → 지원 타입을 `hello`에서 교환하고, 모르는 항목은 건너뛰며 업데이트 안내.
+- 상세: `docs/PERMISSIONS.md`.
+
+### ADR-012 메일은 macOS Mail 앱 경유
+- 결정: 네이버 메일 등 메일 계정은 macOS Mail 앱에 추가하고, 센서 브리지는 Mail 앱 하나만 다룬다(로컬 색인 읽기 전용 조회 + 실시간 감시 + AppleScript 발송). 계정별 IMAP/SMTP 직접 연결은 기본 경로로 쓰지 않는다.
+- 근거: 자격증명이 macOS 키체인에 남고 에이전트에게 넘어가지 않는다. 계정이 늘어도 브리지 코드는 그대로다. 메시지와 같은 감시 구조를 재사용한다. 네이버처럼 공개 API가 없는 서비스도 다룰 수 있다. 에이전트 계정에 IMAP/SMTP 네트워크 권한을 열 필요가 없다.
+- 대가: Mail 앱과 본인 계정 로그인이 필요하고, 저장 형식이 비공개라 macOS 업데이트 리스크가 있다. Gmail 라벨 같은 서비스 고유 기능은 별도 커넥터가 필요하다.
+- 상세: `docs/SENSORS.md` §6A.
+
+### ADR-013 생성형 UI는 A2UI v1.0 + Apple 네이티브 카탈로그
+- 결정: 에이전트가 대화 중에 내려주는 UI는 A2UI v1.0 메시지를 `ch: "a2ui"`에 수정 없이 싣고, 앱은 SwiftUI 렌더러로 그린다. 컴포넌트는 A2UI 기본 카탈로그 + Antee Apple 확장 카탈로그(MapKit, Swift Charts, QuickLook, EventKitUI, ShareLink 등)로 한정한다. 에이전트는 커넥터가 MCP로 제공하는 `antee_ui` 도구로 UI를 선언한다.
+- 근거:
+  - JSON이라 ADR-006(JSON Schema 단일 원천)에 맞고, AG-UI를 표준 전송 바인딩으로 두어 ADR-009와 짝을 이룬다.
+  - 카탈로그·렌더러 능력 광고(`supportedCatalogIds`) 구조가 iPhone/Mac/Watch 차이와 Apple 전용 컴포넌트를 표준 안에서 표현하게 해준다.
+  - 실행 코드를 싣지 않고, 함수도 카탈로그 선언 이름만 허용한다. 네이티브 렌더링이라 접근성·다크 모드·Dynamic Type이 기본으로 따라온다.
+  - ADR-011(권한 매니페스트 + 범용 렌더러)과 같은 "서버가 선언, 앱이 범용 렌더러로 그림" 패턴이다.
+- 대안: OpenUI(Thesys, OpenUI Lang) — 토큰 효율이 좋고 공식 SwiftUI 렌더러가 있지만 자체 문법이라 JSON Schema 원천과 어긋나고, 서드파티 UI 라이브러리 지양 원칙과 충돌. 에이전트→커넥터 구간 입력 형식으로만 추후 검토. HTML/웹뷰 — 네이티브 경험·보안 모두 불리, Non-goal.
+- 대가: SwiftUI 렌더러를 직접 만든다. A2UI를 말하지 않는 에이전트를 위해 MCP 도구 계층이 필요하다. AG-UI 안에서 A2UI를 싣는 공식 방식이 확인되지 않아 별도 채널로 시작한다.
+- 상세: `docs/GENERATIVE-UI.md`.
+
+## 13. 용어집
+
+| 용어 | 뜻 |
+|---|---|
+| 커넥터 (connector) | 맥미니 등 에이전트가 도는 머신에 설치하는 Go 데몬. tailnet 노드. **LLM이 없는 일반 프로그램**이며 에이전트가 아니다. 연결·변환·승인·정책·저장을 담당 |
+| 센서 브리지 | 본인 macOS 계정에서 도는 Swift 헬퍼(Antee macOS 앱에 포함). 사용자 데이터 접근의 유일한 관문 |
+| 공유 작업 폴더 | `/Users/Shared/antee-workspace`. 본인 계정과 에이전트 계정이 함께 읽고 쓰는 유일한 파일 공간 |
+| 센서 레지스트리 | 사용자가 실제로 켜둔 iPhone 자동화(센서) 목록. 등록 인텐트와 이벤트 수신 기록으로 관리 |
+| Antee 폴더 | 단축어 앱의 "Antee" 폴더. 에이전트가 맥에서 실행할 수 있는 단축어의 범위 |
+| 에이전트 | 실제 추론·작업을 하는 프로그램 (Hermes Agent 등). 커넥터가 어댑터로 감싼다 |
+| 어댑터 | 특정 에이전트의 API를 공통 프로토콜로 변환하는 커넥터 모듈 |
+| 엣지 단말 | 앱이 설치된 Apple 기기. 감각·표현·승인 담당 |
+| 루틴 | 이름과 매개변수를 가진, 미리 정의된 에이전트 작업. 커넥터에 저장 |
+| 센서 이벤트 | 단축어 등에서 발생해 커넥터로 보내지는 상황 정보 |
+| 승인 요청 | 되돌릴 수 없는 작업 전에 사람의 확인을 받는 절차 |
+| 푸시 게이트웨이 | APNs 키를 보관하고 암호화된 알림을 전달만 하는 Worker |
+| tailnet | 사용자의 Tailscale 사설 네트워크 |
+| tsnet | 프로그램을 tailnet 노드로 내장하는 Tailscale의 Go 라이브러리 |
+| NSE | Notification Service Extension. 알림을 표시 전에 가공(복호화)하는 iOS 확장 |
+| AG-UI | Agent-User Interaction Protocol. 에이전트가 사용자 화면으로 대화·도구·상태·사람 개입 이벤트를 스트리밍하는 개방형 이벤트 표준 (1.0) |
+| OSC 7501 | Program Status Protocol. 프로그램이 터미널에 idle/working/blocked/done/error 상태를 보고하는 터미널 이스케이프 시퀀스 표준. Antee 상태 레코드의 의미 체계 |
+| 상태 레코드 | OSC 7501 의미 체계를 따르는 에이전트 상태 단위. id 계층, kind, progress, 수명 규칙을 가짐. 아바타·알림·워치의 유일한 상태 원천 |
+| A2UI | Agent-to-User Interface. 에이전트가 선언형 JSON으로 UI(surface)를 보내고 클라이언트가 자기 컴포넌트로 그리는 생성형 UI 표준 (v1.0). Antee `a2ui` 채널의 형식 |
+| surface | A2UI에서 에이전트가 만든 UI 한 덩어리. 컴포넌트 목록 + 데이터 모델. Antee에서는 대화 타임라인의 카드 하나 |
+| 카탈로그 | surface에서 쓸 수 있는 컴포넌트·함수 목록. Antee는 A2UI 기본 + Apple 확장(`apple/v1`), 워치 축약(`apple-watch/v1`) |
+| PTY 래퍼 | `antee run -- <명령>`. 터미널 에이전트를 가상 터미널 안에서 실행하며 OSC 7501을 수집하는 커넥터 기능 |
+
+## 14. 열린 질문
+
+1. ~~앱 이름~~ → Antee로 확정 (ADR-007). 남은 일: 도메인(`{{domain}}` 치환), 동명 앱·상표 확인, Siri 인식 실측.
+2. **푸시 게이트웨이 남용 방지:** 커넥터 인증을 어떻게 할지 (설치별 토큰 발급? App Attest?).
+3. ~~Hermes 승인 흐름 연동~~ → 대부분 확정 (2026-12-15 캡처, `PROTOCOL.md` §3.3 확정 사항). `approval`은 `blocked(kind=permission)`, `clarify`는 `blocked(kind=question)`으로 매핑한다. 남은 일: clarify 도구를 API 세션에서 켠 뒤 이벤트 이름·`answer` 형식 캡처, 폰 응답에 맞는 `clarify_timeout` 값 결정(기본 90초).
+4. **iOS Tailscale 내장(libtailscale) 여부:** MVP는 시스템 Tailscale 앱 의존. 내장 시 사용자 경험과 기술 난이도를 비교 필요.
+5. **Claude Code 어댑터:** Agent SDK 직접 호출과 tmux/Rex 세션 연동 중 선택.
+6. ~~맥미니 커넥터 실행 형태~~ → 두 계정 구조로 방향 결정 (커넥터·에이전트는 별도 계정, 센서 브리지는 본인 계정). 남은 일: 로컬 소켓 권한 구성, FileVault 사용 시 재부팅 후 로그인 운영 방식.
+7. **아바타 에셋:** 직접 제작 vs 외주, 커스터마이즈 범위.
+8. **단축어 자동화 "즉시 실행" 옵션**의 트리거별·iOS 버전별 동작 실측.
+9. **수익 모델:** 무료 + 프로(멀티 커넥터, 커스텀 아바타 등)? Muse는 무료와 월 $20·$100 두 가지 구독 구조.
+10. **생성형 UI 남은 질문:** AG-UI 안에서 A2UI를 싣는 공식 방식, Hermes MCP 장시간 도구 호출, Siri 대화형 스니펫 범위. `docs/GENERATIVE-UI.md` §11.
+
+## 15. 참고 자료
+
+- Hermes Agent API Server 문서: https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server
+- Tailscale tsnet: https://tailscale.com/kb/1244/tsnet
+- AG-UI (Agent-User Interaction Protocol) 1.0: https://github.com/ag-ui-protocol/ag-ui
+- Program Status Protocol (OSC 7501) rev 0.4: https://www.superlogical.com/rex/docs/build/program-status
+- Rex (Superlogical) — 서버 Go, macOS Swift, Windows Odin, 엔진 libghostty(Zig). tsnet 내장 + SSH, relay 없음
+- Happy (slopus/happy) — Expo 앱 + CLI 래퍼 + E2E 암호화 + QR 페어링. 구조 비교용 레퍼런스: https://github.com/slopus/happy
+- Meta Muse — 클라우드 Secure VM, Mac 앱으로 로컬 접근, 승인과 활동 기록, 아바타 3모드: https://ai.meta.com/muse/
+- Apple App Intents / App Shortcuts, UserNotifications(Notification Service Extension), WidgetKit, ActivityKit 공식 문서
+- Rive iOS 런타임: https://rive.app
+- A2UI v1.0: https://a2ui.org/specification/v1.0-a2ui/
+- OpenUI (Thesys): https://github.com/thesysdev/openui
