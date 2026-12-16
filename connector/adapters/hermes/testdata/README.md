@@ -2,8 +2,9 @@
 
 맥미니 `antee` 계정에서 `capture-hermes.sh`(`/Users/Shared/antee-workspace/`)로 받은 실제 응답이다. 파서·인코딩 테스트의 기준이며, 형식을 추측해서 고치지 않는다. 바뀌면 다시 캡처해서 교체한다.
 
-- 출처: 2026-12-15~16 캡처 중 시나리오별 최신본. 확정 내용은 `PROTOCOL.md` §3.3.
-- 모델: 앞쪽 캡처(status·chat·run-basic·run-stop·approval·session·responses)는 기본 모델(`gpt-6.2-sol`)과 도구 16종, clarify·model 캡처는 `gpt-6-luna`와 도구 3종(terminal·file·clarify). 이벤트 형식은 모델과 무관하다.
+- 출처: 2026-12-16 15:01 전체 재캡처(`fixtures/20261216-150102`, 전 시나리오 한 번에). 확정 내용은 `PROTOCOL.md` §3.3.
+- 모델: 전부 `gpt-6-luna`(run 본문 `model`), 도구 3종(terminal·file·clarify). 이벤트 형식은 모델과 무관하다.
+- `chat-with-tool.sse`: 첫 본문 delta가 `"\n\n…"`로 시작하고, 모델이 `read_file`을 디렉터리 `.`에 호출한다. 두 번 캡처해도 같아서 Hermes·모델 동작으로 본다(캡처 오류 아님). 도구 결과는 Chat Completions 스트림에 오지 않고 `hermes.tool.progress`만 온다.
 - 비밀값 없음: API 키는 요청 헤더로만 보내고 파일에 남기지 않는다. 추가 전 `grep -rE '[0-9a-f]{64}'`로 확인한다.
 
 | 파일 | 내용 |

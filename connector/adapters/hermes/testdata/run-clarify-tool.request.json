@@ -1,4 +1,5 @@
 {
   "input": "clarify 도구로 나한테 질문 하나만 해줘: 메모 파일 이름을 뭘로 할지. 보기는 hello.md 와 memo.md 두 개. 답을 받으면 그 이름만 한 줄로 말하고 끝내. 파일은 만들지 마.",
-  "session_id": "fixture-run-clarify-tool-100950"
+  "session_id": "fixture-run-clarify-tool-150102",
+  "model": "gpt-6-luna"
 }

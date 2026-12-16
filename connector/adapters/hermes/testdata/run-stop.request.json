@@ -1,4 +1,5 @@
 {
   "input": "터미널에서 'sleep 5'를 8번 반복 실행하고, 매번 끝날 때마다 몇 번째인지 알려줘.",
-  "session_id": "fixture-run-stop"
+  "session_id": "fixture-run-stop-150102",
+  "model": "gpt-6-luna"
 }
