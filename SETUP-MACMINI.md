@@ -202,7 +202,8 @@ done
 ```bash
 sudo -iu antee
 # 키는 명령줄 인자로 넘기지 않는다(ps로 다른 계정에 보임) → 600 권한 헤더 파일로 넘긴다
-H=$(mktemp)
+H=$(mktemp) && chmod 600 "$H"
+trap 'rm -f "$H"' EXIT INT TERM   # Ctrl-C·오류·셸 종료 때도 키 파일을 지운다
 printf 'Authorization: Bearer %s\n' "$(grep '^API_SERVER_KEY=' ~/.hermes/.env | cut -d= -f2-)" > "$H"
 CAP=/Users/Shared/antee-workspace/scratch/hermes-capture
 mkdir -p $CAP && cd $CAP
