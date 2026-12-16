@@ -136,12 +136,27 @@ AG-UI 1.0은 안정화된 스펙과 JSON Schema를 제공한다. Antee가 쓰는
 어댑터는 바꿔 끼울 수 있게 계약 뒤에 둔다. 새 에이전트를 붙일 때는 계약을 구현하고 자기 `NewRun` 하나만 추가한다.
 
 - `agent.Adapter[In]`: 실행 하나의 원본(`In`)을 **AG-UI 이벤트만** 만든다(`Convert(In)`, 스트림 밖 실패는 `Fail(message)`). 봉투·상태 레코드는 만들지 않는다. 계약 조항(첫 이벤트, 열고 닫기, 끝난 뒤 `ErrRunClosed`, 원본을 버리지 않고 `CUSTOM`으로, 원본 상한, 시각은 주입된 시계)은 `agent.go` 주석.
-- AG-UI로 표현 못 하는 대기(실행 도중 승인·되묻기)는 **`CUSTOM` 이벤트에만** `status.Hint{kind, msg, approvalId}`를 붙여 알린다. kind는 `permission`·`question`(→ `blocked`) 또는 `status.KindRelease`(대기 해제 → `working`). 다른 이벤트에 붙은 힌트는 정규화가 무시한다(이벤트 의미가 우선). 승인 힌트는 승인 id와 사람이 볼 명령이 모두 있을 때만 낸다.
+- AG-UI로 표현 못 하는 대기(실행 도중 승인·되묻기)와 도구 진행 문구는 **`CUSTOM`·`ACTIVITY_SNAPSHOT`에만** `status.Hint{kind, msg, approvalId}`를 붙여 알린다. kind는 `permission`·`question`(→ `blocked`) 또는 `status.KindWorking`(대기 해제·도구 진행 문구 → `working`). 다른 이벤트에 붙은 힌트는 정규화가 무시한다(이벤트 의미가 우선). 승인 힌트는 승인 id와 사람이 볼 명령이 모두 있을 때만 낸다.
 - `agent.Run`이 봉투를 조립하고, 상태 레코드는 **`status.Normalize` 한 곳**에서 §4.5 표대로 만든다. 어댑터와 무관하다.
-- 계약 테스트 `agenttest.Suite.Check`: 모든 어댑터가 자기 캡처와 "모르는 원본" 견본(`Unknown(runID)`)을 넣어 같은 스위트를 돌린다. 순서 규칙, 끝난 뒤 `ErrRunClosed`, 모르는 원본 → `CUSTOM`, 다른 실행 원본 → 에러, 힌트는 `CUSTOM`에만, 원본 상한, `proto/schema`·AG-UI 스키마 재귀 대조.
+- 계약 테스트 `agenttest.Suite.Check`: 모든 어댑터가 자기 캡처와 "모르는 원본" 견본(`Unknown(runID)`)을 넣어 같은 스위트를 돌린다. 순서 규칙, 끝난 뒤 `ErrRunClosed`, 모르는 원본 → `CUSTOM`, 다른 실행 원본 → 에러, 힌트는 `CUSTOM`·`ACTIVITY_SNAPSHOT`에만, 진행 문구(계약 7), 승인 value의 `antee_show_command`, 원본 상한, `proto/schema`·AG-UI 스키마 재귀 대조.
 - 원본 상한: `rawEvent`·`CUSTOM value`는 64 KiB(`protocol.MaxRaw`). 넘으면 `{"truncated":true,"bytes":N}`로 바꾼다(중간을 자르면 JSON이 깨짐). **예외: 사람 개입 요청(`blocked` 힌트를 붙인 `CUSTOM`, 예: `hermes.approval.request`·`hermes.clarify.request`)의 value는 64 KiB 대신 1 MiB(`protocol.MaxBlockingRaw`, macOS 명령줄 상한 ARG_MAX와 같음)까지 허용한다.** 앱 승인 시트가 명령 전체를 보여야 하기 때문이다(잘린 명령을 승인하게 하지 않음). 1 MiB를 넘으면 어댑터는 힌트를 떼고(승인 요청으로 띄우지 않음) 64 KiB 상한을 적용한다 — 볼 수 없는 명령을 승인하게 하지 않는다. 공용 계약 스위트(`agenttest`)가 같은 상수로 모든 어댑터를 검사한다.
 - 종료 원본은 항상 실행을 닫는다: 부속 필드(`usage` 등)를 못 풀면 그 필드만 버리고 `RUN_FINISHED`를 낸다("못 옮기면 `CUSTOM`" 규칙의 예외).
+- **도구 진행 문구(계약 7):** 도구 호출을 열면(`TOOL_CALL_START`) 바로 뒤에 표준 `ACTIVITY_SNAPSHOT` {messageId=`<toolCallId>.summary`, activityType=`antee.tool.summary`, content=`{toolCallId, summary}`}(`proto/schema/tool-summary.schema.json`)를 `Hint{kind: working, msg: summary}`와 함께 낸다. 아래 "도구 진행 문구" 참고.
 - 터미널 에이전트(OSC 7501)는 AG-UI를 만들지 않으므로 이 계약 밖이다(§5, 레코드를 그대로 씀).
+
+#### 도구 진행 문구 (구현: `connector/summary`)
+
+명령 원문은 모바일에서 길고 경로·인자가 드러나므로 **기본 표시는 짧은 요약 문구**다. 커넥터에는 LLM이 없어 기본 요약기는 규칙 표다(전체 표는 `connector/summary/summary.go`).
+
+- **원칙:** 문구는 공개 어휘 `summary.Phrases`의 명사구 + `" 중..."`만 쓴다(원문 조각이 구조적으로 못 들어감). 요약기는 `(phrase, sure)`를 돌려준다. `sure`는 셸 문법 없는 **단순 명령 하나**이고 아는 명령일 때만 true다. `&&`·`||`·`;`·`|`·줄바꿈·`$(`·백틱·괄호·`<`·`>`·`xargs`·`find -delete/-exec`·모르는 명령은 모두 `명령 실행`, sure=false.
+- **예:** `rm -rf /…/scratch/x` → "폴더 제거 중..."(sure) · `sudo -iu agent rm x` → "파일 제거 중..."(sure) · `ls && rm -rf /` → "명령 실행 중..."(확신 없음).
+- **어디에 실리나:**
+  - 타임라인 도구 행: `ACTIVITY_SNAPSHOT antee.tool.summary`의 `summary`(`toolCallId`로 짝). 원문은 `TOOL_CALL_START.rawEvent.preview`("자세히 보기").
+  - 상태 `msg`(Live Activity·위젯·워치): `working`이면 요약 문구. 승인·되묻기가 풀리면 마지막 요약 문구로 돌아간다.
+  - 승인(`blocked(permission)`) `msg`(푸시·잠금 화면): `"<명사구> 승인 필요 · <위험 규칙>"`, 확신 없으면 `"명령 실행 승인 필요 · <위험 규칙>"`.
+  - 앱 승인 시트: 승인 원본 `CUSTOM` value의 `command`(전체)와 커넥터가 덧붙인 `antee_show_command`(`proto/schema/approval-request.schema.json`). `false`면 명령은 접힌 "자세히 보기", `true`(확신 없음)면 **처음부터 펼친다**. 요약만 보고 위험한 복합 명령을 승인하게 하지 않는다.
+- **왜 `ACTIVITY_SNAPSHOT`인가:** AG-UI `TOOL_CALL_START`는 `unevaluatedProperties: false`라 필드를 더할 수 없고, `rawEvent`는 에이전트 원본 자리다. 진행 정보는 AG-UI의 활동 이벤트가 맞는 자리라 새 이벤트를 만들지 않는다.
+- **교체:** 요약기는 `summary.Summarizer` 계약 뒤에 있고 기본은 `summary.Default()`, 어댑터 주입은 `hermes.WithSummarizer`. 모든 구현은 `summarytest.Check`(공개 어휘·확신 없으면 `명령 실행`·결정적)를 통과해야 한다.
 
 #### Hermes Runs API → AG-UI·상태 레코드 변환 (구현: `connector/adapters/hermes/agui.go`)
 
@@ -151,11 +166,11 @@ AG-UI 사실은 고정한 스키마 `proto/vendor/ag-ui/1.0/schema.json`과 스�
 |---|---|---|
 | 실행의 첫 이벤트 (Hermes에는 시작 이벤트가 없음) | 먼저 `RUN_STARTED` {threadId=session_id, runId=run_id, protocolVersion "1.0"} | `working` |
 | `message.delta` | 열린 메시지가 없으면 `TEXT_MESSAGE_START`(role assistant, messageId `<run_id>.m<n>`), 그다음 `TEXT_MESSAGE_CONTENT` | 변화 없음 |
-| `tool.started` | 열린 텍스트 메시지 `TEXT_MESSAGE_END` → `TOOL_CALL_START` {toolCallId=tool_call_id, toolCallName=tool}. tool·tool_call_id가 비었거나 이미 쓴 id면 `CUSTOM` | `working`, msg=도구 이름(preview는 명령일 수 있어 rawEvent에만) |
+| `tool.started` | 열린 텍스트 메시지 `TEXT_MESSAGE_END` → `TOOL_CALL_START` {toolCallId=tool_call_id, toolCallName=tool} → `ACTIVITY_SNAPSHOT antee.tool.summary` {toolCallId, summary=요약(tool, preview)}. tool·tool_call_id가 비었거나 이미 쓴 id면 `CUSTOM` | `working`, msg=요약 문구(preview 원문은 rawEvent에만) |
 | `tool.completed` | `TOOL_CALL_END`. 열려 있지 않은 id면 `CUSTOM` | 변화 없음 |
-| `approval.request` | `CUSTOM` name=`hermes.approval.request`, value=원본(상한 예외) | `blocked(permission)`, msg=`description`(걸린 위험 규칙)만, approvalId=prompt_id (§4.8). `prompt_id`나 `command`가 비었으면 변화 없음(CUSTOM만, value는 상한 적용) |
+| `approval.request` | `CUSTOM` name=`hermes.approval.request`, value=원본 + `antee_show_command`(상한 예외) | `blocked(permission)`, msg=`"<요약 명사구> 승인 필요 · <description>"`(확신 없으면 `명령 실행`, 명령 원문 없음), approvalId=prompt_id (§4.8). `prompt_id`나 `command`가 비었으면 변화 없음(CUSTOM만, value는 상한 적용) |
 | `clarify.request` | `CUSTOM` name=`hermes.clarify.request`, value=원본(상한 예외) | `blocked(question)`, msg=질문(끝의 `Reply "skip"…` 안내 제거). `prompt_id`가 비었으면 변화 없음 |
-| `approval.settled` / `clarify.settled` | `CUSTOM` name=`hermes.<이벤트>` | `working` |
+| `approval.settled` / `clarify.settled` | `CUSTOM` name=`hermes.<이벤트>` | `working`, msg=마지막 도구 진행 문구 |
 | `run.completed` | 열린 메시지·도구 호출 닫기 → `RUN_FINISHED` {usage: [{inputTokens, outputTokens, totalTokens}]}. usage를 못 풀면 usage만 빼고 닫는다 | `done` |
 | `run.cancelled` | 열린 것 닫기 → `RUN_FINISHED` {outcome: {type: "cancelled"}} | `idle` |
 | 실패 (`GET /v1/runs/{id}` status `failed`) | `RUN_ERROR` {message=output} | `error`, msg=output |
@@ -260,18 +275,18 @@ OSC 7501의 키를 그대로 쓰고, Antee에 필요한 필드만 덧붙인다.
 |---|---|
 | AG-UI `RUN_STARTED` | 루트 `working` |
 | AG-UI `TEXT_MESSAGE_*` 진행 중 | 루트 `working` 유지 (아바타는 별도로 `speaking` 표현) |
-| AG-UI `TOOL_CALL_START` | 루트 `working`, `msg`=도구 이름 (인자·미리보기는 넣지 않음, §4.8) |
+| AG-UI `TOOL_CALL_START` | 변화 없음. 진행 문구는 바로 뒤 `ACTIVITY_SNAPSHOT antee.tool.summary`의 힌트로 온다(§3.3 "도구 진행 문구") |
 | AG-UI `ACTIVITY_*`에 진행률 정보 | `progress` 반영 |
 | AG-UI `RUN_FINISHED` (정상) | 루트 `done` (사용자 미확인) |
 | AG-UI `RUN_FINISHED` (interrupt) | 루트 `blocked` + `kind` |
 | AG-UI `RUN_ERROR` | 루트 `error` |
-| Hermes `hermes.tool.progress` | 루트 `working`, `msg`=도구 이름·요약 |
+| Hermes `hermes.tool.progress` | 루트 `working`, `msg`=도구 진행 요약 문구(§3.3 "도구 진행 문구", 원문 금지) |
 | 터미널 OSC 7501 | 파싱 후 그대로 (§5) |
 | 커넥터가 에이전트와 연결 끊김 | 루트 `error`(msg="에이전트 응답 없음"), 앱 연결 끊김은 앱이 로컬에서 `offline` 표현 |
 | 사용자가 실행을 중단 | 루트 `idle` (스펙: 사용자 인터럽트 시 idle 보고) |
 | `antee_ui.show(mode=ask)` | 루트(또는 해당 하위 작업) `blocked(kind=question)`, `msg`=surface `title` (`docs/GENERATIVE-UI.md` §3.3) |
 | `ask` surface에 action 수신 또는 만료 | `working` |
-| 어댑터 힌트(`status.Hint`, AG-UI로 표현 못 하는 실행 도중 대기, §3.3) | `kind`가 있으면 루트 `blocked(kind)`+`msg`+`approvalId`, 없으면(대기 해제) `working` |
+| 어댑터 힌트(`status.Hint`, `CUSTOM`·`ACTIVITY_SNAPSHOT`에만, §3.3) | `permission`·`question`이면 루트 `blocked(kind)`+`msg`+`approvalId`, `working`(대기 해제·도구 진행 문구)이면 루트 `working`+`msg` |
 
 ### 4.6 아바타 표현 상태와의 관계
 
@@ -314,9 +329,9 @@ OSC 7501의 키를 그대로 쓰고, Antee에 필요한 필드만 덧붙인다.
 | → `working`, `idle` | 없음 | 위젯·Live Activity만 갱신 |
 
 - 푸시·잠금 화면·워치 본문은 상태 레코드 `msg`다. 그래서 `msg`에 **명령 원문을 넣지 않는다.**
-  - `blocked(permission)`: `msg`=걸린 위험 규칙만(예: Hermes `description` "delete in root path"). 명령 원문은 앱 안 고정 네이티브 승인 시트에서만 보여 준다(승인 요청 원본 `CUSTOM` value에서 읽음).
+  - `blocked(permission)`: `msg`=요약 명사구 + 걸린 위험 규칙(예: "폴더 제거 승인 필요 · delete in root path"). 명령 원문은 앱 안 고정 네이티브 승인 시트의 접힌 "자세히 보기"에서만 보여 준다(승인 요청 원본 `CUSTOM` value에서 읽음).
   - `blocked(question)`: `msg`=질문 문장만. 보기·입력은 앱 안 질문 카드.
-  - `working`: `msg`=도구 이름만(Live Activity도 잠금 화면에 보이므로).
+  - `working`: `msg`=도구 진행 요약 문구만(예: "폴더 제거 중...", §3.3 "도구 진행 문구"). Live Activity도 잠금 화면에 보이므로 원문을 넣지 않는다.
 - 같은 레코드의 푸시는 최소 간격(기본 30초)을 둔다.
 - 알림에는 출처(어느 커넥터·어느 에이전트)를 표시한다.
 

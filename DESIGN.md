@@ -704,6 +704,7 @@ storage:
 16. **Hermes 게이트웨이 재시작·서비스 방식 (ADR-017):** 기존 사용자가 게이트웨이를 어떻게 상시 실행하는지(터미널, 자체 서비스 등록 명령, launchd) 실측해 `antee setup`이 재시작할 수 있는 경우를 늘린다. 그 전까지는 launchd 작업만 재시작하고 나머지는 안내만 한다.
 17. **Homebrew tap 위치·바이너리 서명 (ADR-017):** tap 저장소 이름, P7 전에 Developer ID 서명·공증을 붙일지.
 18. **아바타 착용 실측 (§8.2.1):** ① Rive 런타임에서 슬롯 이미지를 실행 중에 바꾸고 뼈대 모션을 따라가게 할 수 있는지(out-of-band 이미지 에셋) ② 배경 제거를 어디서 할지: 에이전트 계정의 Swift 헬퍼(Vision `VNGenerateForegroundInstanceMaskRequest`) vs 앱이 첨부 전에 피사체 들어올리기 ③ 작은 모델(`gpt-6-luna`)이 별칭 목록에서 소품과 슬롯을 일관되게 고르는지 ④ 기본 소품에 실제 제품 모양(비전 프로 등)을 넣을 때 App Store 심사·상표 문제. 기본 카탈로그 이름은 일반명("고글형 헤드셋")으로 두고 별칭으로만 연결 ⑤ 에이전트의 자율 외형 변경(날씨·시간에 맞춤)을 허용할지.
+19. **도구 진행 문구 요약기:** 지금은 규칙 표(`connector/summary.Rules`). 맥미니 로컬 모델로 더 자연스러운 요약을 낼 여지가 있어 `summary.Summarizer` 계약 뒤에 두었다(주입: `hermes.WithSummarizer`, 계약: `summarytest.Check`). 어떤 구현이든 공개 어휘(`summary.Phrases`) 밖의 문구는 낼 수 없다.
 
 ## 15. 참고 자료
 

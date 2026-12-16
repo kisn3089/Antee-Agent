@@ -43,6 +43,7 @@ const (
 	TypeToolCallStart      = "TOOL_CALL_START"
 	TypeToolCallEnd        = "TOOL_CALL_END"
 	TypeCustom             = "CUSTOM"
+	TypeActivitySnapshot   = "ACTIVITY_SNAPSHOT"
 )
 
 // AGUIVersion은 RUN_STARTED.protocolVersion에 싣는 커넥터 자신의 AG-UI 버전이다.
@@ -157,6 +158,30 @@ type Custom struct {
 	Name  string          `json:"name"`
 	Value json.RawMessage `json:"value"`
 	Base
+}
+
+// ActivitySnapshot은 대화 본문이 아닌 진행 정보다. content는 activityType마다 형식이 다르다.
+type ActivitySnapshot struct {
+	Type         string          `json:"type"`
+	MessageID    string          `json:"messageId"`
+	ActivityType string          `json:"activityType"`
+	Content      json.RawMessage `json:"content"`
+	Base
+}
+
+// ActivityToolSummary는 도구 호출 진행 문구의 activityType이다(§3.3, proto/schema/tool-summary.schema.json).
+// AG-UI 스키마가 TOOL_CALL_START에 필드 추가를 막아서(unevaluatedProperties: false) 표준 ACTIVITY_SNAPSHOT으로 보낸다.
+// messageId는 "<toolCallId>.summary". 앱 타임라인은 content.toolCallId로 짝지어 기본 표시에 쓴다(앱에서 요약을 계산하지 않음).
+const ActivityToolSummary = "antee.tool.summary"
+
+// KeyShowCommand는 커넥터가 승인 요청 CUSTOM value(에이전트 원본)에 덧붙이는 키다(proto/schema/approval-request.schema.json).
+// true면 요약을 확신하지 못한 명령이라 앱 승인 시트가 명령 원문을 처음부터 펼쳐 보여 준다. false면 접힌 "자세히 보기".
+const KeyShowCommand = "antee_show_command"
+
+// ToolSummary는 ActivityToolSummary의 content다.
+type ToolSummary struct {
+	ToolCallID string `json:"toolCallId"`
+	Summary    string `json:"summary"`
 }
 
 // 상태 프레임 op(§4.7). 지금은 upsert만 보낸다.
