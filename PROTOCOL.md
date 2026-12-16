@@ -336,7 +336,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 
 ## 7. 커넥터 ↔ 센서 브리지
 
-- 전송: 공유 작업 폴더의 Unix 도메인 소켓, 줄 단위 JSON(JSON Lines) 요청/응답 + 브리지 발신 이벤트.
+- 전송: 브리지 전용 폴더 `/Users/Shared/antee-bridge/bridge.sock`의 Unix 도메인 소켓(공유 작업 폴더 밖, 폴더는 본인 계정 소유 0711, 소켓은 0600 + `user:antee allow write` ACL. 공유 작업 폴더 안에 두면 상속 ACL의 `delete_child`로 에이전트가 소켓을 지우고 같은 경로에 가짜 소켓을 만들 수 있다), 줄 단위 JSON(JSON Lines) 요청/응답 + 브리지 발신 이벤트.
 - 요청 종류: `messages.query`, `messages.watch`, `reminders.query`, `calendar.query`, `photos.query`, `shortcuts.list`, `shortcuts.run`, `files.copy`(승인 토큰 필수).
 - 브리지 발신: `sensor.event`, `access.log`, `bridge.status`(로그인 세션 상태).
 - 스키마는 `proto/schema/bridge/`에 둔다.
