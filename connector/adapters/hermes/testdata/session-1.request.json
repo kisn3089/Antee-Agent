@@ -1,4 +1,5 @@
 {
-  "input": "비밀 단어는 '파랑고래170300'야. 기억만 하고 '기억함'이라고만 답해. 도구는 쓰지 마.",
-  "session_id": "fixture-session-170300"
+  "input": "비밀 단어는 '파랑고래150102'야. 기억만 하고 '기억함'이라고만 답해. 도구는 쓰지 마.",
+  "session_id": "fixture-session-150102",
+  "model": "gpt-6-luna"
 }

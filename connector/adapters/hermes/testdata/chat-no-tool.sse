@@ -1,78 +1,78 @@
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\uc800"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\uc800"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\ub294"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\ub294"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": " Nous"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": " Nous"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": " Research"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": " Research"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\uac00"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\uac00"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": " \ub9cc\ub4e0"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": " \ub9cc\ub4e0"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": " AI"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": " AI"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": " \ube44"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": " \ub3c4"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\uc11c"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\uc6b0"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": " \ud5e4"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\ubbf8"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\ub974"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": " \ud5e4"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\uba54"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\ub974"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\uc2a4"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\uba54"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": " \uc5d0"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\uc2a4"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\uc774"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": " \uc5d0"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\uc804"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\uc774"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\ud2b8"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\uc804"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\ub85c"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\ud2b8"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": ","}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\ub85c"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": " \uc9c8\ubb38"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": ","}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\uc5d0"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": " \uc9c8\ubb38"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": " \ub2f5"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\uc5d0"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\ud558\uace0"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": " \ub2f5"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": " \ubcf5"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\ud558\uace0"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\uc7a1"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": " \uae00"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\ud55c"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\uc4f0\uae30"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": " \uc77c\uc744"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\uc640"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": " \uc815"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": " \ucf54"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\ub9ac"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\ub529"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\ud558\ub294"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\uc744"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": " \ub370"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": " \ub3c4"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": " \ub3c4\uc6c0"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\uc640"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\uc744"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\ub4dc"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": " \ub4dc"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\ub824"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "\ub9bd\ub2c8\ub2e4"}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "\uc694"}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "."}, "finish_reason": null}]}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {"content": "."}, "finish_reason": null}]}
 
-data: {"id": "chatcmpl-971535734b9646b7bf48fc4e6c4a9", "object": "chat.completion.chunk", "created": 1797310776, "model": "hermes-agent", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 14188, "completion_tokens": 40, "total_tokens": 14228}}
+data: {"id": "chatcmpl-be35027c759c4c5e94d027b0c34b9", "object": "chat.completion.chunk", "created": 1797400867, "model": "gpt-6-luna", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 4246, "completion_tokens": 40, "total_tokens": 4286}}
 
 data: [DONE]
 

@@ -1,27 +1,24 @@
 event: response.created
-data: {"type": "response.created", "response": {"id": "resp_f0d6a57dca404e90ab650bed2afe", "object": "response", "status": "in_progress", "created_at": 1797321802, "model": "hermes-agent", "output": []}, "sequence_number": 0}
+data: {"type": "response.created", "response": {"id": "resp_8a94385d2da34827b1722990efee", "object": "response", "status": "in_progress", "created_at": 1797400968, "model": "gpt-6-luna", "output": []}, "sequence_number": 0}
 
 event: response.output_item.added
-data: {"type": "response.output_item.added", "output_index": 0, "item": {"id": "msg_d4b32766e852b0acf201349d", "type": "message", "status": "in_progress", "role": "assistant", "content": []}, "sequence_number": 1}
+data: {"type": "response.output_item.added", "output_index": 0, "item": {"id": "msg_ba15eb77e8947cd355cee27c", "type": "message", "status": "in_progress", "role": "assistant", "content": []}, "sequence_number": 1}
 
 event: response.output_text.delta
-data: {"type": "response.output_text.delta", "item_id": "msg_d4b32766e852b0acf201349d", "output_index": 0, "content_index": 0, "delta": "\uc548\ub155\ud558\uc138\uc694", "logprobs": [], "sequence_number": 2}
+data: {"type": "response.output_text.delta", "item_id": "msg_ba15eb77e8947cd355cee27c", "output_index": 0, "content_index": 0, "delta": "\uc548\ub155\ud558\uc138\uc694, \uc624\ub298", "logprobs": [], "sequence_number": 2}
 
 event: response.output_text.delta
-data: {"type": "response.output_text.delta", "item_id": "msg_d4b32766e852b0acf201349d", "output_index": 0, "content_index": 0, "delta": ", \uc624\ub298", "logprobs": [], "sequence_number": 3}
+data: {"type": "response.output_text.delta", "item_id": "msg_ba15eb77e8947cd355cee27c", "output_index": 0, "content_index": 0, "delta": "\ub3c4 \uc88b\uc740 \ud558\ub8e8 \ubcf4\ub0b4", "logprobs": [], "sequence_number": 3}
 
 event: response.output_text.delta
-data: {"type": "response.output_text.delta", "item_id": "msg_d4b32766e852b0acf201349d", "output_index": 0, "content_index": 0, "delta": "\ub3c4 \uc88b\uc740 \ud558\ub8e8 \ubcf4\ub0b4\uc138\uc694", "logprobs": [], "sequence_number": 4}
-
-event: response.output_text.delta
-data: {"type": "response.output_text.delta", "item_id": "msg_d4b32766e852b0acf201349d", "output_index": 0, "content_index": 0, "delta": "!", "logprobs": [], "sequence_number": 5}
+data: {"type": "response.output_text.delta", "item_id": "msg_ba15eb77e8947cd355cee27c", "output_index": 0, "content_index": 0, "delta": "\uc138\uc694!", "logprobs": [], "sequence_number": 4}
 
 event: response.output_text.done
-data: {"type": "response.output_text.done", "item_id": "msg_d4b32766e852b0acf201349d", "output_index": 0, "content_index": 0, "text": "\uc548\ub155\ud558\uc138\uc694, \uc624\ub298\ub3c4 \uc88b\uc740 \ud558\ub8e8 \ubcf4\ub0b4\uc138\uc694!", "logprobs": [], "sequence_number": 6}
+data: {"type": "response.output_text.done", "item_id": "msg_ba15eb77e8947cd355cee27c", "output_index": 0, "content_index": 0, "text": "\uc548\ub155\ud558\uc138\uc694, \uc624\ub298\ub3c4 \uc88b\uc740 \ud558\ub8e8 \ubcf4\ub0b4\uc138\uc694!", "logprobs": [], "sequence_number": 5}
 
 event: response.output_item.done
-data: {"type": "response.output_item.done", "output_index": 0, "item": {"id": "msg_d4b32766e852b0acf201349d", "type": "message", "status": "completed", "role": "assistant", "content": [{"type": "output_text", "text": "\uc548\ub155\ud558\uc138\uc694, \uc624\ub298\ub3c4 \uc88b\uc740 \ud558\ub8e8 \ubcf4\ub0b4\uc138\uc694!"}]}, "sequence_number": 7}
+data: {"type": "response.output_item.done", "output_index": 0, "item": {"id": "msg_ba15eb77e8947cd355cee27c", "type": "message", "status": "completed", "role": "assistant", "content": [{"type": "output_text", "text": "\uc548\ub155\ud558\uc138\uc694, \uc624\ub298\ub3c4 \uc88b\uc740 \ud558\ub8e8 \ubcf4\ub0b4\uc138\uc694!"}]}, "sequence_number": 6}
 
 event: response.completed
-data: {"type": "response.completed", "response": {"id": "resp_f0d6a57dca404e90ab650bed2afe", "object": "response", "status": "completed", "created_at": 1797321802, "model": "hermes-agent", "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "\uc548\ub155\ud558\uc138\uc694, \uc624\ub298\ub3c4 \uc88b\uc740 \ud558\ub8e8 \ubcf4\ub0b4\uc138\uc694!"}]}], "usage": {"input_tokens": 14186, "output_tokens": 14, "total_tokens": 14200}}, "sequence_number": 8}
+data: {"type": "response.completed", "response": {"id": "resp_8a94385d2da34827b1722990efee", "object": "response", "status": "completed", "created_at": 1797400968, "model": "gpt-6-luna", "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "\uc548\ub155\ud558\uc138\uc694, \uc624\ub298\ub3c4 \uc88b\uc740 \ud558\ub8e8 \ubcf4\ub0b4\uc138\uc694!"}]}], "usage": {"input_tokens": 4244, "output_tokens": 14, "total_tokens": 4258}}, "sequence_number": 7}
 

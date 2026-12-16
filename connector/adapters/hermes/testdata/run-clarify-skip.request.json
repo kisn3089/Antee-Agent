@@ -1,5 +1,5 @@
 {
   "input": "clarify 도구를 딱 한 번 호출해서 질문 3개를 한꺼번에 해줘. (1) 메모 제목: 보기 없이 자유 입력 (2) 메모 내용: 보기 없이 자유 입력 (3) 붙일 태그: 여러 개 선택 가능(multi_select), 보기 work, home, urgent. 답을 받으면 clarify 도구가 돌려준 결과 JSON을 그대로 한 줄로 출력하고 끝내. 파일은 만들지 마.",
-  "session_id": "fixture-run-clarify-skip-123254",
+  "session_id": "fixture-run-clarify-skip-150102",
   "model": "gpt-6-luna"
 }

@@ -1,19 +1,15 @@
 : open
 
 id: 0
-data: {"event": "tool.started", "run_id": "run_e0f3b97d5c5f48b39c5b835db8fd59c9", "timestamp": 1797310841.883171, "tool": "terminal", "preview": "sleep 5 + 1 command", "tool_call_id": "call_S1CsplBOup5EdJV3FpgrZ9oZ", "seq": 0}
+data: {"event": "tool.started", "run_id": "run_97550c79e90a45bab5adc7862b93b867", "timestamp": 1797400938.758336, "tool": "terminal", "preview": "for i in {1..8} + 3 commands", "tool_call_id": "call_03414281b8114ca98c2c088f06575dcc", "seq": 0}
+
+: keepalive
 
 id: 1
-data: {"event": "tool.completed", "run_id": "run_e0f3b97d5c5f48b39c5b835db8fd59c9", "timestamp": 1797310847.1305778, "tool": "terminal", "duration": 0, "error": false, "tool_call_id": "call_S1CsplBOup5EdJV3FpgrZ9oZ", "preview": "", "seq": 1}
+data: {"event": "tool.completed", "run_id": "run_97550c79e90a45bab5adc7862b93b867", "timestamp": 1797400949.074434, "tool": "terminal", "duration": 0, "error": true, "tool_call_id": "call_03414281b8114ca98c2c088f06575dcc", "preview": "", "seq": 1}
 
 id: 2
-data: {"event": "tool.started", "run_id": "run_e0f3b97d5c5f48b39c5b835db8fd59c9", "timestamp": 1797310849.824797, "tool": "terminal", "preview": "sleep 5 + 1 command", "tool_call_id": "call_u72v9c3BB4wcg5ldZmB6aRJa", "seq": 2}
-
-id: 3
-data: {"event": "tool.completed", "run_id": "run_e0f3b97d5c5f48b39c5b835db8fd59c9", "timestamp": 1797310851.383513, "tool": "terminal", "duration": 0, "error": true, "tool_call_id": "call_u72v9c3BB4wcg5ldZmB6aRJa", "preview": "", "seq": 3}
-
-id: 4
-data: {"event": "run.cancelled", "run_id": "run_e0f3b97d5c5f48b39c5b835db8fd59c9", "timestamp": 1797310851.467561, "completed": false, "partial": false, "interrupted": true, "turn_exit_reason": "interrupted_by_user", "seq": 4}
+data: {"event": "run.cancelled", "run_id": "run_97550c79e90a45bab5adc7862b93b867", "timestamp": 1797400949.140227, "completed": false, "partial": false, "interrupted": true, "turn_exit_reason": "interrupted_by_user", "seq": 2}
 
 : stream closed
 

@@ -1,0 +1,155 @@
+package hermes
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+)
+
+// Client는 Hermes Runs API(같은 머신의 127.0.0.1:8642) 클라이언트다.
+// 필드 이름·응답 형식은 testdata/ 캡처와 PROTOCOL.md §3.3을 따른다.
+type Client struct {
+	base string
+	key  string
+	http *http.Client
+}
+
+// NewClient는 루프백 주소만 받는다. API 키를 평문 HTTP로 보내므로 다른 호스트로 새지 않게 막는다
+// (원격 접근은 Hermes가 아니라 커넥터 tsnet으로, AGENTS.md "빠른 참조").
+// hc가 nil이면 http.DefaultClient. 이벤트 스트림이 길게 열리므로 Timeout 대신 ctx로 끊는다.
+func NewClient(baseURL, key string, hc *http.Client) (*Client, error) {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return nil, fmt.Errorf("hermes: base URL: %w", err)
+	}
+	if ip := net.ParseIP(u.Hostname()); u.Scheme != "http" || (u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback())) {
+		return nil, fmt.Errorf("hermes: base URL은 http://루프백 주소만 허용: %q", baseURL)
+	}
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	return &Client{base: strings.TrimSuffix(u.String(), "/"), key: key, http: hc}, nil
+}
+
+// APIError는 2xx가 아닌 응답이다. Hermes 본문 {"error": {"code", "message"}}에서 채운다.
+type APIError struct {
+	Status  int
+	Code    string // invalid_params, gateway_auth_failed, stale_generation …
+	Message string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("hermes: HTTP %d %s: %s", e.Status, e.Code, e.Message)
+}
+
+// RunRequest는 POST /v1/runs 본문이다. SessionID가 같으면 이전 대화를 이어간다.
+// Model은 요청마다 지정한다(테스트는 HERMES_TEST_MODEL, 하드코딩 금지).
+type RunRequest struct {
+	Input     string `json:"input"`
+	SessionID string `json:"session_id,omitempty"`
+	Model     string `json:"model,omitempty"`
+}
+
+// StartRun은 실행을 접수하고 run_id를 돌려준다.
+func (c *Client) StartRun(ctx context.Context, req RunRequest) (string, error) {
+	var res struct {
+		RunID string `json:"run_id"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/v1/runs", req, &res); err != nil {
+		return "", err
+	}
+	if res.RunID == "" {
+		return "", errors.New("hermes: 실행 접수 응답에 run_id 없음")
+	}
+	return res.RunID, nil
+}
+
+// Events는 GET /v1/runs/{id}/events를 읽어 이벤트마다 fn을 부른다. 서버가 스트림을 닫으면 nil.
+// ctx를 취소하면 요청 본문이 닫혀 읽기가 끝난다(Go에서 블로킹 읽기를 멈추는 표준 방법).
+func (c *Client) Events(ctx context.Context, runID string, fn func(RunEvent) error) error {
+	resp, err := c.send(ctx, http.MethodGet, "/v1/runs/"+url.PathEscape(runID)+"/events", nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return ReadSSE(resp.Body, func(f Frame) error {
+		e, err := ParseRunEvent([]byte(f.Data))
+		if err != nil {
+			return err
+		}
+		return fn(e)
+	})
+}
+
+// Approve는 approval.request에 답한다(choice: once·deny·session·always).
+func (c *Client) Approve(ctx context.Context, runID string, r ApprovalResponse) error {
+	return c.do(ctx, http.MethodPost, "/v1/runs/"+url.PathEscape(runID)+"/approval", r, nil)
+}
+
+// Clarify는 clarify.request에 답한다. 건너뛰기는 Answer "".
+func (c *Client) Clarify(ctx context.Context, runID string, r ClarifyResponse) error {
+	return c.do(ctx, http.MethodPost, "/v1/runs/"+url.PathEscape(runID)+"/clarify", r, nil)
+}
+
+// Stop은 실행을 중단한다. 결과는 이벤트 스트림의 run.cancelled로 온다.
+func (c *Client) Stop(ctx context.Context, runID string) error {
+	return c.do(ctx, http.MethodPost, "/v1/runs/"+url.PathEscape(runID)+"/stop", nil, nil)
+}
+
+func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	resp, err := c.send(ctx, method, path, body)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if out == nil {
+		return nil
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxFrame)).Decode(out); err != nil {
+		return fmt.Errorf("hermes: %s %s 응답 JSON: %w", method, path, err)
+	}
+	return nil
+}
+
+// send는 요청을 보내고 2xx가 아니면 *APIError로 바꾼다.
+func (c *Client) send(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.key)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode/100 == 2 {
+		return resp, nil
+	}
+	defer resp.Body.Close()
+	var e struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e)
+	return nil, &APIError{Status: resp.StatusCode, Code: e.Error.Code, Message: e.Error.Message}
+}

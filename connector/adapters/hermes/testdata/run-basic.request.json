@@ -1,4 +1,5 @@
 {
   "input": "현재 폴더의 파일 목록을 보여주고 오늘 날짜를 알려줘.",
-  "session_id": "fixture-run-basic"
+  "session_id": "fixture-run-basic-150102",
+  "model": "gpt-6-luna"
 }

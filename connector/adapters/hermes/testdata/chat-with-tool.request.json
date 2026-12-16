@@ -1,5 +1,5 @@
 {
-  "model": "hermes-agent",
+  "model": "gpt-6-luna",
   "stream": true,
   "messages": [
     {
