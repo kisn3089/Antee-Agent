@@ -57,7 +57,7 @@ Claude Agent SDK ───┤▶ (AG-UI 네이티브)        │                
 | `body` | `ch=agui`면 AG-UI 이벤트, `ch=a2ui`면 A2UI v1.0 메시지를 **수정 없이** 그대로. 나머지는 각 채널 스키마 |
 | `id` | 앱→커넥터 프레임은 멱등 처리 키 |
 
-스키마 단일 원천(ADR-006): `proto/schema/`에 Antee 봉투·확장 스키마를 두고, AG-UI 1.0이 배포하는 JSON Schema를 `proto/vendor/ag-ui/`에 고정 버전으로 포함해 Go·Swift 타입을 함께 생성한다.
+스키마 단일 원천(ADR-006): `proto/schema/`에 Antee 봉투·확장 스키마를 두고, AG-UI 1.0이 배포하는 JSON Schema를 `proto/vendor/ag-ui/`에 고정 버전으로 포함해 Go·Swift 타입을 함께 생성한다. 현재: `proto/schema/envelope.schema.json`·`status.schema.json`, `proto/vendor/ag-ui/1.0/schema.json`(출처·커밋은 같은 폴더 README). Go 타입(`connector/protocol`)은 아직 손으로 쓰고 테스트로 스키마와 필드 이름을 대조한다(생성은 Swift 쪽과 함께 도입).
 
 ## 3. AG-UI 채널 (`ch: "agui"`)
 
@@ -82,14 +82,14 @@ AG-UI 1.0은 안정화된 스펙과 JSON Schema를 제공한다. Antee가 쓰는
 - Antee는 이 흐름을 승인 UI로 그대로 쓴다.
   - interrupt로 끝난 실행 → 커넥터가 상태 레코드를 `blocked`(kind=`permission`/`question`/`auth`)로 갱신 → 앱 승인 화면 + 푸시
   - 사용자 응답 → 커넥터가 AG-UI 재개 입력으로 에이전트에 전달
-- Hermes는 Runs API의 `approval`·`clarify` 엔드포인트로 사람 개입을 지원한다. 두 응답 모두 같은 권한 경로를 쓰며 `execution_generation`으로 오래된 응답을 막는다(§3.3 확정 사항).
+- Hermes는 Runs API의 `approval`·`clarify` 엔드포인트로 사람 개입을 지원한다. 단, Hermes는 실행을 끝내지 않고 도중에 멈추므로 AG-UI interrupt(실행 종료 + 새 실행으로 재개)로 옮기지 않고 상태 레코드 `blocked` + `CUSTOM`으로 표현한다(§3.3 "AG-UI 변환"). 두 응답 모두 같은 권한 경로를 쓰며 `execution_generation`으로 오래된 응답을 막는다(§3.3 확정 사항).
 - 에이전트가 interrupt를 지원하지 않으면 커넥터 정책(도구 이름·인자 기반)으로 승인을 끼워 넣는다. DESIGN.md §14 열린 질문 3.
 
 ### 3.3 어댑터별 매핑
 
 | 에이전트 | 원본 | 변환 |
 |---|---|---|
-| Hermes (1차: Runs API) | `POST /v1/runs` + `GET /v1/runs/{id}/events` 스트림(`tool.started`·`tool.completed` 등), `approval`·`clarify`·`stop` 엔드포인트 | 실행 → `RUN_STARTED/FINISHED`, 도구 → `TOOL_CALL_START/END`, approval 대기 → 상태 레코드 `blocked(permission)`, clarify 대기(`pending_controls[kind=clarify]`) → `blocked(question)`, 사용자 응답 → 해당 엔드포인트 호출, 취소 → `stop`. 필드 구조는 아래 확정 사항 |
+| Hermes (1차: Runs API) | `POST /v1/runs` + `GET /v1/runs/{id}/events` 스트림(`tool.started`·`tool.completed` 등), `approval`·`clarify`·`stop` 엔드포인트 | 실행 → `RUN_STARTED/FINISHED`, 도구 → `TOOL_CALL_START/END`, approval 대기 → 상태 레코드 `blocked(permission)`, clarify 대기(`pending_controls[kind=clarify]`) → `blocked(question)`, 사용자 응답 → 해당 엔드포인트 호출, 취소 → `stop`. 필드 구조는 아래 확정 사항, 구현된 변환은 아래 "AG-UI 변환 (구현)" |
 | Hermes (대비책: Chat Completions) | OpenAI 호환 SSE(`chat.completion.chunk`) + `hermes.tool.progress` | chunk → `TEXT_MESSAGE_*`, tool progress → `TOOL_CALL_START`/`TOOL_CALL_END` + 원본은 `CUSTOM(name="hermes.tool.progress")`로 보존. 요청 시작/종료 → `RUN_STARTED`/`RUN_FINISHED` |
 | Claude Agent SDK | AG-UI 공식 통합이 존재 | 거의 그대로 통과 (후순위 어댑터) |
 | 터미널 에이전트 (Claude Code, Codex 등) | PTY 출력 + OSC 7501 | AG-UI 텍스트 스트림은 만들지 않는다(화면 출력은 터미널 영역). 상태 레코드만 생성 (§5) |
@@ -130,6 +130,36 @@ AG-UI 1.0은 안정화된 스펙과 JSON Schema를 제공한다. Antee가 쓰는
 - **Responses API** **[캡처]**: `previous_response_id`와 `conversation`(문자열 id) 모두 맥락을 이어간다. 단, 응답 객체의 두 필드는 항상 `null`로 돌아오므로 커넥터가 직접 기록한다. 스트림 이벤트는 OpenAI 표준(`response.created` → `output_item.added` → `output_text.delta`… → `output_text.done` → `output_item.done` → `response.completed`).
 
 **상태 레코드 매핑:** `approval.request` → `blocked(kind=permission)`, clarify 대기 → `blocked(kind=question)`, `approval.settled`/`clarify.settled` → `working` 복귀, `run.completed` → `done`, `run.cancelled` → `idle`, `failed` → `error`.
+
+#### Hermes Runs API → AG-UI·상태 레코드 변환 (구현: `connector/adapters/hermes/agui.go`)
+
+AG-UI 사실은 고정한 스키마 `proto/vendor/ag-ui/1.0/schema.json`과 스펙 문서(docs.ag-ui.com/spec/1.0, 저장소 `docs/spec/1.0/`)로 확인했다. 기대값은 `testdata/golden/<시나리오>.jsonl`(골든 테스트, `-update`로 재생성).
+
+| Hermes 이벤트 | AG-UI (`ch: agui`) | 상태 레코드 (`ch: status`, 루트) |
+|---|---|---|
+| 실행의 첫 이벤트 (Hermes에는 시작 이벤트가 없음) | 먼저 `RUN_STARTED` {threadId=session_id, runId=run_id, protocolVersion "1.0"} | `working` |
+| `message.delta` | 열린 메시지가 없으면 `TEXT_MESSAGE_START`(role assistant, messageId `<run_id>.m<n>`), 그다음 `TEXT_MESSAGE_CONTENT` | 변화 없음 |
+| `tool.started` | 열린 텍스트 메시지 `TEXT_MESSAGE_END` → `TOOL_CALL_START` {toolCallId=tool_call_id, toolCallName=tool} | `working`, msg=`도구: preview` |
+| `tool.completed` | `TOOL_CALL_END` | 변화 없음 |
+| `approval.request` | `CUSTOM` name=`hermes.approval.request`, value=원본 | `blocked(permission)`, msg=`description: command`, approvalId=prompt_id |
+| `clarify.request` | `CUSTOM` name=`hermes.clarify.request`, value=원본 | `blocked(question)`, msg=질문(끝의 `Reply "skip"…` 안내 제거) |
+| `approval.settled` / `clarify.settled` | `CUSTOM` name=`hermes.<이벤트>` | `working` |
+| `run.completed` | 열린 메시지·도구 호출 닫기 → `RUN_FINISHED` {usage: [{inputTokens, outputTokens, totalTokens}]} | `done` |
+| `run.cancelled` | 열린 것 닫기 → `RUN_FINISHED` {outcome: {type: "cancelled"}} | `idle` |
+| 실패 (`GET /v1/runs/{id}` status `failed`) | `RUN_ERROR` {message=output} | `error`, msg=output |
+| 그 밖의 이벤트 | `CUSTOM` name=`hermes.<이벤트>`, value=원본 | 변화 없음 |
+
+- 원본 보존: 도구·종료 이벤트는 AG-UI 공통 필드 `rawEvent`에 Hermes 원본을 그대로 싣는다(`tool.completed`의 error·duration, `run.completed`의 output 등). `timestamp`는 Hermes 초(소수)를 밀리초 정수로 바꾼다(스펙: 정수, 관례상 epoch ms).
+- 봉투 `id`는 `<run_id>.<n>`(실행 안에서 순번), `ts`는 Hermes timestamp(UTC).
+- 실행이 닫힌 뒤(`RUN_FINISHED`·`RUN_ERROR`) 온 이벤트는 버린다(스펙: 닫힌 실행에 더 보내지 않음).
+
+**AG-UI 1.0 스펙과 이 문서의 차이 (2026-12-16 확인, 위 구현은 스펙을 따름):**
+
+1. **승인·되묻기는 AG-UI interrupt로 보내지 않는다.** AG-UI의 interrupt는 실행을 `RUN_FINISHED {outcome: {type: "interrupt", interrupts: [...]}}`로 **끝내고**, 답은 `resume`을 실은 **새 실행**으로 보낸다("소비자→생산자 실행 중 채널이 없다"). Hermes는 같은 실행 안에서 멈췄다가 이어지므로 이 모델에 맞지 않는다. 그래서 Hermes의 대기는 `CUSTOM` + 상태 레코드 `blocked`로만 표현한다. §3.2의 interrupt 흐름은 AG-UI를 그대로 말하는 에이전트(Claude Agent SDK 등)에 해당한다.
+2. **`TOOL_CALL_END`는 "도구 실행 끝"이 아니라 "인자 전송 끝"이다.** 도구 결과는 `TOOL_CALL_RESULT`(messageId·content 필수)로 따로 온다. Hermes `tool.completed`에는 결과 본문이 없어(preview `""`) `TOOL_CALL_RESULT`를 만들지 않고(내용을 지어내지 않음), Hermes가 인자를 주지 않으니 `TOOL_CALL_ARGS`도 없다. `TOOL_CALL_END`를 `tool.completed` 시점에 보내는 것은 스펙상 허용된다(닫는 시점은 생산자 재량). 앱은 END를 "도구 끝남"으로 해석하지 말고 상태 레코드를 본다.
+3. **취소는 `RUN_FINISHED` + `outcome: cancelled`** (1.0에서 추가). 성공으로도 실패로도 보고하면 안 된다.
+4. **텍스트 메시지와 도구 호출은 겹쳐도 된다.** 스펙은 실행이 끝나기 전에 닫으라고만 한다. 도구 앞에서 메시지를 닫는 것은 Hermes 응답 단위에 맞춘 선택이다.
+5. **실패 이벤트는 미확인.** `model-bogus` 캡처에는 이벤트 스트림이 없고 최종 상태(`failed`, output=공급자 오류)만 있다. 그래서 변환기는 `Fail(runID, message, at)`을 따로 두고, 스트림이 종료 이벤트 없이 끝나면 호출자가 `GET /v1/runs/{id}`로 확인해 넘긴다. 실패 이벤트가 캡처되면 매핑을 추가한다(그전까지는 `CUSTOM`으로 넘어감).
 
 ### 3.4 SDK
 

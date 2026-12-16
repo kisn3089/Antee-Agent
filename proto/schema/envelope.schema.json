@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antee.local/proto/schema/envelope.schema.json",
+  "title": "Antee 봉투",
+  "description": "앱 ↔ 커넥터 프레임 공통 봉투 (PROTOCOL.md §2). body는 ch에 따라 AG-UI 이벤트(ch=agui, proto/vendor/ag-ui/1.0/schema.json#/$defs/Event), 상태 프레임(ch=status, status.schema.json), A2UI 메시지(ch=a2ui), Antee 확장(ch=antee)이다.",
+  "type": "object",
+  "properties": {
+    "v": { "const": 1, "description": "Antee 프로토콜 버전 (§8)" },
+    "id": { "type": "string", "minLength": 1, "description": "프레임 id. 앱→커넥터 프레임은 멱등 처리 키" },
+    "ch": { "enum": ["agui", "status", "a2ui", "antee"] },
+    "ts": { "type": "string", "format": "date-time" },
+    "agentId": { "type": "string" },
+    "threadId": { "type": "string" },
+    "runId": { "type": "string" },
+    "body": { "type": "object" }
+  },
+  "required": ["v", "id", "ch", "ts", "body"],
+  "additionalProperties": false
+}

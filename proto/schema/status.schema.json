@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antee.local/proto/schema/status.schema.json",
+  "title": "Antee 상태 프레임 (ch=status의 body)",
+  "description": "OSC 7501(Program Status Protocol rev 0.4) 의미 체계의 상태 레코드 (PROTOCOL.md §4.3, §4.7). 갱신은 레코드 전체 교체.",
+  "type": "object",
+  "properties": {
+    "op": { "enum": ["upsert", "clear", "snapshot"], "description": "upsert·clear는 record, snapshot은 records(전체 목록)" },
+    "record": { "$ref": "#/$defs/StatusRecord" },
+    "records": { "type": "array", "maxItems": 256, "items": { "$ref": "#/$defs/StatusRecord" } }
+  },
+  "required": ["op"],
+  "additionalProperties": false,
+  "$defs": {
+    "StatusRecord": {
+      "type": "object",
+      "properties": {
+        "agentId": { "type": "string", "description": "Antee: 어느 에이전트의 레코드인지" },
+        "id": { "type": ["string", "null"], "maxLength": 128, "description": "OSC 7501: '/'로 계층 표현(최대 8단계, §4.4). null = 루트(에이전트 전체)" },
+        "state": { "enum": ["idle", "working", "blocked", "done", "error"], "description": "OSC 7501 상태 (§4.2). 삭제는 state가 아니라 op=clear" },
+        "kind": { "enum": ["permission", "question", "auth"], "description": "OSC 7501: state=blocked일 때만" },
+        "progress": { "type": "integer", "minimum": 0, "maximum": 100, "description": "OSC 7501: 없으면 진행률 미정" },
+        "app": { "type": "string" },
+        "title": { "type": "string", "description": "OSC 7501 (Antee 내부는 base64가 아닌 UTF-8)" },
+        "msg": { "type": "string", "description": "OSC 7501 (Antee 내부는 base64가 아닌 UTF-8)" },
+        "source": { "enum": ["agui", "osc7501", "hermes", "connector"], "description": "Antee: 레코드를 만든 입력" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "seenAt": { "type": ["string", "null"], "format": "date-time", "description": "Antee: done·error를 사용자가 확인한 시각" },
+        "approvalId": { "type": "string", "description": "Antee: blocked(permission)에 연결된 승인 요청" }
+      },
+      "required": ["id", "state"],
+      "additionalProperties": false
+    }
+  }
+}
