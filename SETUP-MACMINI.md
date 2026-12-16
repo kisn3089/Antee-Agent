@@ -81,7 +81,9 @@ screencapture -x /Users/Shared/antee-workspace/scratch/screen-test.png   # 검�
 who   # console에 antee, inseong은 백그라운드 세션으로 보여야 함
 ```
 
-### 1-2. 계정 공유용 1Password 전용 보관함 (DESIGN.md ADR-015)
+### 1-2. (선택, P3.7 ② 이후) 1Password 공급자 (DESIGN.md ADR-015)
+
+기본 계정 공유는 아이폰 보안 입력 카드라 이 단계 없이도 동작한다. 1Password를 붙일 때만 한다. 토큰은 `antee`가 아니라 **브로커 계정**에 둔다(위치는 DESIGN.md §14-15).
 
 1Password 유료 요금제가 필요하다(무료 요금제 없음).
 
@@ -303,7 +305,7 @@ rm -f "$H"   # 끝나면 헤더 파일 삭제
 - [ ] `antee` 계정, 공유 작업 폴더 + `user:antee` ACL
 - [ ] 에이전트 계정에서 본인 홈 폴더 접근이 거부됨
 - [ ] `antee` 화면 세션 + 화면 기록·손쉬운 사용 권한, 본인 계정은 백그라운드 로그인 유지 (1-1)
-- [ ] 에이전트 전용 Chrome 데이터 폴더, "Antee Agent" 보관함 + 읽기 전용 서비스 계정 토큰(키체인) (1-1, 1-2)
+- [ ] 에이전트 전용 Chrome 데이터 폴더 (1-1). 1Password 공급자는 선택 (1-2, P3.7 ② 이후)
 - [ ] `hermes --tui`에서 ChatGPT 구독 모델로 도구 사용 대화 성공
 - [ ] `hermes gateway`가 127.0.0.1:8642에서 대기 (LaunchDaemon `com.antee.hermes-gateway`)
 - [ ] antee 셸 PATH에 `/Users/inseong` 경로 없음, `approvals.mode: manual`, clarify 켜짐(300초)
