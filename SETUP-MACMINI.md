@@ -315,3 +315,32 @@ rm -f "$H"   # 끝나면 헤더 파일 삭제
 - [ ] (선택) 메시지·문자 전달·Mail·Antee 단축어 폴더
 
 다음 단계: Apple Developer 가입 없이 진행 가능한 P0 — 커넥터(Go) 뼈대에서 위 캡처를 재생하는 목 서버부터 만든다.
+
+---
+
+## 9. 기존 Hermes 사용자 설치 (P1.5, DESIGN.md ADR-017)
+
+위 1~8단계는 두 계정 구조를 처음부터 만드는 개발용 런북이다. 이미 본인 계정에서 Hermes를 쓰고 있다면 아래 두 명령으로 끝난다. **설계 단계 문서이며 아직 구현 전이다.**
+
+```bash
+brew install <tap>/antee     # tap 이름 미정 (DESIGN.md §14-17)
+antee setup                  # Hermes가 도는 계정에서, sudo 없이
+```
+
+`antee setup`이 하는 일 (다시 실행해도 안전, 이미 된 단계는 확인만):
+
+1. **탐지:** `hermes` 실행 파일 → `HERMES_HOME`(없으면 `~/.hermes`)의 `.env` → `GET /health`(`platform`·`version`) → `GET /v1/capabilities`.
+2. **호환 확인:** 버전 하한과 필수 기능 플래그(Runs·이벤트 SSE·승인·중지). 모자라면 이유를 보여 주고 멈춘다.
+3. **Hermes 설정 (동의할 때만):** 바꿀 내용을 보여 주고 묻는다 → `.env`·`config.yaml`을 `~/.antee/backup/<시각>/`에 백업 → `API_SERVER_ENABLED=true`, 키가 없을 때만 새로 생성 → `approvals.mode: manual` 제안 → 게이트웨이 재시작(launchd 작업이면 자동, 아니면 안내 후 `/health` 대기). `API_SERVER_HOST`가 `127.0.0.1`이 아니면 멈춘다.
+4. **키 복사:** `~/.antee/secrets/hermes.key`(0600). 화면·로그·명령줄 인자·plist에 키를 쓰지 않는다.
+5. **tsnet 로그인:** 터미널에 인증 링크와 QR → 폰으로 로그인. 로그인한 tailnet 사용자가 기본 허용 사용자가 된다.
+6. **상시 실행:** `~/Library/LaunchAgents/com.antee.connector.plist` 등록.
+7. **앱 페어링:** QR(노드 이름 + 10분·1회용 토큰)을 Antee 앱으로 찍는다. 나중에 기기를 더 붙일 때는 `antee pair`.
+
+**단일 계정 모드:** 이렇게 설치하면 대화·상태·승인과 공유 작업 폴더 보기만 켜진다. 메시지·캘린더 등 사용자 데이터, 계정 로그인 대행(브로커), 화면 조작(computer use), 네트워크 필터는 앱에 "두 계정 구조로 전환하면 켤 수 있음"으로 보인다. 이 모드의 Hermes는 Antee와 상관없이 본인 홈 폴더에 접근할 수 있다(기존과 같음).
+
+| 하려는 일 | 명령 |
+|---|---|
+| 상태 점검 | `antee setup` (다시 실행) |
+| 두 계정 구조로 전환 | `antee setup --split` (sudo 필요. 에이전트 계정 생성 → 그 계정에 Hermes 새로 설치·모델 재인증 → 커넥터 상태 이전, 재페어링 없음 → 본인 계정 API 서버 설정 원복. 본인 `~/.hermes`의 세션·메모리·자격 증명은 옮기지 않음) |
+| 제거 | `antee uninstall` → `brew uninstall antee` (LaunchAgent 해제 → tailnet 노드 로그아웃 → 키 파일 삭제 → `.env`·`config.yaml` 백업 복원. 설치 후 고친 파일이면 차이를 보여 주고 묻는다. `--purge`면 `~/.antee`도 삭제) |

@@ -1,7 +1,7 @@
 # Antee 설계 문서
 
 - 작성: 2026-12-11
-- 상태: 초안 v0.10 (P0 착수 전) — v0.2: 앱 이름 Antee 확정 / v0.3: 센서·데이터 소스 문서(SENSORS.md) 분리, 접근 로그 추가 / v0.4: 두 계정 구조, 센서 브리지(Swift, ADR-008), 공유 작업 폴더, 권한 단계, P3.5 추가 / v0.5: 프로토콜 문서(PROTOCOL.md) 분리, AG-UI 채택(ADR-009), 상태 레코드 = OSC 7501 의미 체계(ADR-010), 아바타 상태 재정의 / v0.6: 권한 문서(PERMISSIONS.md), JSON 매니페스트 기반 설정(ADR-011), 메일 Mail 앱 경유(ADR-012), 에이전트 네트워크 권한 / v0.7: 생성형 UI 문서(GENERATIVE-UI.md), A2UI v1.0 채택(ADR-013), Apple 카탈로그 / v0.8: computer use를 위해 에이전트 계정을 화면 세션(콘솔) 계정으로, 본인 계정은 백그라운드 세션으로(ADR-014) / v0.9: 에이전트 전용 Chrome 데이터 폴더, 계정 공유는 전용 보관함 + 커넥터 입력(ADR-015) / v0.10: ADR-015를 자격 증명 브로커로 재작성 — 보안 입력 카드 기본, 1Password 선택, origin 대조, OTP 불투명 참조, P3.7 추가
+- 상태: 초안 v0.11 (P0 착수 전) — v0.2: 앱 이름 Antee 확정 / v0.3: 센서·데이터 소스 문서(SENSORS.md) 분리, 접근 로그 추가 / v0.4: 두 계정 구조, 센서 브리지(Swift, ADR-008), 공유 작업 폴더, 권한 단계, P3.5 추가 / v0.5: 프로토콜 문서(PROTOCOL.md) 분리, AG-UI 채택(ADR-009), 상태 레코드 = OSC 7501 의미 체계(ADR-010), 아바타 상태 재정의 / v0.6: 권한 문서(PERMISSIONS.md), JSON 매니페스트 기반 설정(ADR-011), 메일 Mail 앱 경유(ADR-012), 에이전트 네트워크 권한 / v0.7: 생성형 UI 문서(GENERATIVE-UI.md), A2UI v1.0 채택(ADR-013), Apple 카탈로그 / v0.8: computer use를 위해 에이전트 계정을 화면 세션(콘솔) 계정으로, 본인 계정은 백그라운드 세션으로(ADR-014) / v0.9: 에이전트 전용 Chrome 데이터 폴더, 계정 공유는 전용 보관함 + 커넥터 입력(ADR-015) / v0.10: ADR-015를 자격 증명 브로커로 재작성 — 보안 입력 카드 기본, 1Password 선택, origin 대조, OTP 불투명 참조, P3.7 추가 / v0.11: 기존 Hermes 사용자 설치(ADR-017) — Homebrew tap + `antee setup`, 단일 계정 모드, P1.5 추가
 - 독자: 개발자 본인 + Claude Code. 기능을 추가하거나 구조를 바꿀 때 이 문서의 원칙(§2)과 결정 기록(§12)을 먼저 확인한다.
 
 ---
@@ -142,7 +142,7 @@ agents:
   - id: hermes
     kind: hermes
     base_url: http://127.0.0.1:8642
-    api_key_env: HERMES_API_SERVER_KEY
+    api_key_file: ~/.antee/secrets/hermes.key   # 0600, antee setup이 복사 (ADR-017)
 files:
   roots:
     - path: /Users/Shared/antee-workspace
@@ -203,7 +203,7 @@ storage:
 - **통신:** 브리지 전용 폴더 `/Users/Shared/antee-bridge/`의 Unix 도메인 소켓. 공유 작업 폴더에는 두지 않는다(에이전트가 `delete_child`로 지우고 가짜 소켓을 만들 수 있음). 폴더는 본인 계정 소유 0711(`antee`는 통과만, 목록·생성·삭제 불가), 소켓은 브리지가 만들고 0600 + `user:antee` ACL로 에이전트 계정만 연결을 허용한다(별도 그룹 없음, P3.5에서 실측). 커넥터가 정의한 요청 종류만 받고, 매 요청을 커넥터의 권한 정책과 대조한다.
 - **활용·참고할 부품:** BlueBubbles 서버(메시지 DB 감시 구조), imessage-kit·imsg 등(WAL 감시 방식), osxphotos(사진 DB 조회), Apple `shortcuts` CLI.
 - **백그라운드 세션에서 동작:** 본인 계정은 화면을 갖지 않는다(ADR-014). 브리지는 화면 없이 되는 일(DB 감시, EventKit, `shortcuts` CLI)만 맡는다. 백그라운드 세션에서 실제로 되는지는 P3.5에서 실측한다(§14).
-- **같은 계정 모드:** 에이전트를 본인 계정에서 돌리는 사용자도 브리지를 관문으로 유지한다(접근 로그·승인 흐름 동일).
+- **단일 계정 모드:** 에이전트를 본인 계정에서 돌리는 사용자(기존 Hermes 사용자)에게는 브리지의 사용자 데이터 소스를 켜지 않는다. 두 계정 구조로 전환한 뒤에만 켠다(ADR-017).
 - 상세: `docs/SENSORS.md` §3~§7, ADR-008.
 
 ## 6. 프로토콜
@@ -236,7 +236,7 @@ storage:
 | 푸시 내용 노출 | 기기별 X25519 키 쌍. 커넥터가 공개키로 암호화, NSE가 키체인의 비밀키로 복호화. 게이트웨이는 평문을 보지 못함 |
 | 파일 경로 탈출 | 요청 경로를 `filepath.Clean` + 심볼릭 링크 해석 후 허용 루트 하위인지 검사. 테스트 필수 |
 | 에이전트의 위험 작업 | 승인 요청 필수, 만료 시 자동 거절 |
-| 키 유출 | Hermes API 키는 커넥터 환경변수로만. 앱에 전달하지 않음. 명령줄 인자로 넘기지 않음(`ps`로 다른 계정에 보임) |
+| 키 유출 | Hermes API 키는 커넥터 키 파일(0600)로만(ADR-017). launchd plist·로그·터미널 출력에 넣지 않음. 앱에 전달하지 않음. 명령줄 인자로 넘기지 않음(`ps`로 다른 계정에 보임) |
 | 기기 코드 피싱 (모델 공급자 계정 탈취) | 기기 코드 인증은 평소 꺼 둔다. 토큰 문제로 상시 켜야 하면, 기기 코드는 맥미니에서 사용자가 직접 시작한 인증에서만 입력한다. 프롬프트(메시지·메일·웹)로 들어와 에이전트 답변·알림·승인 카드로 전달되는 기기 코드·기기 인증 링크는 커넥터가 가리고 경고한다(edge redaction 정책에 포함). 상세: `SETUP-MACMINI.md` §3 |
 | 기기 분실 | 커넥터에서 기기 등록 해제 → 토큰·공개키 폐기 |
 | 에이전트의 임의 외부 연결 (SSH·DB·SMTP 등) | Antee macOS 앱의 Network Extension 콘텐츠 필터가 에이전트 계정 프로세스의 연결만 판정. 프로토콜별 차단/연결마다 승인, 접근 로그. 상세: `docs/PERMISSIONS.md` §5.2 |
@@ -388,10 +388,11 @@ storage:
 |---|---|---|---|
 | P0 | connector 뼈대: tsnet 노드, SSE + POST, `hello/welcome`, Hermes 어댑터, `message.send→delta` | 2–3주 | tailnet의 다른 기기에서 `curl`(`-N /v1/stream` + `POST /v1/frames`)로 Hermes와 스트리밍 대화가 됨. 끊었다가 `Last-Event-ID`로 붙으면 빠진 이벤트가 옴. 허용 목록 밖 사용자는 거절됨 |
 | P1 | iOS/iPadOS 앱: 커넥터 등록, 에이전트 목록, 스트리밍 대화(AG-UI), 도구 작업 로그, 상태 레코드 기반 상태 표시 | 3–4주 | 폰에서 맥미니 Hermes와 대화하고 도구 진행 상황이 실시간으로 보임 |
+| P1.5 | 설치기: Homebrew tap, `antee setup`(Hermes 공급자 탐지·호환 게이트·동의 후 API 서버 켜기·키 복사), LaunchAgent, tsnet 로그인 QR, 앱 페어링 QR, 단일 계정 모드, `antee uninstall` (ADR-017) | 1–2주 | API 서버가 꺼진 기존 Hermes 사용자 맥(본인 계정)에서 `brew install` + `antee setup`만으로 아이폰 앱 대화가 됨. `.env` 백업이 생기고, 키가 `ps`·launchd plist·로그·터미널 출력 어디에도 없음. Hermes는 `127.0.0.1` 유지. 호환 안 되는 Hermes는 이유와 함께 중단. 단일 계정 모드에서 브리지·브로커·computer use가 `needs_setup`으로 보임. `antee uninstall` 뒤 `.env` 해시가 설치 전과 같고, LaunchAgent가 없고, tailnet에서 노드가 사라짐 |
 | P2 | push-gateway, 기기 등록, 암호화 푸시, NSE, 승인 액션, 루틴 + App Intents 4종 | 2–3주 | 앱 종료 상태에서 승인 알림 수신 → 버튼으로 승인 → 에이전트가 진행. 단축어로 루틴 실행 성공 |
 | P2.5 | 생성형 UI: A2UI 검증·저장(커넥터), `antee_ui` MCP 도구, SwiftUI 렌더러(기본 카탈로그 + Map·Chart·FilePreview·OpenLink), `ask` 모드 ↔ `blocked(question)` | 2–3주 | Hermes가 `antee_ui.show(mode=ask)`로 선택지를 띄우고, iPhone에서 고른 값이 도구 결과로 에이전트에 돌아감. 카탈로그 밖 surface는 커넥터가 거절. 재연결 후 열린 surface 복원 |
 | P3 | macOS 앱 (공용 SwiftUI + 메뉴바) | 2주 | Mac에서 같은 세션이 동기화되어 보임 |
-| P3.5 | 센서 브리지: 두 계정 구조, 공유 작업 폴더, 메시지 실시간 감시, 승인 후 복사, 접근 로그 (사진·단축어 실행은 이후) | 2–3주 | 새 iMessage/SMS가 수 초 안에 커넥터에 `sensor.event`로 도착. 승인 후 파일 복사 동작. 접근 기록 화면에 표시 |
+| P3.5 | 센서 브리지: 두 계정 구조, 공유 작업 폴더, 메시지 실시간 감시, 승인 후 복사, 접근 로그 (사진·단축어 실행은 이후) | 2–3주 | 단일 계정 모드에서 `antee setup --split`으로 전환하면 재페어링 없이 같은 기기로 이어지고, 본인 계정의 API 서버 설정이 원복됨. 새 iMessage/SMS가 수 초 안에 커넥터에 `sensor.event`로 도착. 승인 후 파일 복사 동작. 접근 기록 화면에 표시 |
 | P3.7 | 자격 증명 브로커 ① 보안 입력 카드(1회용·저장) + origin 대조 + `login`·`fill_otp` ② 1Password 선택 공급자 (§14-13·15 실측 후) | 2–3주 | ①: 아이폰 카드로 입력한 값으로 에이전트가 로그인하고, 도구 결과·로그·스크린샷 어디에도 값이 없음. 다른 origin 페이지에서는 입력 거부. 문자 OTP가 `challenge_ref`로만 전달됨 ②: `op://` 참조 항목이 Face ID 승인 후에만 조회됨 |
 | P4 | 파일 뷰어 | 1–2주 | allowlist 폴더 탐색, md·PDF·이미지 미리보기. path traversal 테스트 통과 |
 | P5 | 아바타 (Rive 상태머신) | 2–3주 | §8.2의 상태 7종이 실제 이벤트로 전환됨 |
@@ -576,6 +577,38 @@ storage:
   - **다시 볼 조건:** 앱→커넥터로 연속 스트림이 필요해질 때(음성 원본 실시간 전송 등). 그때는 그 기능만 별도 WebSocket 엔드포인트로 추가하고 나머지는 유지한다.
   - SSE는 텍스트라 바이너리(파일·스크린샷)는 봉투에 싣지 않고 `GET /v1/files/…`로 따로 받는다.
 
+### ADR-017 기존 Hermes 사용자는 설치만으로 연결한다 (단일 계정 모드 + 분리 전환)
+- 요구: 이미 Hermes를 쓰던 사용자가 계정을 새로 만들거나 Hermes를 다시 설치하지 않고, 설치 명령 하나와 `antee setup`만으로 아이폰에서 대화·승인까지 된다.
+- 결정:
+  - **배포는 Homebrew tap.** `brew install <tap>/antee` 한 줄로 커넥터 바이너리(`antee`)를 설치하고, 이어서 `antee setup`을 실행한다. 이것은 개발용 런북이 아니라 제품 설치기다. `antee setup`은 다시 실행해도 안전하다(이미 된 단계는 확인만 한다).
+  - **에이전트 탐지는 공급자 계약으로.** 커넥터에 `AgentProvider` 계약(`Detect`·`Configure`·`Health`)을 두고 Hermes를 첫 공급자로 구현한다. Claude Code 등은 같은 계약으로 나중에 붙인다. 계약 테스트는 공급자 공통으로 하나만 둔다.
+  - **Hermes 탐지 순서:** ① `hermes` 실행 파일(`PATH`, `~/.local/bin/hermes`) ② 설정 폴더(`HERMES_HOME`, 없으면 `~/.hermes`)의 `.env`에서 `API_SERVER_ENABLED`·`API_SERVER_KEY`·`API_SERVER_HOST`·`API_SERVER_PORT` ③ `GET /health`(`platform: hermes-agent`, `version`) ④ 키로 `GET /v1/capabilities`.
+  - **호환 게이트:** 버전 하한(캡처 기준 `1.0.4`)과 `capabilities.features`의 필수 항목(`run_submission`, `run_events_sse`, `run_approval_response`, `approval_events`, `run_stop`)이 모두 있어야 진행한다. 모자라면 설치를 멈추고 이유와 `hermes` 업데이트 방법을 보여 준다. 버전 숫자보다 기능 플래그를 우선한다(버전이 높아도 플래그가 빠지면 중단).
+  - **Hermes 설정은 동의 후에만, 백업 먼저.** API 서버가 꺼져 있으면 무엇을 바꾸는지 보여 주고 사용자가 동의해야만 ① `.env`·`config.yaml`을 `~/.antee/backup/<시각>/`에 복사(0600) ② `API_SERVER_ENABLED=true` ③ `API_SERVER_KEY`가 없을 때만 새로 만든다(있으면 그대로 쓴다. 다른 클라이언트가 쓰고 있을 수 있다) ④ 게이트웨이 재시작. `approvals.mode`가 `manual`이 아니면 같은 방식으로 바꾸기를 제안한다(`smart`는 `rm -rf`를 자동 승인했다, `SETUP-MACMINI.md` §4). 거절하면 대화는 되지만 앱의 승인은 Hermes가 묻는 것만 온다고 알린다.
+  - **게이트웨이 재시작은 아는 방법만.** `hermes gateway`를 실행하는 launchd 작업을 찾으면 `launchctl kickstart -k`로 재시작한다. 못 찾으면 사용자에게 직접 재시작하라고 안내하고 `/health`가 돌아올 때까지 기다린다. Hermes 자체 서비스 관리 방식은 실측 전이라 추측해서 호출하지 않는다(§14-16).
+  - **키 취급:** 키는 커넥터 설정 폴더의 키 파일(`~/.antee/secrets/hermes.key`, 0600)로만 복사한다. 명령줄 인자·launchd plist·로그·터미널 출력에 넣지 않는다(설치기도 키를 화면에 찍지 않는다). Hermes는 `127.0.0.1`에만 둔다. `API_SERVER_HOST`가 루프백이 아니면 설치를 멈추고 되돌리기를 안내한다.
+  - **실행 위치:** 커넥터는 **Hermes가 도는 계정**의 LaunchAgent(`~/Library/LaunchAgents/com.antee.connector.plist`)로 등록한다. sudo가 필요 없다. 같은 계정이어야 `127.0.0.1:8642`와 `~/.hermes`를 그대로 쓸 수 있다.
+  - **단일 계정 모드:** 기존 사용자는 대개 본인 계정에서 Hermes를 돌린다. 이 경우 커넥터는 `mode: single`로 동작하고 **대화·상태·승인(P0–P2 범위)과 공유 작업 폴더 파일 보기**만 켠다. 계정 분리에 기대는 기능 — 센서 브리지의 사용자 데이터 소스, 승인 후 복사, 자격 증명 브로커(ADR-015), computer use(ADR-014), 에이전트 네트워크 필터(`PERMISSIONS.md` §5.2) — 는 끈다. 앱에는 권한 매니페스트의 소스 `status: needs_setup`과 설명 문구("두 계정 구조로 전환하면 켤 수 있습니다")로 보인다. 앱 화면을 따로 하드코딩하지 않는다.
+  - **분리 전환:** `antee setup --split`이 두 계정 구조로 옮긴다. 에이전트 계정 생성·공유 작업 폴더 ACL(`SETUP-MACMINI.md` §1) → 그 계정에 Hermes 새로 설치·모델 재인증 → 커넥터 상태(`~/.antee`: tsnet 노드 상태·기기 목록·DB)를 sudo로 옮겨 **재페어링 없이** 이어짐 → 본인 계정의 API 서버 설정을 백업으로 되돌림. 본인 계정의 `~/.hermes`(세션·메모리·자격 증명)는 옮기지 않는다. 본인 데이터가 섞여 있을 수 있어서다. `config.yaml`의 일반 설정만 사용자가 고르면 가져온다.
+  - **tsnet 로그인:** 처음 실행하면 tsnet 인증 URL을 터미널에 링크와 QR로 띄운다(폰으로 찍어 로그인). 로그인한 tailnet 사용자를 `auth.allow_users`의 기본값으로 넣는다.
+  - **앱 페어링:** `antee setup` 마지막 단계(또는 `antee pair`)가 QR을 띄운다. 내용은 커넥터의 tailnet 노드 이름(MagicDNS)과 1회용 페어링 토큰(10분 만료, 1회 사용)뿐이다. 앱은 tailnet 안에서 토큰을 커넥터에 보내고, 커넥터는 토큰 확인 **그리고** `WhoIs`가 허용 사용자일 때만 그 기기를 기기 목록에 넣는다. QR에 Hermes 키나 장기 비밀을 넣지 않는다.
+  - **제거·되돌리기:** `antee uninstall`이 LaunchAgent 해제 → tsnet 노드 로그아웃(tailnet에서 노드 삭제) → 키 파일 삭제 → `.env`·`config.yaml` 복원 순으로 한다. 설치 이후 사용자가 그 파일을 고쳤으면(해시 비교) 덮어쓰지 않고 차이를 보여 주고 묻는다. `--purge`가 아니면 `~/.antee`의 DB·백업은 남긴다. 마지막으로 `brew uninstall`을 안내한다.
+- 근거:
+  - **Homebrew:** 타깃 사용자는 이미 Homebrew로 도구를 깐다(`SETUP-MACMINI.md`). `brew upgrade`로 업데이트가 따라오고, 커넥터는 사용자 계정의 LaunchAgent라 root 설치가 필요 없다. 서명된 `.pkg`는 Developer ID·공증이 있어야 하고 root로 시스템 전체에 깔리므로 "Hermes가 도는 계정에 설치"와 맞지 않는다. `.pkg`는 macOS 앱(센서 브리지 포함)을 배포할 때 다시 본다.
+  - **단일 계정 모드가 하드 룰을 깨지 않는 이유:** 본인 계정에서 도는 Hermes는 Antee가 없어도 이미 본인 홈 전체에 접근할 수 있다(터미널 도구). 단일 계정 모드의 커넥터는 이 범위를 **넓히지 않는다** — 대화·승인을 폰으로 옮길 뿐이고, 사용자 데이터 읽기·자격 증명·화면 조작 같은 새 접근은 열지 않는다. 계정 분리를 전제로 한 보장(브리지가 유일한 관문, 브로커는 다른 계정, 에이전트 브라우저 격리)은 같은 계정에서 성립하지 않으므로, 그 기능을 켜서 "보장되는 것처럼" 보이게 하는 대신 꺼 둔다.
+  - 전환을 강제하지 않는 이유: 계정 생성·FileVault 재부팅 운영·모델 재인증은 "설치만으로 연결"과 충돌한다. 효용을 먼저 보고 필요할 때 옮기게 한다.
+  - 공급자 계약: Hermes 전용 탐지 코드를 설치기에 흩어 두면 Claude Code를 붙일 때 설치기를 다시 짜야 한다.
+- 대안:
+  - **처음부터 두 계정 구조 강제:** 가장 안전하지만 기존 사용자에게 Hermes 재설치·재인증을 요구한다. 요구 사항과 충돌해 기각.
+  - **커넥터를 다른 계정에 두고 본인 계정의 Hermes에 접속:** 키를 계정 경계 너머로 넘겨야 하고, 에이전트는 여전히 본인 계정에서 돈다. 격리 이득 없이 복잡도만 늘어 기각.
+  - **같은 계정에서도 브리지를 관문으로 유지(v0.10까지의 §5.4 문구):** 전체 디스크 접근(TCC)은 바이너리 단위라 에이전트 프로세스가 `chat.db`를 직접 못 읽게 할 수는 있다. 하지만 커넥터의 권한 정책·접근 로그·브리지 소켓이 에이전트와 같은 계정 권한 아래 있어 에이전트가 고치거나 우회할 수 있다. 접근 로그를 보장할 수 없으므로 기각하고 그 문구를 이 ADR로 대체한다.
+  - **Hermes를 tailnet에 직접 노출:** API가 터미널 도구까지 열려 있어 기각(`SETUP-MACMINI.md` §5).
+  - **curl | sh 설치 스크립트:** 업데이트·제거 경로가 없다. 기각.
+- 대가:
+  - 단일 계정 모드에서는 Hermes가 본인 데이터에 닿을 수 있다는 기존 위험이 그대로 남는다. 설치기와 앱 설정 화면에 이 사실을 한 줄로 밝힌다.
+  - Homebrew tap 저장소를 따로 운영해야 한다. 바이너리는 서명·공증 없이 배포되므로 bottle 해시만 믿는다(P7 전 재검토).
+  - Hermes `.env` 형식·재시작 방법이 바뀌면 공급자 구현이 깨진다. 공급자 계약 테스트를 캡처한 `.env`·`/health`·`/v1/capabilities`로 돌린다.
+
 ## 13. 용어집
 
 | 용어 | 뜻 |
@@ -626,6 +659,8 @@ storage:
 13. **에이전트 Chrome 로그인 실측 (ADR-015):** ① 에이전트 Chrome 프로필에서 구글 로그인이 되는지. 화면 기반 조작(디버깅 포트 없음)과 CDP 연결 두 경우를 각각 확인 ② 사람이 디버깅 포트 없이 한 번 로그인한 쿠키를 CDP 실행에서 재사용할 수 있는지 ③ 커넥터 입력 방식: CDP `Input.insertText` 또는 CGEvent 키 입력(커넥터 바이너리에 손쉬운 사용 권한 필요).
 14. **비밀번호 자동 변경:** 에이전트가 사용한 뒤 비밀번호를 바꿀지와 그 절차(새 값을 보관함에 먼저 저장 → 변경 제출 → 새 값으로 로그인 확인). 다른 기기 세션 로그아웃 영향과 승인 여부. 서비스 계정 토큰은 읽기 전용이므로 쓰기 권한 범위도 정해야 한다.
 15. **브로커 계정 위치 (ADR-015):** 브로커를 어느 macOS 계정에서 돌릴지. 후보: ① 별도 계정(3계정) ② 센서 브리지(본인 계정)에 포함. 결정 조건: 다른 계정에서 `antee` 화면 세션의 Chrome에 입력할 수 있는지(CDP pipe는 Chrome을 띄운 프로세스만 쓸 수 있어 계정 경계와 충돌할 수 있음, 로컬 포트는 `antee`도 붙을 수 있음). 결정 전까지 브로커 코드를 쓰지 않는다.
+16. **Hermes 게이트웨이 재시작·서비스 방식 (ADR-017):** 기존 사용자가 게이트웨이를 어떻게 상시 실행하는지(터미널, 자체 서비스 등록 명령, launchd) 실측해 `antee setup`이 재시작할 수 있는 경우를 늘린다. 그 전까지는 launchd 작업만 재시작하고 나머지는 안내만 한다.
+17. **Homebrew tap 위치·바이너리 서명 (ADR-017):** tap 저장소 이름, P7 전에 Developer ID 서명·공증을 붙일지.
 
 ## 15. 참고 자료
 
