@@ -1,0 +1,25 @@
+: open
+
+id: 0
+data: {"event": "tool.started", "run_id": "run_e27c66cb2bf243c6bede1acedac916f8", "timestamp": 1797383395.965078, "tool": "clarify", "preview": "\uba54\ubaa8 \ud30c\uc77c \uc774\ub984\uc744 \ubb58\ub85c \ud560\uae4c\uc694?", "tool_call_id": "call_GYxi5aE5w5frzi5gZshDT8R1", "seq": 0}
+
+id: 1
+data: {"event": "clarify.request", "run_id": "run_e27c66cb2bf243c6bede1acedac916f8", "timestamp": 1797383395.9980538, "kind": "clarify", "prompt_id": "7c31eae478", "execution_generation": 1, "question": "\uba54\ubaa8 \ud30c\uc77c \uc774\ub984\uc744 \ubb58\ub85c \ud560\uae4c\uc694?\nReply \"skip\" to skip this question.", "choices": ["hello.md (Recommended)", "memo.md"], "multi_select": false, "seq": 1}
+
+id: 2
+data: {"event": "clarify.settled", "run_id": "run_e27c66cb2bf243c6bede1acedac916f8", "timestamp": 1797383396.144383, "prompt_id": "7c31eae478", "execution_generation": 1, "seq": 2}
+
+id: 3
+data: {"event": "tool.completed", "run_id": "run_e27c66cb2bf243c6bede1acedac916f8", "timestamp": 1797383396.155087, "tool": "clarify", "duration": 0, "error": false, "tool_call_id": "call_GYxi5aE5w5frzi5gZshDT8R1", "preview": "", "seq": 3}
+
+id: 4
+data: {"event": "message.delta", "run_id": "run_e27c66cb2bf243c6bede1acedac916f8", "timestamp": 1797383398.205926, "delta": "\n\nhello", "seq": 4}
+
+id: 5
+data: {"event": "message.delta", "run_id": "run_e27c66cb2bf243c6bede1acedac916f8", "timestamp": 1797383398.2068312, "delta": ".md", "seq": 5}
+
+id: 6
+data: {"event": "run.completed", "run_id": "run_e27c66cb2bf243c6bede1acedac916f8", "timestamp": 1797383398.70659, "output": "hello.md", "usage": {"input_tokens": 29183, "output_tokens": 49, "total_tokens": 29232}, "runtime": {"provider": "", "model": "", "route_source": "global"}, "completed": true, "partial": false, "interrupted": false, "seq": 6}
+
+: stream closed
+

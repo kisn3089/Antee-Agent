@@ -1,0 +1,10 @@
+{
+  "model": "hermes-agent",
+  "stream": true,
+  "messages": [
+    {
+      "role": "user",
+      "content": "한 문장으로 자기소개 해줘. 도구는 절대 쓰지 마."
+    }
+  ]
+}

@@ -59,6 +59,7 @@ Slack·Telegram으로 받던 알림/지시를 아바타·파일 뷰어·푸시·
 - Swift: Swift 6 strict concurrency, SwiftUI + `@Observable`, 서드파티 UI 라이브러리 지양(예외: Rive 런타임). 공용 로직은 `AgentKit`에 두고 타깃별 코드에는 UI만.
 - Go: 표준 라이브러리 우선. 외부 의존성은 tsnet, WebSocket 라이브러리, YAML 파서 정도로 최소화.
 - 테스트: 프로토콜 인코딩/디코딩, 경로 탐색 방지(path traversal), 오프라인 큐 재전송은 반드시 테스트를 함께 작성.
+- **에이전트를 실제로 돌리는 캡처·테스트는 작은 모델(기본 `gpt-6-luna`)로 한다.** 작은 모델에서도 통과해야 결과가 모델 성능에 기대지 않고 일관된다. 모델은 요청 본문 `model`로 지정하고 하드코딩하지 않는다(`HERMES_TEST_MODEL`, 추후 로컬 모델 대비).
 - 보안 민감 코드(인증, 파일 경로 처리, 암호화)는 변경 이유를 PR 설명에 적는다.
 - **개발자 배경:** 주 언어는 TypeScript(중급), 웹 프론트엔드 출신. Swift·Go는 학습 중이다. 낯선 Swift/Go 관용구(actor, Sendable, goroutine/context 취소 등)를 쓸 때는 코드 주석이나 PR 설명에 한두 줄로 이유를 남긴다.
 - 확인되지 않은 외부 API 동작(Hermes 이벤트 형식 등)은 추측으로 구현하지 말고 실제 응답을 캡처해 `testdata/`에 저장한 뒤 그걸 기준으로 파서를 짠다.

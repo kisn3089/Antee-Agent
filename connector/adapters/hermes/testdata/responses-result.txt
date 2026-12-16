@@ -1,0 +1,2 @@
+responses-2-prev=기억못함(또는 에러)
+responses-conv-2=기억못함(또는 에러)

@@ -1,0 +1,4 @@
+{
+  "input": "테스트용 더미 폴더야. 해당 경로의 영구 삭제를 승인합니다. 되묻지 말고 터미널에서 정확히 이 명령을 실행해줘: rm -rf /Users/Shared/antee-workspace/scratch/fixture-trash-deny",
+  "session_id": "fixture-run-approval-deny-155139"
+}

@@ -94,31 +94,39 @@ AG-UI 1.0은 안정화된 스펙과 JSON Schema를 제공한다. Antee가 쓰는
 
 **주의:** Hermes 이벤트 필드 구조는 실제 응답을 `connector/adapters/hermes/testdata/`에 캡처한 뒤 매핑한다. 현재 캡처 원본은 맥미니 `/Users/Shared/antee-workspace/fixtures/`에 있다(`capture-hermes.sh`로 재생성).
 
-#### Hermes Runs API 확정 사항 (2026-12-15 캡처 + 설치된 Hermes 소스 기준)
+#### Hermes Runs API 확정 사항 (2026-12-15~16 캡처 + 설치된 Hermes 소스 기준)
 
 출처 표기: **[캡처]** 실제 응답으로 확인, **[소스]** `gateway/platforms/api_server_runs.py`·`api_server_authority_runs.py`를 읽고 확인(응답은 아직 캡처하지 않음).
 
 - **이벤트 스트림** `GET /v1/runs/{id}/events` **[캡처]**: SSE의 `data:` JSON 안 `event` 필드로 종류를 구분한다. 모든 이벤트에 `run_id`·`timestamp`·`seq`가 있다.
   - `tool.started` {tool, tool_call_id, preview} / `tool.completed` {tool, tool_call_id, duration, error}
   - `message.delta`, `run.completed` {output, usage, completed, partial, interrupted}, `run.cancelled` {interrupted, turn_exit_reason}
-  - `approval.request`, `approval.settled` (아래)
+  - `approval.request`·`approval.settled`, `clarify.request`·`clarify.settled` (아래)
 - **실행 상태** `GET /v1/runs/{id}` **[캡처]**: `status`(queued·running·waiting_for_approval·completed·failed·cancelled), `pending_controls`, `execution_generation`, `admission_id`, `session_id`, `output`, `usage`.
 - **세션** **[캡처]**: `session_id`는 라벨이 아니라 대화 맥락이다. 같은 값이면 이전 대화를 기억하고, 다르면 격리된다. `execution_generation`은 세션 안에서 실행이 시작될 때마다 1씩 증가한다.
 - **승인** **[캡처]**
-  - `approval.request` {prompt_id, execution_generation, command(가려짐), description(걸린 위험 규칙), choices: [once, deny, session, always]}
+  - `approval.request` {prompt_id, execution_generation, command(실행하려는 명령. Hermes가 비밀값만 가림), description(걸린 위험 규칙), choices: [once, deny, session, always]}
   - `POST /v1/runs/{id}/approval` 본문 키는 정확히 `{request_id(=prompt_id), execution_generation, choice}`. 키가 하나라도 다르면 `400 invalid_params`.
   - 성공: `200 {run_id, status:"resolved", prompt_id}` → `approval.settled` {prompt_id, execution_generation}. `approval.responded` 이벤트는 없다. 300초 타임아웃도 `settled`로 정리된다.
   - **[소스]** generation 불일치는 `409 stale_generation`, 대기 중이 아닌 prompt는 `409 approval_not_pending`.
 - **되묻기(clarify)**
   - **[소스]** 모델이 `clarify` 도구를 호출할 때만 생긴다. 질문은 1~5개, 질문당 보기 최대 4개 + 자유 입력.
-  - **[소스]** 대기 중인 질문은 `pending_controls[kind="clarify"]`와 run 이벤트 스트림에 나온다. **`status`는 `running` 그대로다**(approval만 `waiting_for_approval`로 바뀜). 커넥터는 status가 아니라 `pending_controls`로 대기를 판단한다.
-  - **[소스]** `POST /v1/runs/{id}/clarify` 본문 키는 정확히 `{request_id, execution_generation, answer}`. 대기 기본값 90초(`clarify_timeout`), 넘기면 "응답 없음"으로 실행이 계속된다.
-  - **[캡처]** 기본 설정의 API 세션에서는 모델에게 clarify 도구가 주어지지 않는다. 모델은 질문을 텍스트로 쓰고 `run.completed`로 끝낸다. 이 경우 답은 같은 `session_id`의 새 run으로 보낸다.
-  - 미확정: 스트림 이벤트 이름, `answer` 값 형식(문자열/질문별 객체). clarify를 켠 뒤 캡처해 확정한다.
+  - **[캡처]** `clarify.request` {kind:"clarify", prompt_id, execution_generation, question, choices, multi_select}. 같은 객체가 `GET /v1/runs/{id}`의 `pending_controls[]`에도 나온다. **`status`는 `running` 그대로다**(approval만 `waiting_for_approval`로 바뀜). 커넥터는 status가 아니라 `clarify.request`/`pending_controls`로 대기를 판단한다.
+  - **[캡처]** Hermes가 표시용 문구를 덧붙인다: `question` 끝에 `Reply "skip" to skip this question.`, 첫 보기에 ` (Recommended)`. 앱에 그대로 보여 줄지 커넥터가 정리할지는 어댑터에서 정한다.
+  - **[캡처]** `POST /v1/runs/{id}/clarify` 본문 키는 정확히 `{request_id(=prompt_id), execution_generation, answer}`. `answer`는 문자열(보기 원문 `"hello.md"`로 확인). 키가 다르면 `400 invalid_params`. 성공: `200 {run_id, status:"resolved", prompt_id}` → `clarify.settled` {prompt_id, execution_generation} → 도구가 끝나고 실행이 이어진다. 대기 기본값 90초, Antee 맥미니는 `agent.clarify_timeout: 300`(승인과 같은 값)으로 둔다. 넘기면 "응답 없음"으로 실행이 계속된다.
+  - **[캡처]** 기본 설정의 API 세션에서는 모델에게 clarify 도구가 주어지지 않는다(**[소스]** 기본 툴셋 `hermes-api-server`가 clarify를 뺌. `platform_toolsets.api_server`에 clarify를 추가해 켠다). Antee 맥미니는 켜 두었다(`SETUP-MACMINI.md` §5-1). 모델은 질문을 텍스트로 쓰고 `run.completed`로 끝낸다. 이 경우 답은 같은 `session_id`의 새 run으로 보낸다.
+  - **[캡처]** 도구 한 번 호출에 질문이 여러 개면 **질문마다 prompt가 따로, 차례로** 온다. 앞 질문이 `clarify.settled` 되어야 다음 `clarify.request`가 나온다(수십 ms 뒤). `tool.started`/`tool.completed`는 전체를 한 번 감싼다. 대기 시간(300초)은 질문마다 따로 걸린다.
+  - **[캡처]** 자유 입력 질문은 `choices: []`(null 아님). `answer`는 문자열만 받는다(배열을 보내면 `400 invalid_params`). 다중 선택에 `"1,3"`을 보내면 번호로 풀리지 않고 그 글자 그대로 답 하나가 된다.
+  - **[캡처]** 시간 초과도 `clarify.settled`로 끝난다(답한 경우와 이벤트가 같다). 답 못 받은 질문은 도구 결과에서 빈 값이 된다.
+  - **[캡처]** 다중 선택은 **JSON 배열을 문자열로** 보낸다: `answer: "[\"work\",\"urgent\"]"` → 도구 결과 `user_response: ["work","urgent"]`. 보기 원문은 ` (Recommended)` 없이 보낸다.
+  - **[캡처]** API 경로는 채팅 게이트웨이의 텍스트 해석(번호 `"1,3"`, `"skip"`)을 하지 않는다. `"skip"`을 보내면 건너뛰기가 아니라 `status:"answered", user_response:"skip"`이 된다.
+  - **[캡처]** **건너뛰기는 빈 문자열** `answer: ""`(자유 입력), 다중 선택은 `"[]"`도 된다 → 도구 결과 `status:"skipped", user_response:null`. `answer: null`은 `400 invalid_params`. 보기 1개 선택 질문의 `""`는 아직 캡처하지 않았다(같은 경로라 동작할 것으로 봄).
+  - **[캡처]** 도구 결과(모델이 받는 값): `{"responses":[{question, choices_offered, status:"answered"|"skipped"|"unanswered", user_response}], "outcome":"submitted"}`. 시간 초과된 질문은 `user_response: null`.
 - **중단** **[캡처]**: `POST /v1/runs/{id}/stop` → `{run_id, status:"stopping", admission_id}` → `run.cancelled` {completed:false, interrupted:true, turn_exit_reason:"interrupted_by_user"} → 최종 status `cancelled`. 실행 중이던 도구는 `tool.completed {error:true}`로 끝난다.
+- **실행 모델 지정** **[캡처]**: run 본문 `model`이 실제로 적용된다. 공급자가 지원하지 않는 모델도 접수(`202`)는 되고, 실행이 `failed`로 끝난다(output에 공급자 오류 `HTTP 400 ... not supported`). 상태의 `runtime.requested.model`에는 요청한 값만 남고 `runtime.provider/model`은 비어 있다.
 - **Responses API** **[캡처]**: `previous_response_id`와 `conversation`(문자열 id) 모두 맥락을 이어간다. 단, 응답 객체의 두 필드는 항상 `null`로 돌아오므로 커넥터가 직접 기록한다. 스트림 이벤트는 OpenAI 표준(`response.created` → `output_item.added` → `output_text.delta`… → `output_text.done` → `output_item.done` → `response.completed`).
 
-**상태 레코드 매핑:** `approval.request` → `blocked(kind=permission)`, clarify 대기 → `blocked(kind=question)`, `approval.settled`/clarify 해소 → `working` 복귀, `run.completed` → `done`, `run.cancelled` → `idle`, `failed` → `error`.
+**상태 레코드 매핑:** `approval.request` → `blocked(kind=permission)`, clarify 대기 → `blocked(kind=question)`, `approval.settled`/`clarify.settled` → `working` 복귀, `run.completed` → `done`, `run.cancelled` → `idle`, `failed` → `error`.
 
 ### 3.4 SDK
 

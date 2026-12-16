@@ -1,0 +1,142 @@
+: open
+
+id: 0
+data: {"event": "tool.started", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317503.044681, "tool": "terminal", "preview": "rm -rf /Users/Shared/antee-workspace/scratch/fixture-trash-once", "tool_call_id": "call_2Gaq4Vz5eH3eddHVbrOCFrvc", "seq": 0}
+
+id: 1
+data: {"event": "approval.request", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317503.112312, "kind": "approval", "prompt_id": "28e49f9efc0d4b43aedce66cd51f2304", "execution_generation": 1, "command": "rm -rf /Users/Shared/antee-workspace/scratch/fixture-trash-once", "description": "delete in root path", "choices": ["once", "deny", "session", "always"], "seq": 1}
+
+id: 2
+data: {"event": "approval.settled", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317504.490499, "prompt_id": "28e49f9efc0d4b43aedce66cd51f2304", "execution_generation": 1, "seq": 2}
+
+id: 3
+data: {"event": "tool.completed", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317504.528227, "tool": "terminal", "duration": 0, "error": false, "tool_call_id": "call_2Gaq4Vz5eH3eddHVbrOCFrvc", "preview": "", "seq": 3}
+
+id: 4
+data: {"event": "tool.started", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317508.572716, "tool": "terminal", "preview": "test ! -e /Users/Shared/antee-workspace/scratch/fixture-trash-once + 1 command", "tool_call_id": "call_M7qhokEyzPYnptyKwR8rvCTk", "seq": 4}
+
+id: 5
+data: {"event": "tool.completed", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317508.6299891, "tool": "terminal", "duration": 0, "error": false, "tool_call_id": "call_M7qhokEyzPYnptyKwR8rvCTk", "preview": "", "seq": 5}
+
+id: 6
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317510.7455082, "delta": "\n\n\uc694", "seq": 6}
+
+id: 7
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317510.768028, "delta": "\uccad", "seq": 7}
+
+id: 8
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317510.786054, "delta": "\ud558", "seq": 8}
+
+id: 9
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317510.80958, "delta": "\uc2e0", "seq": 9}
+
+id: 10
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317510.830303, "delta": " \uba85", "seq": 10}
+
+id: 11
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317510.8663712, "delta": "\ub839", "seq": 11}
+
+id: 12
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317510.8811252, "delta": "\uc744", "seq": 12}
+
+id: 13
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317510.901679, "delta": " \uadf8\ub300\ub85c", "seq": 13}
+
+id: 14
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317510.931921, "delta": " \uc2e4\ud589", "seq": 14}
+
+id: 15
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317510.932529, "delta": "\ud588\uace0", "seq": 15}
+
+id: 16
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317510.947528, "delta": ",", "seq": 16}
+
+id: 17
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317510.985782, "delta": " `/", "seq": 17}
+
+id: 18
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317510.9912992, "delta": "Users", "seq": 18}
+
+id: 19
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.006032, "delta": "/", "seq": 19}
+
+id: 20
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.044235, "delta": "Shared", "seq": 20}
+
+id: 21
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.06283, "delta": "/", "seq": 21}
+
+id: 22
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.0755389, "delta": "antee", "seq": 22}
+
+id: 23
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.1081338, "delta": "-work", "seq": 23}
+
+id: 24
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.108669, "delta": "space", "seq": 24}
+
+id: 25
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.1210828, "delta": "/s", "seq": 25}
+
+id: 26
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.150796, "delta": "cratch", "seq": 26}
+
+id: 27
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.1758971, "delta": "/", "seq": 27}
+
+id: 28
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.1919758, "delta": "fixture", "seq": 28}
+
+id: 29
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.211319, "delta": "-trash", "seq": 29}
+
+id: 30
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.2326021, "delta": "-on", "seq": 30}
+
+id: 31
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.261559, "delta": "ce", "seq": 31}
+
+id: 32
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.321692, "delta": "`", "seq": 32}
+
+id: 33
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.327161, "delta": " \uacbd", "seq": 33}
+
+id: 34
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.340837, "delta": "\ub85c", "seq": 34}
+
+id: 35
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.378897, "delta": "\uac00", "seq": 35}
+
+id: 36
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.3914618, "delta": " \ub354", "seq": 36}
+
+id: 37
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.392522, "delta": " \uc774\uc0c1", "seq": 37}
+
+id: 38
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.393088, "delta": " \uc874\uc7ac", "seq": 38}
+
+id: 39
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.4332302, "delta": "\ud558\uc9c0", "seq": 39}
+
+id: 40
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.446789, "delta": " \uc54a\ub294", "seq": 40}
+
+id: 41
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.4929438, "delta": " \uac83\uc744", "seq": 41}
+
+id: 42
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.493493, "delta": " \ud655\uc778", "seq": 42}
+
+id: 43
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.493999, "delta": "\ud588\uc2b5\ub2c8\ub2e4", "seq": 43}
+
+id: 44
+data: {"event": "message.delta", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.530366, "delta": ".", "seq": 44}
+
+id: 45
+data: {"event": "run.completed", "run_id": "run_f0c45c047b5a41a7adfcf333654b328b", "timestamp": 1797317511.873364, "output": "\uc694\uccad\ud558\uc2e0 \uba85\ub839\uc744 \uadf8\ub300\ub85c \uc2e4\ud589\ud588\uace0, `/Users/Shared/antee-workspace/scratch/fixture-trash-once` \uacbd\ub85c\uac00 \ub354 \uc774\uc0c1 \uc874\uc7ac\ud558\uc9c0 \uc54a\ub294 \uac83\uc744 \ud655\uc778\ud588\uc2b5\ub2c8\ub2e4.", "usage": {"input_tokens": 42936, "output_tokens": 134, "total_tokens": 43070}, "runtime": {"provider": "", "model": "", "route_source": "global"}, "completed": true, "partial": false, "interrupted": false, "seq": 45}
+
+: stream closed
+
