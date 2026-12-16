@@ -1,7 +1,7 @@
 # Antee 설계 문서
 
 - 작성: 2026-12-11
-- 상태: 초안 v0.12 (P0 착수 전) — v0.2: 앱 이름 Antee 확정 / v0.3: 센서·데이터 소스 문서(SENSORS.md) 분리, 접근 로그 추가 / v0.4: 두 계정 구조, 센서 브리지(Swift, ADR-008), 공유 작업 폴더, 권한 단계, P3.5 추가 / v0.5: 프로토콜 문서(PROTOCOL.md) 분리, AG-UI 채택(ADR-009), 상태 레코드 = OSC 7501 의미 체계(ADR-010), 아바타 상태 재정의 / v0.6: 권한 문서(PERMISSIONS.md), JSON 매니페스트 기반 설정(ADR-011), 메일 Mail 앱 경유(ADR-012), 에이전트 네트워크 권한 / v0.7: 생성형 UI 문서(GENERATIVE-UI.md), A2UI v1.0 채택(ADR-013), Apple 카탈로그 / v0.8: computer use를 위해 에이전트 계정을 화면 세션(콘솔) 계정으로, 본인 계정은 백그라운드 세션으로(ADR-014) / v0.9: 에이전트 전용 Chrome 데이터 폴더, 계정 공유는 전용 보관함 + 커넥터 입력(ADR-015) / v0.10: ADR-015를 자격 증명 브로커로 재작성 — 보안 입력 카드 기본, 1Password 선택, origin 대조, OTP 불투명 참조, P3.7 추가 / v0.11: 기존 Hermes 사용자 설치(ADR-017) — Homebrew tap + `antee setup`, 단일 계정 모드, P1.5 추가 / v0.12: 아바타 착용(소품 슬롯, `antee_avatar` 도구, 이미지로 소품 만들기, ADR-018)
+- 상태: 초안 v0.13 (P0 착수 전) — v0.2: 앱 이름 Antee 확정 / v0.3: 센서·데이터 소스 문서(SENSORS.md) 분리, 접근 로그 추가 / v0.4: 두 계정 구조, 센서 브리지(Swift, ADR-008), 공유 작업 폴더, 권한 단계, P3.5 추가 / v0.5: 프로토콜 문서(PROTOCOL.md) 분리, AG-UI 채택(ADR-009), 상태 레코드 = OSC 7501 의미 체계(ADR-010), 아바타 상태 재정의 / v0.6: 권한 문서(PERMISSIONS.md), JSON 매니페스트 기반 설정(ADR-011), 메일 Mail 앱 경유(ADR-012), 에이전트 네트워크 권한 / v0.7: 생성형 UI 문서(GENERATIVE-UI.md), A2UI v1.0 채택(ADR-013), Apple 카탈로그 / v0.8: computer use를 위해 에이전트 계정을 화면 세션(콘솔) 계정으로, 본인 계정은 백그라운드 세션으로(ADR-014) / v0.9: 에이전트 전용 Chrome 데이터 폴더, 계정 공유는 전용 보관함 + 커넥터 입력(ADR-015) / v0.10: ADR-015를 자격 증명 브로커로 재작성 — 보안 입력 카드 기본, 1Password 선택, origin 대조, OTP 불투명 참조, P3.7 추가 / v0.11: 기존 Hermes 사용자 설치(ADR-017) — Homebrew tap + `antee setup`, 단일 계정 모드, P1.5 추가 / v0.12: 아바타 착용(소품 슬롯, `antee_avatar` 도구, 이미지로 소품 만들기, ADR-018) / v0.13: 화면 테마(시스템 따름·화이트·블랙)와 다크 모드 규칙(§8.9)
 - 독자: 개발자 본인 + Claude Code. 기능을 추가하거나 구조를 바꿀 때 이 문서의 원칙(§2)과 결정 기록(§12)을 먼저 확인한다.
 
 ---
@@ -358,6 +358,23 @@ storage:
 
 - 앱: 보낼 이벤트를 큐에 영속 저장 → 재연결 시 순서대로 `POST /v1/frames` → 2xx를 받은 항목만 큐에서 삭제. 내려받기는 `Last-Event-ID`로 끊긴 지점부터 재개.
 - 커넥터에 닿지 못하면 아바타를 `offline`으로 표시하고, 마지막 동기화 시각을 보여준다.
+
+### 8.9 화면 테마 (화이트·블랙)
+
+- **설정:** 설정 화면에서 **시스템 설정 따름(기본) / 화이트 / 블랙** 중 하나를 고른다. 기기별 표시 선호라 커넥터가 아니라 앱(`@AppStorage`, App Group)에 저장한다. 비즈니스 데이터가 아니므로 "진실의 원천은 커넥터" 규칙의 대상이 아니다.
+- **적용:** 루트 화면에 `.preferredColorScheme(nil / .light / .dark)`를 한 번만 건다. 화면마다 색을 분기하지 않는다. macOS 앱도 같은 설정을 따른다. watchOS는 시스템이 항상 어두운 화면이라 설정하지 않는다. 위젯·Live Activity·알림·컴플리케이션은 시스템 화면이므로 앱 설정이 아니라 시스템 모드를 따른다.
+- **Apple 표준을 지킨다 (Human Interface Guidelines의 Dark Mode).**
+  - 색은 **시맨틱 색**만 쓴다: 글자 `label`·`secondaryLabel`, 바탕 `systemBackground`·`secondarySystemBackground`, 채움 `systemFill`·`tertiarySystemFill`, 구분선 `separator`. 자체 색이 필요하면 에셋 카탈로그 Color Set에 라이트·다크 두 값(필요하면 고대비 값까지)을 넣는다. 코드에 hex 색을 직접 쓰지 않는다.
+  - 상태 색은 `systemBlue`(working)·`systemOrange`(blocked)·`systemGreen`(done)·`systemRed`(error, 위험 규칙)·`systemGray`(idle)를 쓴다. 다크에서 시스템이 밝은 변형으로 바꿔 준다.
+  - 유리 질감(Liquid Glass)·시트·바는 시스템 재료(`glassEffect`, `Material`)를 써서 모드 전환을 시스템에 맡긴다. 유리 위에 직접 흰색·검은색을 깔지 않는다.
+  - 다크 바탕은 순수 검정이 아니라 시스템 바탕색(겹칠수록 밝아지는 단계)을 따른다. 그림자 대신 단계 차이로 층을 구분한다.
+  - 글자 대비는 두 모드 모두 4.5:1 이상. "대비 증가"(`colorSchemeContrast == .increased`)와 "투명도 줄이기"(`accessibilityReduceTransparency`, 유리 대신 불투명 바탕)를 지원한다.
+- **요소별 규칙.**
+  - **명령어·오류 원문 블록**(승인 시트의 "명령 보기", 실패 카드): 검은 상자가 아니라 `tertiarySystemFill` 바탕에 `secondaryLabel` 고정폭 글씨로 주변과 색으로만 구분한다. 두 모드에서 그대로 자연스럽다.
+  - **아바타:** 흰 몬스터 이미지는 블랙 테마에서 배경과 대비가 생기도록 구슬(orb) 바탕과 테두리를 다크 값으로 바꾼다. 캐릭터 이미지 자체는 바꾸지 않는다. 소품 이미지(§8.2.1)도 그대로 둔다.
+  - **생성형 UI(A2UI):** 에이전트는 색을 지정하지 않는다(`docs/GENERATIVE-UI.md` §5). 렌더러가 같은 시맨틱 색으로 그리므로 테마를 자동으로 따른다.
+  - **승인 시트:** 위험 규칙의 빨강, 거부 버튼의 빨강은 `systemRed`. 테마와 관계없이 고정 네이티브 화면이다.
+- **검증:** 화면마다 SwiftUI Preview와 스냅숏 테스트를 라이트·다크·고대비 세 경우로 만든다. P1부터 적용한다.
 
 ## 9. 저장소 구조
 
