@@ -30,7 +30,7 @@ type Suite[In any] struct {
 
 // Check는 inputs를 새 어댑터의 실행 하나로 흘리고(fail이 비어 있지 않으면 끝에 Fail) 계약(agent.Adapter 문서 1~6)과
 // proto/schema를 검사한 뒤 봉투를 돌려준다. 모르는 원본·다른 실행 원본은 별도의 새 어댑터로 검사한다. 골든 비교는 호출자 몫.
-func (s Suite[In]) Check(t *testing.T, inputs []In, fail string) []protocol.Envelope {
+func (s Suite[In]) Check(t testing.TB, inputs []In, fail string) []protocol.Envelope {
 	t.Helper()
 	a := s.New()
 	envs := s.run(t, a, inputs, fail)
@@ -62,7 +62,7 @@ func (s Suite[In]) Check(t *testing.T, inputs []In, fail string) []protocol.Enve
 	return envs
 }
 
-func (s Suite[In]) run(t *testing.T, a agent.Adapter[In], inputs []In, fail string) []protocol.Envelope {
+func (s Suite[In]) run(t testing.TB, a agent.Adapter[In], inputs []In, fail string) []protocol.Envelope {
 	t.Helper()
 	rec := &recorder[In]{a: a}
 	run := agent.NewRun[In](rec, s.Meta)
@@ -101,7 +101,7 @@ func (r *recorder[In]) Fail(msg string) []agent.Event {
 }
 
 // checkEvents는 AG-UI 순서 규칙(계약 1·2), 원본 상한(5), 힌트 위치(6)를 본다.
-func checkEvents(t *testing.T, evs []agent.Event) {
+func checkEvents(t testing.TB, evs []agent.Event) {
 	t.Helper()
 	open := map[string]bool{}
 	closed := false
@@ -153,8 +153,10 @@ func checkEvents(t *testing.T, evs []agent.Event) {
 			}
 			delete(open, "t:"+e.ToolCallID)
 		case protocol.Custom:
-			// 사람 개입 요청(blocked 힌트)의 value는 상한 예외(protocol.MaxRaw 주석).
-			if blocking := ev.Hint != nil && ev.Hint.Kind != status.KindRelease; !blocking && len(e.Value) > protocol.MaxRaw {
+			// 사람 개입 요청(blocked 힌트)의 value는 MaxBlockingRaw까지 예외(protocol.MaxRaw 주석).
+			if blocking := ev.Hint != nil && ev.Hint.Kind != status.KindRelease; blocking && len(e.Value) > protocol.MaxBlockingRaw {
+				t.Errorf("#%d 사람 개입 CUSTOM value %d바이트 > MaxBlockingRaw", i, len(e.Value))
+			} else if !blocking && len(e.Value) > protocol.MaxRaw {
 				t.Errorf("#%d CUSTOM value %d바이트 > MaxRaw", i, len(e.Value))
 			}
 		case protocol.RunFinished:
@@ -173,7 +175,7 @@ func checkEvents(t *testing.T, evs []agent.Event) {
 
 // CheckSchema는 봉투마다 proto/schema(봉투·상태)와 AG-UI 1.0 스키마 전체(중첩 필드의 type·enum·범위까지)를 대조한다.
 // 스키마가 단일 원천이므로 값 목록을 여기 다시 적지 않는다.
-func CheckSchema(t *testing.T, envs []protocol.Envelope) {
+func CheckSchema(t testing.TB, envs []protocol.Envelope) {
 	t.Helper()
 	errs, err := schemaErrors(envs)
 	if err != nil {

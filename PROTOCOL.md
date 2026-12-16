@@ -139,7 +139,7 @@ AG-UI 1.0은 안정화된 스펙과 JSON Schema를 제공한다. Antee가 쓰는
 - AG-UI로 표현 못 하는 대기(실행 도중 승인·되묻기)는 **`CUSTOM` 이벤트에만** `status.Hint{kind, msg, approvalId}`를 붙여 알린다. kind는 `permission`·`question`(→ `blocked`) 또는 `status.KindRelease`(대기 해제 → `working`). 다른 이벤트에 붙은 힌트는 정규화가 무시한다(이벤트 의미가 우선). 승인 힌트는 승인 id와 사람이 볼 명령이 모두 있을 때만 낸다.
 - `agent.Run`이 봉투를 조립하고, 상태 레코드는 **`status.Normalize` 한 곳**에서 §4.5 표대로 만든다. 어댑터와 무관하다.
 - 계약 테스트 `agenttest.Suite.Check`: 모든 어댑터가 자기 캡처와 "모르는 원본" 견본(`Unknown(runID)`)을 넣어 같은 스위트를 돌린다. 순서 규칙, 끝난 뒤 `ErrRunClosed`, 모르는 원본 → `CUSTOM`, 다른 실행 원본 → 에러, 힌트는 `CUSTOM`에만, 원본 상한, `proto/schema`·AG-UI 스키마 재귀 대조.
-- 원본 상한: `rawEvent`·`CUSTOM value`는 64 KiB(`protocol.MaxRaw`). 넘으면 `{"truncated":true,"bytes":N}`로 바꾼다(중간을 자르면 JSON이 깨짐). **예외: 사람 개입 요청(`blocked` 힌트를 붙인 `CUSTOM`, 예: `hermes.approval.request`·`hermes.clarify.request`)의 value는 상한을 걸지 않는다.** 앱 승인 시트가 명령 전체를 보여야 하기 때문이다(잘린 명령을 승인하게 하지 않음). 크기는 어댑터 수신 단계에서 이미 묶여 있다(Hermes SSE 이벤트 하나 4 MiB).
+- 원본 상한: `rawEvent`·`CUSTOM value`는 64 KiB(`protocol.MaxRaw`). 넘으면 `{"truncated":true,"bytes":N}`로 바꾼다(중간을 자르면 JSON이 깨짐). **예외: 사람 개입 요청(`blocked` 힌트를 붙인 `CUSTOM`, 예: `hermes.approval.request`·`hermes.clarify.request`)의 value는 64 KiB 대신 1 MiB(`protocol.MaxBlockingRaw`, macOS 명령줄 상한 ARG_MAX와 같음)까지 허용한다.** 앱 승인 시트가 명령 전체를 보여야 하기 때문이다(잘린 명령을 승인하게 하지 않음). 1 MiB를 넘으면 어댑터는 힌트를 떼고(승인 요청으로 띄우지 않음) 64 KiB 상한을 적용한다 — 볼 수 없는 명령을 승인하게 하지 않는다. 공용 계약 스위트(`agenttest`)가 같은 상수로 모든 어댑터를 검사한다.
 - 종료 원본은 항상 실행을 닫는다: 부속 필드(`usage` 등)를 못 풀면 그 필드만 버리고 `RUN_FINISHED`를 낸다("못 옮기면 `CUSTOM`" 규칙의 예외).
 - 터미널 에이전트(OSC 7501)는 AG-UI를 만들지 않으므로 이 계약 밖이다(§5, 레코드를 그대로 씀).
 

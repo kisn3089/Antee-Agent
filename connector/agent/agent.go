@@ -31,7 +31,7 @@ var ErrRunClosed = errors.New("agent: 이미 끝난 실행")
 //  3. 끝난 뒤 Convert는 (nil, ErrRunClosed), Fail은 nil.
 //  4. 원본을 버리지 않는다: 모르거나 풀 수 없거나 AG-UI로 옮길 수 없는 원본은 CUSTOM(value=원본)으로 넘기고 에러를 내지 않는다.
 //     예외: 종료 원본(완료·취소)은 부속 필드(usage 등)를 못 풀어도 그 필드만 버리고 실행을 닫는다(CUSTOM이면 실행이 영영 안 닫힘).
-//  5. 원본은 protocol.CapRaw로 상한을 건다(사람 개입 요청 원본은 예외, protocol.MaxRaw 주석). 다른 실행의 원본이면 에러.
+//  5. 원본은 protocol.CapRaw로 상한을 건다(사람 개입 요청 원본은 protocol.MaxBlockingRaw까지 예외, 넘으면 힌트를 떼고 CapRaw). 다른 실행의 원본이면 에러.
 //  6. AG-UI로 표현 못 하는 대기(실행 도중 승인·되묻기)는 CUSTOM 이벤트에만 Hint를 붙여 알린다(다른 이벤트에는 붙이지 않음).
 //     대기 해제는 Kind=status.KindRelease. Hint.Msg에는 명령 원문 같은 상세를 넣지 않는다.
 //     승인 요청은 승인 id와 사람이 볼 명령이 둘 다 있을 때만 힌트를 낸다(없으면 CUSTOM만 → 보이지 않는 명령을 승인하는 일이 없다).

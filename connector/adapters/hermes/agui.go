@@ -208,7 +208,11 @@ func (c *Converter) closeAll(ms int64) {
 func (c *Converter) custom(ms int64, e RunEvent, h *status.Hint) {
 	v := protocol.CapRaw(e.Raw)
 	if h != nil && h.Kind != status.KindRelease {
-		v = e.Raw // 사람 개입 요청은 상한 예외: 앱 승인 시트가 명령 전체를 보여야 한다(protocol.MaxRaw 주석)
+		if len(e.Raw) <= protocol.MaxBlockingRaw {
+			v = e.Raw // 사람 개입 요청은 MaxBlockingRaw까지 통째로: 앱 승인 시트가 명령 전체를 보여야 한다
+		} else {
+			h = nil // 너무 크면 승인 요청으로 띄우지 않는다: 잘린 명령을 승인하게 하지 않음(protocol.MaxBlockingRaw)
+		}
 	}
 	c.emit(protocol.Custom{Type: protocol.TypeCustom, Name: "hermes." + e.Event, Value: v, Base: protocol.Base{Timestamp: ms}}, h)
 }

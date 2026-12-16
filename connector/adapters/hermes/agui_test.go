@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"antee/connector/agent"
 	"antee/connector/agent/agenttest"
 	"antee/connector/protocol"
+	"antee/connector/status"
 )
 
 // go test ./adapters/hermes -run Golden -update 로 testdata/golden/*.jsonl을 다시 만든다. 바뀐 부분은 눈으로 확인하고 커밋한다.
@@ -307,5 +310,63 @@ func TestConverterApprovalEndToEnd(t *testing.T) {
 	}
 	if got := encode(t, all); !bytes.Equal(got, want) {
 		t.Errorf("목 서버 경유 결과가 골든과 다름\n%s", got)
+	}
+}
+
+// MaxBlockingRaw를 넘는 승인 요청은 힌트를 떼고 상한을 건다: 앱에 잘린 명령으로 승인 시트를 띄우지 않는다.
+func TestConverterOversizeApprovalDropsHint(t *testing.T) {
+	big := strings.Repeat("x", protocol.MaxBlockingRaw)
+	e, err := hermes.ParseRunEvent([]byte(`{"event":"approval.request","run_id":"r1","timestamp":1,"prompt_id":"p","description":"d","command":"rm ` + big + `"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := hermes.NewConverter("s", "r1", fixedNow).Convert(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, ok := evs[len(evs)-1].AGUI.(protocol.Custom)
+	if !ok || evs[len(evs)-1].Hint != nil || !strings.HasPrefix(string(c.Value), `{"truncated":true`) {
+		t.Errorf("마지막 이벤트 %T 힌트 %v value %.40s; want 힌트 없는 잘린 CUSTOM", evs[len(evs)-1].AGUI, evs[len(evs)-1].Hint, c.Value)
+	}
+}
+
+// hintAll은 모든 CUSTOM에 승인 힌트를 붙여 상한을 피하는 잘못된 어댑터다(계약 스위트가 잡아야 한다).
+type hintAll struct{ *hermes.Converter }
+
+func (h hintAll) Convert(in hermes.RunEvent) ([]agent.Event, error) {
+	evs, err := h.Converter.Convert(in)
+	for i, ev := range evs {
+		if c, ok := ev.AGUI.(protocol.Custom); ok {
+			c.Value = in.Raw
+			evs[i] = agent.Event{AGUI: c, Hint: &status.Hint{Kind: protocol.KindPermission, Msg: "m", ApprovalID: "p"}}
+		}
+	}
+	return evs, err
+}
+
+// failRec는 실패를 기록만 하는 testing.TB다. Fatal은 runtime.Goexit로 Check를 멈춘다(testing.T와 같은 방식).
+type failRec struct {
+	testing.TB
+	msgs []string
+}
+
+func (f *failRec) Helper()                        {}
+func (f *failRec) Errorf(format string, a ...any) { f.msgs = append(f.msgs, fmt.Sprintf(format, a...)) }
+func (f *failRec) Fatalf(format string, a ...any) { f.Errorf(format, a...); runtime.Goexit() }
+func (f *failRec) Fatal(a ...any)                 { f.Errorf("%s", fmt.Sprint(a...)); runtime.Goexit() }
+
+func TestSuiteCatchesBlockingRawBypass(t *testing.T) {
+	e, err := hermes.ParseRunEvent([]byte(`{"event":"weird.new","run_id":"r1","timestamp":1,"blob":"` + strings.Repeat("y", protocol.MaxBlockingRaw) + `"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := suite("s", "r1", fixedNow)
+	s.New = func() agent.Adapter[hermes.RunEvent] { return hintAll{hermes.NewConverter("s", "r1", fixedNow)} }
+	rec := &failRec{TB: t}
+	done := make(chan struct{})
+	go func() { defer close(done); s.Check(rec, []hermes.RunEvent{e}, "x") }() // 고루틴: Goexit가 이 테스트 본체를 끝내지 않게
+	<-done
+	if !strings.Contains(strings.Join(rec.msgs, "\n"), "MaxBlockingRaw") {
+		t.Errorf("상한 우회를 못 잡음: %v", rec.msgs)
 	}
 }
