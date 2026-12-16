@@ -32,6 +32,7 @@ Slack·Telegram으로 받던 알림/지시를 아바타·파일 뷰어·푸시·
 - **두 계정 구조:** 커넥터·에이전트는 별도 macOS 계정, 센서 브리지는 본인 계정. 에이전트 쪽 코드에서 본인 계정의 파일·DB를 직접 읽는 코드를 쓰지 않는다. 반드시 브리지 요청을 거친다.
 - **화면 세션은 에이전트 계정이 갖는다.** computer use(브라우저·Final Cut 등 GUI 조작)는 에이전트 계정의 콘솔 세션에서만 하고, 본인 계정은 백그라운드 세션에서 브리지만 돈다. 에이전트 계정 브라우저·앱에 결제수단을 저장하지 않는다. 상세: `docs/DESIGN.md` ADR-014
 - **에이전트 브라우저는 전용 Chrome 데이터 폴더만**(`--user-data-dir`, 동기화 꺼짐). 자격 증명 값은 에이전트와 **다른 계정의 브로커만** 다룬다. 브로커 API는 `login(site)`·`fill_otp(challenge_ref)`뿐이고 **값을 돌려주는 API를 만들지 않는다.** 입력 직전 origin 대조, 매 사용 아이폰 승인. 기본은 보안 입력 카드, 1Password는 선택 공급자. 값·인증 코드를 도구 결과·LLM 문맥·이벤트·로그·스크린샷에 넣는 코드를 쓰지 않는다. 상세: `docs/DESIGN.md` ADR-015
+- **단일 계정 모드**(기존 Hermes 사용자가 본인 계정에 `antee setup`으로 설치)에서는 대화·상태·승인·공유 폴더 보기만 켠다. 센서 브리지 사용자 데이터·자격 증명 브로커·computer use·네트워크 필터는 두 계정 구조(`antee setup --split`)에서만 켠다. 사용자의 Hermes 설정 파일은 동의 + 백업 후에만 고치고, Hermes API 키는 0600 키 파일로만 다룬다(인자·plist·로그·출력 금지). 상세: `docs/DESIGN.md` ADR-017
 - 공유 폴더 밖의 사용자 파일은 **승인 후 복사**로만 가져온다(이동 금지, 차단 목록 적용). 상세: `docs/SENSORS.md` §3.3
 - 메시지 DB 등 사용자 데이터는 **읽기 전용 핸들**로만 연다. iCloud 동기화 때문에 맥에서의 삭제가 모든 기기에 반영되기 때문이다.
 - 사용자 데이터(메시지, 미리 알림, 캘린더 등)는 사용자가 명시적으로 켠 경로로만 수집하고, 모든 접근을 **접근 로그**에 남긴다. 접근 로그를 남기지 않는 데이터 읽기 코드는 쓰지 않는다. 상세: `docs/SENSORS.md`
@@ -57,7 +58,7 @@ Slack·Telegram으로 받던 알림/지시를 아바타·파일 뷰어·푸시·
 - **생성형 UI는 선언형 카탈로그 컴포넌트만.** 에이전트가 HTML·웹뷰·실행 코드로 UI를 그리게 하지 않는다. 컴포넌트는 `proto/catalogs/`에 선언된 것만 렌더링하고, 커넥터·앱 양쪽에서 검증한다. **승인 UI는 생성형 UI로 만들지 않는다**(항상 고정 네이티브 승인 화면). 상세: `docs/GENERATIVE-UI.md`
 - 메일은 macOS Mail 앱 경유로만 다룬다. 메일 계정 비밀번호를 커넥터·에이전트 쪽에 저장하는 코드를 쓰지 않는다.
 - 아바타·알림·위젯·워치는 **상태 레코드만** 보고 상태를 판단한다. AG-UI 이벤트를 UI 곳곳에서 직접 해석해 상태를 추론하는 코드를 쓰지 않는다(정규화는 커넥터 §4.5 한 곳에서).
-- **아바타 외형(착용 소품)은 상태가 아니다.** 원본은 커넥터(`avatar.appearance`), 변경은 에이전트의 `antee_avatar` 도구로만 한다. 소품은 슬롯(`hand`·`head`·`eyes`·`face`)에 붙는 래스터 이미지뿐이고 SVG·코드는 받지 않는다. 사용자 이미지는 커넥터가 재인코딩해 EXIF를 지운다. 소품이 상태 링·배지·립싱크를 가리게 그리지 않는다. 상세: `docs/DESIGN.md` §8.2.1, ADR-017
+- **아바타 외형(착용 소품)은 상태가 아니다.** 원본은 커넥터(`avatar.appearance`), 변경은 에이전트의 `antee_avatar` 도구로만 한다. 소품은 슬롯(`hand`·`head`·`eyes`·`face`)에 붙는 래스터 이미지뿐이고 SVG·코드는 받지 않는다. 사용자 이미지는 커넥터가 재인코딩해 EXIF를 지운다. 소품이 상태 링·배지·립싱크를 가리게 그리지 않는다. 상세: `docs/DESIGN.md` §8.2.1, ADR-018
 - OSC 7501 파서는 스펙의 보안 규칙(크기 제한, base64 검증, 제어 문자 거부, 마크업 해석 금지)을 반드시 지키고 퍼징 테스트를 포함한다.
 - Swift: Swift 6 strict concurrency, SwiftUI + `@Observable`, 서드파티 UI 라이브러리 지양(예외: Rive 런타임). 공용 로직은 `AgentKit`에 두고 타깃별 코드에는 UI만.
 - Go: 표준 라이브러리 우선. 외부 의존성은 tsnet, YAML 파서 정도로 최소화(전송은 `net/http`만, ADR-016).
@@ -75,7 +76,7 @@ Slack·Telegram으로 받던 알림/지시를 아바타·파일 뷰어·푸시·
 
 - Hermes Agent API 서버: `~/.hermes/.env`에 `API_SERVER_ENABLED=true`, `API_SERVER_KEY=...` → `hermes gateway` 실행 시 `http://127.0.0.1:8642`에서 OpenAI 호환 API 제공. 커넥터는 같은 머신에서 localhost로만 호출한다.
 - 권한(JSON 매니페스트, 허용/요청하기/차단, 하한선, 범용 렌더러, 네트워크 권한): `docs/PERMISSIONS.md`
-- 맥미니 초기 세팅(에이전트 계정, 공유 폴더, Hermes 설치, API 서버, 응답 캡처): `docs/SETUP-MACMINI.md`
+- 맥미니 초기 세팅(에이전트 계정, 공유 폴더, Hermes 설치, API 서버, 응답 캡처): `docs/SETUP-MACMINI.md`. 기존 Hermes 사용자 설치(`antee setup`): 같은 문서 §9
 - 프로토콜(봉투·AG-UI 채널·상태 레코드·OSC 7501 수신·Antee 확장·브리지 소켓): `docs/PROTOCOL.md`
 - 생성형 UI(A2UI v1.0, Apple 카탈로그, `antee_ui` MCP 도구, show/ask 모드, 기기별 렌더링, 보안 규칙): `docs/GENERATIVE-UI.md`
 - 센서·데이터 소스(메시지 실시간 감시, 단축어 트리거, 단축어 스킬·센서 레지스트리, 접근 로그): `docs/SENSORS.md`

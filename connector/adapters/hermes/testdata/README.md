@@ -15,3 +15,4 @@
 | `run-clarify-skip.answer-N.requests.jsonl` | 건너뛰기 후보(null → 400, `""` → 200) |
 | `approval-invalid.*`, `clarify-invalid.*`, `model-bogus.*`, `models-noauth.*` | 에러 응답 |
 | `*.sse` (chat-*), `responses-*` | Chat Completions·Responses API (대비책) |
+| `golden/<시나리오>.jsonl` | 위 캡처를 `Converter`로 바꾼 봉투 기대값(AG-UI·상태 레코드). 캡처가 아니라 테스트 기대값이다. `go test ./adapters/hermes -run Golden -update`로 재생성 후 눈으로 확인 |

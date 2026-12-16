@@ -133,7 +133,10 @@ func TestResponseBodiesMatchAccepted(t *testing.T) {
 			if err := dec.Decode(v); err != nil {
 				t.Fatal(err)
 			}
-			out, _ := json.Marshal(v)
+			out, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if !bytes.Equal(out, raw) {
 				t.Fatalf("본문이 다름\n 캡처: %s\n 생성: %s", raw, out)
 			}
@@ -142,7 +145,10 @@ func TestResponseBodiesMatchAccepted(t *testing.T) {
 }
 
 func TestClarifySkipIsEmptyString(t *testing.T) {
-	out, _ := json.Marshal(ClarifyResponse{RequestID: "p", ExecutionGeneration: 1})
+	out, err := json.Marshal(ClarifyResponse{RequestID: "p", ExecutionGeneration: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(string(out), `"answer":""`) {
 		t.Fatalf("건너뛰기는 answer:\"\" 여야 함 (null·생략은 400): %s", out)
 	}

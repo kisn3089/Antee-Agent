@@ -57,7 +57,7 @@ Claude Agent SDK ───┤▶ (AG-UI 네이티브)        │                
 | `body` | `ch=agui`면 AG-UI 이벤트, `ch=a2ui`면 A2UI v1.0 메시지를 **수정 없이** 그대로. 나머지는 각 채널 스키마 |
 | `id` | 앱→커넥터 프레임은 멱등 처리 키 |
 
-스키마 단일 원천(ADR-006): `proto/schema/`에 Antee 봉투·확장 스키마를 두고, AG-UI 1.0이 배포하는 JSON Schema를 `proto/vendor/ag-ui/`에 고정 버전으로 포함해 Go·Swift 타입을 함께 생성한다.
+스키마 단일 원천(ADR-006): `proto/schema/`에 Antee 봉투·확장 스키마를 두고, AG-UI 1.0이 배포하는 JSON Schema를 `proto/vendor/ag-ui/`에 고정 버전으로 포함해 Go·Swift 타입을 함께 생성한다. 현재: `proto/schema/envelope.schema.json`·`status.schema.json`, `proto/vendor/ag-ui/1.0/schema.json`(출처·커밋은 같은 폴더 README). Go 타입(`connector/protocol`)은 아직 손으로 쓰고 테스트로 스키마와 필드 이름을 대조하며, 어댑터 계약 테스트(`agenttest`)가 내보내는 모든 봉투를 스키마 전체와 재귀 대조한다(표준 라이브러리로 쓴 JSON Schema 2020-12 부분 검사기: `$ref`·`allOf`·`oneOf`·`anyOf`·`not`·`type`·`const`·`enum`·`required`·`properties`·`additionalProperties`·`unevaluatedProperties:false`·`items`·`minItems`/`maxItems`·`minLength`/`maxLength`·`minimum`/`maximum`·`pattern`. `format`·`contentEncoding`은 주석으로만 보고 검사하지 않는다. 구현하지 않은 키워드가 스키마에 나오면 테스트가 실패한다). 생성은 Swift 쪽과 함께 도입.
 
 ## 3. AG-UI 채널 (`ch: "agui"`)
 
@@ -82,14 +82,14 @@ AG-UI 1.0은 안정화된 스펙과 JSON Schema를 제공한다. Antee가 쓰는
 - Antee는 이 흐름을 승인 UI로 그대로 쓴다.
   - interrupt로 끝난 실행 → 커넥터가 상태 레코드를 `blocked`(kind=`permission`/`question`/`auth`)로 갱신 → 앱 승인 화면 + 푸시
   - 사용자 응답 → 커넥터가 AG-UI 재개 입력으로 에이전트에 전달
-- Hermes는 Runs API의 `approval`·`clarify` 엔드포인트로 사람 개입을 지원한다. 두 응답 모두 같은 권한 경로를 쓰며 `execution_generation`으로 오래된 응답을 막는다(§3.3 확정 사항).
+- Hermes는 Runs API의 `approval`·`clarify` 엔드포인트로 사람 개입을 지원한다. 단, Hermes는 실행을 끝내지 않고 도중에 멈추므로 AG-UI interrupt(실행 종료 + 새 실행으로 재개)로 옮기지 않고 상태 레코드 `blocked` + `CUSTOM`으로 표현한다(§3.3 "AG-UI 변환"). 두 응답 모두 같은 권한 경로를 쓰며 `execution_generation`으로 오래된 응답을 막는다(§3.3 확정 사항).
 - 에이전트가 interrupt를 지원하지 않으면 커넥터 정책(도구 이름·인자 기반)으로 승인을 끼워 넣는다. DESIGN.md §14 열린 질문 3.
 
 ### 3.3 어댑터별 매핑
 
 | 에이전트 | 원본 | 변환 |
 |---|---|---|
-| Hermes (1차: Runs API) | `POST /v1/runs` + `GET /v1/runs/{id}/events` 스트림(`tool.started`·`tool.completed` 등), `approval`·`clarify`·`stop` 엔드포인트 | 실행 → `RUN_STARTED/FINISHED`, 도구 → `TOOL_CALL_START/END`, approval 대기 → 상태 레코드 `blocked(permission)`, clarify 대기(`pending_controls[kind=clarify]`) → `blocked(question)`, 사용자 응답 → 해당 엔드포인트 호출, 취소 → `stop`. 필드 구조는 아래 확정 사항 |
+| Hermes (1차: Runs API) | `POST /v1/runs` + `GET /v1/runs/{id}/events` 스트림(`tool.started`·`tool.completed` 등), `approval`·`clarify`·`stop` 엔드포인트 | 실행 → `RUN_STARTED/FINISHED`, 도구 → `TOOL_CALL_START/END`, approval 대기 → 상태 레코드 `blocked(permission)`, clarify 대기(`pending_controls[kind=clarify]`) → `blocked(question)`, 사용자 응답 → 해당 엔드포인트 호출, 취소 → `stop`. 필드 구조는 아래 확정 사항, 구현된 변환은 아래 "AG-UI 변환 (구현)" |
 | Hermes (대비책: Chat Completions) | OpenAI 호환 SSE(`chat.completion.chunk`) + `hermes.tool.progress` | chunk → `TEXT_MESSAGE_*`, tool progress → `TOOL_CALL_START`/`TOOL_CALL_END` + 원본은 `CUSTOM(name="hermes.tool.progress")`로 보존. 요청 시작/종료 → `RUN_STARTED`/`RUN_FINISHED` |
 | Claude Agent SDK | AG-UI 공식 통합이 존재 | 거의 그대로 통과 (후순위 어댑터) |
 | 터미널 에이전트 (Claude Code, Codex 등) | PTY 출력 + OSC 7501 | AG-UI 텍스트 스트림은 만들지 않는다(화면 출력은 터미널 영역). 상태 레코드만 생성 (§5) |
@@ -130,6 +130,48 @@ AG-UI 1.0은 안정화된 스펙과 JSON Schema를 제공한다. Antee가 쓰는
 - **Responses API** **[캡처]**: `previous_response_id`와 `conversation`(문자열 id) 모두 맥락을 이어간다. 단, 응답 객체의 두 필드는 항상 `null`로 돌아오므로 커넥터가 직접 기록한다. 스트림 이벤트는 OpenAI 표준(`response.created` → `output_item.added` → `output_text.delta`… → `output_text.done` → `output_item.done` → `response.completed`).
 
 **상태 레코드 매핑:** `approval.request` → `blocked(kind=permission)`, clarify 대기 → `blocked(kind=question)`, `approval.settled`/`clarify.settled` → `working` 복귀, `run.completed` → `done`, `run.cancelled` → `idle`, `failed` → `error`.
+
+#### 어댑터 계약 (구현: `connector/agent`)
+
+어댑터는 바꿔 끼울 수 있게 계약 뒤에 둔다. 새 에이전트를 붙일 때는 계약을 구현하고 자기 `NewRun` 하나만 추가한다.
+
+- `agent.Adapter[In]`: 실행 하나의 원본(`In`)을 **AG-UI 이벤트만** 만든다(`Convert(In)`, 스트림 밖 실패는 `Fail(message)`). 봉투·상태 레코드는 만들지 않는다. 계약 조항(첫 이벤트, 열고 닫기, 끝난 뒤 `ErrRunClosed`, 원본을 버리지 않고 `CUSTOM`으로, 원본 상한, 시각은 주입된 시계)은 `agent.go` 주석.
+- AG-UI로 표현 못 하는 대기(실행 도중 승인·되묻기)는 **`CUSTOM` 이벤트에만** `status.Hint{kind, msg, approvalId}`를 붙여 알린다. kind는 `permission`·`question`(→ `blocked`) 또는 `status.KindRelease`(대기 해제 → `working`). 다른 이벤트에 붙은 힌트는 정규화가 무시한다(이벤트 의미가 우선). 승인 힌트는 승인 id와 사람이 볼 명령이 모두 있을 때만 낸다.
+- `agent.Run`이 봉투를 조립하고, 상태 레코드는 **`status.Normalize` 한 곳**에서 §4.5 표대로 만든다. 어댑터와 무관하다.
+- 계약 테스트 `agenttest.Suite.Check`: 모든 어댑터가 자기 캡처와 "모르는 원본" 견본(`Unknown(runID)`)을 넣어 같은 스위트를 돌린다. 순서 규칙, 끝난 뒤 `ErrRunClosed`, 모르는 원본 → `CUSTOM`, 다른 실행 원본 → 에러, 힌트는 `CUSTOM`에만, 원본 상한, `proto/schema`·AG-UI 스키마 재귀 대조.
+- 원본 상한: `rawEvent`·`CUSTOM value`는 64 KiB(`protocol.MaxRaw`). 넘으면 `{"truncated":true,"bytes":N}`로 바꾼다(중간을 자르면 JSON이 깨짐). **예외: 사람 개입 요청(`blocked` 힌트를 붙인 `CUSTOM`, 예: `hermes.approval.request`·`hermes.clarify.request`)의 value는 64 KiB 대신 1 MiB(`protocol.MaxBlockingRaw`, macOS 명령줄 상한 ARG_MAX와 같음)까지 허용한다.** 앱 승인 시트가 명령 전체를 보여야 하기 때문이다(잘린 명령을 승인하게 하지 않음). 1 MiB를 넘으면 어댑터는 힌트를 떼고(승인 요청으로 띄우지 않음) 64 KiB 상한을 적용한다 — 볼 수 없는 명령을 승인하게 하지 않는다. 공용 계약 스위트(`agenttest`)가 같은 상수로 모든 어댑터를 검사한다.
+- 종료 원본은 항상 실행을 닫는다: 부속 필드(`usage` 등)를 못 풀면 그 필드만 버리고 `RUN_FINISHED`를 낸다("못 옮기면 `CUSTOM`" 규칙의 예외).
+- 터미널 에이전트(OSC 7501)는 AG-UI를 만들지 않으므로 이 계약 밖이다(§5, 레코드를 그대로 씀).
+
+#### Hermes Runs API → AG-UI·상태 레코드 변환 (구현: `connector/adapters/hermes/agui.go`)
+
+AG-UI 사실은 고정한 스키마 `proto/vendor/ag-ui/1.0/schema.json`과 스펙 문서(docs.ag-ui.com/spec/1.0, 저장소 `docs/spec/1.0/`)로 확인했다. 기대값은 `testdata/golden/<시나리오>.jsonl`(골든 테스트, `-update`로 재생성).
+
+| Hermes 이벤트 | AG-UI (`ch: agui`) | 상태 레코드 (`ch: status`, 루트) |
+|---|---|---|
+| 실행의 첫 이벤트 (Hermes에는 시작 이벤트가 없음) | 먼저 `RUN_STARTED` {threadId=session_id, runId=run_id, protocolVersion "1.0"} | `working` |
+| `message.delta` | 열린 메시지가 없으면 `TEXT_MESSAGE_START`(role assistant, messageId `<run_id>.m<n>`), 그다음 `TEXT_MESSAGE_CONTENT` | 변화 없음 |
+| `tool.started` | 열린 텍스트 메시지 `TEXT_MESSAGE_END` → `TOOL_CALL_START` {toolCallId=tool_call_id, toolCallName=tool}. tool·tool_call_id가 비었거나 이미 쓴 id면 `CUSTOM` | `working`, msg=도구 이름(preview는 명령일 수 있어 rawEvent에만) |
+| `tool.completed` | `TOOL_CALL_END`. 열려 있지 않은 id면 `CUSTOM` | 변화 없음 |
+| `approval.request` | `CUSTOM` name=`hermes.approval.request`, value=원본(상한 예외) | `blocked(permission)`, msg=`description`(걸린 위험 규칙)만, approvalId=prompt_id (§4.8). `prompt_id`나 `command`가 비었으면 변화 없음(CUSTOM만, value는 상한 적용) |
+| `clarify.request` | `CUSTOM` name=`hermes.clarify.request`, value=원본(상한 예외) | `blocked(question)`, msg=질문(끝의 `Reply "skip"…` 안내 제거). `prompt_id`가 비었으면 변화 없음 |
+| `approval.settled` / `clarify.settled` | `CUSTOM` name=`hermes.<이벤트>` | `working` |
+| `run.completed` | 열린 메시지·도구 호출 닫기 → `RUN_FINISHED` {usage: [{inputTokens, outputTokens, totalTokens}]}. usage를 못 풀면 usage만 빼고 닫는다 | `done` |
+| `run.cancelled` | 열린 것 닫기 → `RUN_FINISHED` {outcome: {type: "cancelled"}} | `idle` |
+| 실패 (`GET /v1/runs/{id}` status `failed`) | `RUN_ERROR` {message=output} | `error`, msg=output |
+| 그 밖의 이벤트, 풀 수 없는 아는 이벤트 | `CUSTOM` name=`hermes.<이벤트>`, value=원본 | 변화 없음 |
+
+- 원본 보존: 도구·종료 이벤트는 AG-UI 공통 필드 `rawEvent`에 Hermes 원본을 싣는다(`tool.completed`의 error·duration 등). 단 `run.completed`의 `output`은 `message.delta`와 같은 내용이라 뺀다. `timestamp`는 Hermes 초(소수)를 밀리초 정수로 바꾼다(스펙: 정수, 관례상 epoch ms). 원본에 시각이 없으면 커넥터 시계.
+- 봉투 `id`는 `<run_id>.<n>`(실행 안에서 순번), `ts`는 이벤트 timestamp(UTC).
+- 실행이 닫힌 뒤(`RUN_FINISHED`·`RUN_ERROR`) 온 이벤트는 보내지 않고 `ErrRunClosed`로 호출자에게 알린다(스펙: 닫힌 실행에 더 보내지 않음).
+
+**AG-UI 1.0 스펙과 이 문서의 차이 (2026-12-16 확인, 위 구현은 스펙을 따름):**
+
+1. **승인·되묻기는 AG-UI interrupt로 보내지 않는다.** AG-UI의 interrupt는 실행을 `RUN_FINISHED {outcome: {type: "interrupt", interrupts: [...]}}`로 **끝내고**, 답은 `resume`을 실은 **새 실행**으로 보낸다("소비자→생산자 실행 중 채널이 없다"). Hermes는 같은 실행 안에서 멈췄다가 이어지므로 이 모델에 맞지 않는다. 그래서 Hermes의 대기는 `CUSTOM` + 상태 레코드 `blocked`로만 표현한다. §3.2의 interrupt 흐름은 AG-UI를 그대로 말하는 에이전트(Claude Agent SDK 등)에 해당한다.
+2. **`TOOL_CALL_END`는 "도구 실행 끝"이 아니라 "인자 전송 끝"이다.** 도구 결과는 `TOOL_CALL_RESULT`(messageId·content 필수)로 따로 온다. Hermes `tool.completed`에는 결과 본문이 없어(preview `""`) `TOOL_CALL_RESULT`를 만들지 않고(내용을 지어내지 않음), Hermes가 인자를 주지 않으니 `TOOL_CALL_ARGS`도 없다. `TOOL_CALL_END`를 `tool.completed` 시점에 보내는 것은 스펙상 허용된다(닫는 시점은 생산자 재량). 앱은 END를 "도구 끝남"으로 해석하지 말고 상태 레코드를 본다.
+3. **취소는 `RUN_FINISHED` + `outcome: cancelled`** (1.0에서 추가). 성공으로도 실패로도 보고하면 안 된다.
+4. **텍스트 메시지와 도구 호출은 겹쳐도 된다.** 스펙은 실행이 끝나기 전에 닫으라고만 한다. 도구 앞에서 메시지를 닫는 것은 Hermes 응답 단위에 맞춘 선택이다.
+5. **실패 이벤트는 미확인.** `model-bogus` 캡처에는 이벤트 스트림이 없고 최종 상태(`failed`, output=공급자 오류)만 있다. 그래서 변환기는 `Fail(message)`(run_id는 생성 때 고정, 시각은 주입된 시계)를 따로 두고, 스트림이 종료 이벤트 없이 끝나면 호출자가 `GET /v1/runs/{id}`로 확인해 넘긴다. 실패 이벤트가 캡처되면 매핑을 추가한다(그전까지는 `CUSTOM`으로 넘어감).
 
 ### 3.4 SDK
 
@@ -187,7 +229,7 @@ OSC 7501의 키를 그대로 쓰고, Antee에 필요한 필드만 덧붙인다.
 
 | 필드 | 출처 | 설명 |
 |---|---|---|
-| `id`, `state`, `kind`, `progress`, `app`, `title`, `msg` | OSC 7501 | 의미·제약 동일. 단, Antee 내부에서는 `msg`·`title`을 base64가 아닌 UTF-8 문자열로 저장 |
+| `id`, `state`, `kind`, `progress`, `app`, `title`, `msg` | OSC 7501 | 의미·제약 동일. 단, Antee 내부에서는 `msg`·`title`을 base64가 아닌 UTF-8 문자열로 저장. `msg`는 4096바이트 이하이고 명령 원문을 넣지 않는다(§4.8) |
 | `agentId` | Antee | 어느 에이전트(어느 커넥터 세션)의 레코드인지 |
 | `source` | Antee | `agui` / `osc7501` / `hermes` / `connector` |
 | `seenAt` | Antee | `done`·`error`를 사용자가 확인한 시각. 확인하면 `idle`로 전환 |
@@ -208,14 +250,17 @@ OSC 7501의 키를 그대로 쓰고, Antee에 필요한 필드만 덧붙인다.
   - AG-UI `STEP_STARTED` → 자식 레코드 `step/<stepName>` (설정으로 표시 여부 선택)
   - 터미널 에이전트의 OSC 7501 자식 레코드 → 그대로
 - UI: 아바타는 **루트 레코드**를 표현하고, 상세 화면에서 자식 트리를 펼쳐 보여준다. 자식 중 하나라도 `blocked`이면 루트에 배지를 단다.
+- **알려진 한계(현재 구현):** 에이전트 실행은 모두 루트 레코드 하나를 전체 교체로 쓴다. "한 번에 실행 하나"를 가정하므로, 실행 둘이 동시에 돌면 나중 것이 앞 것을 덮는다(A의 `blocked`가 B의 `done`에 가려짐). 전송 단계에서 실행별 자식 레코드 `run/<runId>`를 두고 루트를 자식 요약으로 바꾼다.
 
 ### 4.5 입력별 정규화 규칙
+
+구현은 `connector/status`의 `Normalize` 한 곳이다(어댑터와 무관). 표의 각 행은 `status_test.go` 테이블 테스트로 확인한다. `msg`는 UTF-8 4096바이트(OSC 7501 한도)에서 글자 경계로 자른다.
 
 | 입력 | 레코드 변환 |
 |---|---|
 | AG-UI `RUN_STARTED` | 루트 `working` |
 | AG-UI `TEXT_MESSAGE_*` 진행 중 | 루트 `working` 유지 (아바타는 별도로 `speaking` 표현) |
-| AG-UI `TOOL_CALL_START` | 루트 `working`, `msg`에 도구 요약 |
+| AG-UI `TOOL_CALL_START` | 루트 `working`, `msg`=도구 이름 (인자·미리보기는 넣지 않음, §4.8) |
 | AG-UI `ACTIVITY_*`에 진행률 정보 | `progress` 반영 |
 | AG-UI `RUN_FINISHED` (정상) | 루트 `done` (사용자 미확인) |
 | AG-UI `RUN_FINISHED` (interrupt) | 루트 `blocked` + `kind` |
@@ -226,6 +271,7 @@ OSC 7501의 키를 그대로 쓰고, Antee에 필요한 필드만 덧붙인다.
 | 사용자가 실행을 중단 | 루트 `idle` (스펙: 사용자 인터럽트 시 idle 보고) |
 | `antee_ui.show(mode=ask)` | 루트(또는 해당 하위 작업) `blocked(kind=question)`, `msg`=surface `title` (`docs/GENERATIVE-UI.md` §3.3) |
 | `ask` surface에 action 수신 또는 만료 | `working` |
+| 어댑터 힌트(`status.Hint`, AG-UI로 표현 못 하는 실행 도중 대기, §3.3) | `kind`가 있으면 루트 `blocked(kind)`+`msg`+`approvalId`, 없으면(대기 해제) `working` |
 
 ### 4.6 아바타 표현 상태와의 관계
 
@@ -267,6 +313,10 @@ OSC 7501의 키를 그대로 쓰고, Antee에 필요한 필드만 덧붙인다.
 | → `error` | 즉시 | |
 | → `working`, `idle` | 없음 | 위젯·Live Activity만 갱신 |
 
+- 푸시·잠금 화면·워치 본문은 상태 레코드 `msg`다. 그래서 `msg`에 **명령 원문을 넣지 않는다.**
+  - `blocked(permission)`: `msg`=걸린 위험 규칙만(예: Hermes `description` "delete in root path"). 명령 원문은 앱 안 고정 네이티브 승인 시트에서만 보여 준다(승인 요청 원본 `CUSTOM` value에서 읽음).
+  - `blocked(question)`: `msg`=질문 문장만. 보기·입력은 앱 안 질문 카드.
+  - `working`: `msg`=도구 이름만(Live Activity도 잠금 화면에 보이므로).
 - 같은 레코드의 푸시는 최소 간격(기본 30초)을 둔다.
 - 알림에는 출처(어느 커넥터·어느 에이전트)를 표시한다.
 
