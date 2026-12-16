@@ -4,6 +4,7 @@ package hermes
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"strings"
 )
@@ -18,7 +19,14 @@ type Frame struct {
 }
 
 // maxLine은 한 줄의 최대 길이다. run.completed의 output이 길 수 있어 기본값(64KiB)보다 크게 잡는다.
-const maxLine = 4 << 20
+// maxFrame은 data 여러 줄을 합친 이벤트 하나의 최대 크기다. 빈 줄 없이 data 줄만 계속 오면 메모리가 끝없이 늘어나므로 막는다.
+const (
+	maxLine  = 4 << 20
+	maxFrame = 4 << 20
+)
+
+// ErrFrameTooLarge는 이벤트 하나의 data 합계가 maxFrame을 넘었을 때 돌려준다.
+var ErrFrameTooLarge = errors.New("hermes: SSE frame too large")
 
 // ReadSSE는 r에서 SSE 이벤트를 읽어 하나씩 fn에 넘긴다. fn이 에러를 돌려주면 거기서 멈춘다.
 // 규칙은 WHATWG SSE 스펙을 따른다: ':'로 시작하는 줄은 주석(keepalive), 빈 줄에서 이벤트 확정,
@@ -29,6 +37,7 @@ func ReadSSE(r io.Reader, fn func(Frame) error) error {
 
 	var f Frame
 	var data []string
+	size := 0
 	for sc.Scan() {
 		line := strings.TrimSuffix(sc.Text(), "\r")
 		if line == "" {
@@ -38,7 +47,7 @@ func ReadSSE(r io.Reader, fn func(Frame) error) error {
 					return err
 				}
 			}
-			f, data = Frame{ID: f.ID}, nil // 스펙: 마지막 id는 다음 이벤트에도 유지
+			f, data, size = Frame{ID: f.ID}, nil, 0 // 스펙: 마지막 id는 다음 이벤트에도 유지
 			continue
 		}
 		if strings.HasPrefix(line, ":") {
@@ -48,6 +57,9 @@ func ReadSSE(r io.Reader, fn func(Frame) error) error {
 		value = strings.TrimPrefix(value, " ")
 		switch field {
 		case "data":
+			if size += len(value) + 1; size > maxFrame {
+				return ErrFrameTooLarge
+			}
 			data = append(data, value)
 		case "event":
 			f.Event = value

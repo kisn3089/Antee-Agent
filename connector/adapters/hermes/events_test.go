@@ -3,6 +3,7 @@ package hermes
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -164,5 +165,16 @@ func TestReadSSE(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestReadSSEFrameTooLarge(t *testing.T) {
+	line := "data: " + strings.Repeat("x", 1<<20) + "\n"
+	err := ReadSSE(strings.NewReader(strings.Repeat(line, 5)+"\n"), func(Frame) error {
+		t.Fatal("너무 큰 이벤트가 전달됨")
+		return nil
+	})
+	if !errors.Is(err, ErrFrameTooLarge) {
+		t.Fatalf("err = %v, want ErrFrameTooLarge", err)
 	}
 }
