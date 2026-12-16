@@ -45,6 +45,8 @@ sudo chmod +a "user:antee allow list,add_file,search,add_subdirectory,delete_chi
 ls -led /Users/Shared/antee-workspace    # "0: user:antee allow ..." 항목이 보여야 함
 ```
 
+- 파일 읽기·쓰기 권한이 빠진 것처럼 보이지만 macOS ACL은 디렉터리와 파일 권한이 같은 비트다. 하위 파일로 상속되면 `list`→`read`, `add_file`→`write`, `search`→`execute`, `add_subdirectory`→`append`로 보인다. 파일에서 `ls -le`로 `user:antee inherited allow read,write,execute,append,...`가 보이면 정상이다.
+
 - 2~6단계의 CLI 작업은 터미널에서 `sudo -iu antee`로 전환해 해도 된다. 다만 computer use(브라우저·Final Cut 조작)에는 `antee`의 **GUI 로그인이 필요하다**(1-1).
 
 ### 1-1. 화면 세션 배치 (computer use용, DESIGN.md ADR-014)
@@ -240,26 +242,30 @@ done
 
 ```bash
 sudo -iu antee
-KEY=$(grep '^API_SERVER_KEY=' ~/.hermes/.env | cut -d= -f2)
+# 키는 명령줄 인자로 넘기지 않는다(ps로 다른 계정에 보임) → 600 권한 헤더 파일로 넘긴다
+H=$(mktemp)
+printf 'Authorization: Bearer %s\n' "$(grep '^API_SERVER_KEY=' ~/.hermes/.env | cut -d= -f2-)" > "$H"
 CAP=/Users/Shared/antee-workspace/scratch/hermes-capture
 mkdir -p $CAP && cd $CAP
 
 # 6-1. 상태 확인
 curl -s http://127.0.0.1:8642/health | tee health.json
-curl -s -H "Authorization: Bearer $KEY" http://127.0.0.1:8642/v1/capabilities | tee capabilities.json
-curl -s -H "Authorization: Bearer $KEY" http://127.0.0.1:8642/v1/models | tee models.json
+curl -s -H @"$H" http://127.0.0.1:8642/v1/capabilities | tee capabilities.json
+curl -s -H @"$H" http://127.0.0.1:8642/v1/models | tee models.json
 
 # 6-2. 도구 없는 짧은 대화 (스트리밍)
 curl -sN http://127.0.0.1:8642/v1/chat/completions \
-  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -H @"$H" -H "Content-Type: application/json" \
   -d '{"model":"hermes-agent","stream":true,"messages":[{"role":"user","content":"안녕, 한 문장으로 자기소개 해줘"}]}' \
   | tee chat-plain.sse
 
 # 6-3. 도구를 쓰는 대화 (hermes.tool.progress 이벤트 확인용)
 curl -sN http://127.0.0.1:8642/v1/chat/completions \
-  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -H @"$H" -H "Content-Type: application/json" \
   -d '{"model":"hermes-agent","stream":true,"messages":[{"role":"user","content":"현재 폴더의 파일 목록을 보여주고 오늘 날짜를 알려줘"}]}' \
   | tee chat-tool.sse
+
+rm -f "$H"   # 끝나면 헤더 파일 삭제
 ```
 
 **6-4. Runs API 캡처 (승인·질문 흐름 확인용)**

@@ -149,7 +149,7 @@ files:
       mode: read
   max_file_bytes: 20000000
 bridge:
-  socket: /Users/Shared/antee-workspace/.bridge.sock   # 그룹 antee만 접근
+  socket: /Users/Shared/antee-workspace/.bridge.sock   # 브리지(inseong)가 만들고 0600 + user:antee ACL로 커넥터만 연결 허용 (P3.5에서 실측)
 sources:                       # 권한 단계 (SENSORS.md §4)
   messages: { level: read, realtime: true, history_days: 30 }
   reminders: { level: read }
