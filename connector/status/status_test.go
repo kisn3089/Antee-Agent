@@ -34,8 +34,9 @@ func TestNormalizeTable(t *testing.T) {
 			&protocol.StatusRecord{State: "blocked", Kind: "permission", Msg: "delete in root path", ApprovalID: "p1"}},
 		{"힌트 question → blocked(question)", protocol.Custom{}, &Hint{Kind: protocol.KindQuestion, Msg: "어느 파일?"}, &protocol.StatusRecord{State: "blocked", Kind: "question", Msg: "어느 파일?"}},
 		{"힌트 대기 해제 → working", protocol.Custom{}, &Hint{Kind: KindWorking}, &protocol.StatusRecord{State: "working"}},
-		{"도구 요약 힌트 → working, msg=요약", protocol.Custom{Name: protocol.CustomToolSummary}, &Hint{Kind: KindWorking, Msg: "폴더 제거 중..."},
+		{"도구 요약 힌트(ACTIVITY_SNAPSHOT) → working, msg=요약", protocol.ActivitySnapshot{ActivityType: protocol.ActivityToolSummary}, &Hint{Kind: KindWorking, Msg: "폴더 제거 중..."},
 			&protocol.StatusRecord{State: "working", Msg: "폴더 제거 중..."}},
+		{"ACTIVITY_SNAPSHOT 힌트 없음 → 변화 없음", protocol.ActivitySnapshot{}, nil, nil},
 		{"CUSTOM 아닌 이벤트의 힌트는 무시(RUN_FINISHED → done)", protocol.RunFinished{}, &Hint{Kind: protocol.KindPermission}, &protocol.StatusRecord{State: "done"}},
 	}
 	for _, c := range cases {

@@ -18,6 +18,7 @@ import (
 	"antee/connector/agent"
 	"antee/connector/protocol"
 	"antee/connector/status"
+	"antee/connector/summary"
 )
 
 // Suite는 어댑터 구현 하나를 계약 스위트에 넣는 값이다. 구현마다 한 번 만들어 Check를 부른다.
@@ -117,8 +118,9 @@ func checkEvents(t testing.TB, evs []agent.Event) {
 			t.Errorf("#%d rawEvent %d바이트 > MaxRaw", i, len(b.RawEvent))
 		}
 		_, custom := ev.AGUI.(protocol.Custom)
-		if ev.Hint != nil && !custom {
-			t.Errorf("#%d %T에 힌트: 힌트는 CUSTOM에만", i, ev.AGUI)
+		_, activity := ev.AGUI.(protocol.ActivitySnapshot)
+		if ev.Hint != nil && !custom && !activity {
+			t.Errorf("#%d %T에 힌트: 힌트는 CUSTOM·ACTIVITY_SNAPSHOT에만", i, ev.AGUI)
 		}
 		if closed {
 			t.Fatalf("#%d 실행 종료 뒤 %T", i, ev.AGUI)
@@ -160,6 +162,12 @@ func checkEvents(t testing.TB, evs []agent.Event) {
 			} else if !blocking && len(e.Value) > protocol.MaxRaw {
 				t.Errorf("#%d CUSTOM value %d바이트 > MaxRaw", i, len(e.Value))
 			}
+			if ev.Hint != nil && ev.Hint.Kind == protocol.KindPermission {
+				var v map[string]json.RawMessage
+				if json.Unmarshal(e.Value, &v) != nil || (string(v[protocol.KeyShowCommand]) != "true" && string(v[protocol.KeyShowCommand]) != "false") {
+					t.Errorf("#%d 승인 요청 value에 %s(bool) 없음", i, protocol.KeyShowCommand)
+				}
+			}
 		case protocol.RunFinished:
 			if len(open) > 0 {
 				t.Fatalf("RUN_FINISHED 때 열린 항목 %v", open)
@@ -174,21 +182,25 @@ func checkEvents(t testing.TB, evs []agent.Event) {
 	}
 }
 
-// checkSummary는 계약 7: TOOL_CALL_START 바로 뒤에 같은 toolCallId의 antee.tool.summary CUSTOM과 working 힌트(Msg=요약)가 오는지 본다.
+// checkSummary는 계약 7: TOOL_CALL_START 바로 뒤에 같은 toolCallId의 ACTIVITY_SNAPSHOT(antee.tool.summary)과
+// working 힌트(Msg=요약)가 오는지, 요약이 공개 어휘(summary.Phrases)인지 본다.
 func checkSummary(t testing.TB, i int, id string, rest []agent.Event) {
 	t.Helper()
 	if len(rest) == 0 {
-		t.Errorf("#%d TOOL_CALL_START 뒤에 %s 없음", i, protocol.CustomToolSummary)
+		t.Errorf("#%d TOOL_CALL_START 뒤에 %s 없음", i, protocol.ActivityToolSummary)
 		return
 	}
-	c, ok := rest[0].AGUI.(protocol.Custom)
+	a, ok := rest[0].AGUI.(protocol.ActivitySnapshot)
 	var v protocol.ToolSummary
-	if !ok || c.Name != protocol.CustomToolSummary || json.Unmarshal(c.Value, &v) != nil || v.ToolCallID != id {
-		t.Errorf("#%d TOOL_CALL_START(%s) 바로 뒤가 %s가 아님: %T", i, id, protocol.CustomToolSummary, rest[0].AGUI)
+	if !ok || a.ActivityType != protocol.ActivityToolSummary || a.MessageID != id+".summary" || json.Unmarshal(a.Content, &v) != nil || v.ToolCallID != id {
+		t.Errorf("#%d TOOL_CALL_START(%s) 바로 뒤가 %s 활동이 아님: %T", i, id, protocol.ActivityToolSummary, rest[0].AGUI)
 		return
+	}
+	if !summary.IsPhrase(summary.Stem(v.Summary)) {
+		t.Errorf("#%d 요약 %q가 공개 어휘가 아님", i+1, v.Summary)
 	}
 	if h := rest[0].Hint; h == nil || h.Kind != status.KindWorking || h.Msg != v.Summary {
-		t.Errorf("#%d %s 힌트 %+v; want working, Msg=%q", i+1, protocol.CustomToolSummary, h, v.Summary)
+		t.Errorf("#%d %s 힌트 %+v; want working, Msg=%q", i+1, protocol.ActivityToolSummary, h, v.Summary)
 	}
 }
 
@@ -206,15 +218,16 @@ func CheckSchema(t testing.TB, envs []protocol.Envelope) {
 }
 
 func schemaErrors(envs []protocol.Envelope) ([]string, error) {
-	var vs [4]validator
-	for i, rel := range []string{"schema/envelope.schema.json", "schema/status.schema.json", "vendor/ag-ui/1.0/schema.json", "schema/tool-summary.schema.json"} {
+	var vs [5]validator
+	for i, rel := range []string{"schema/envelope.schema.json", "schema/status.schema.json", "vendor/ag-ui/1.0/schema.json",
+		"schema/tool-summary.schema.json", "schema/approval-request.schema.json"} {
 		root, err := load(rel)
 		if err != nil {
 			return nil, err
 		}
 		vs[i] = validator{root}
 	}
-	envV, stV, agV, sumV := vs[0], vs[1], vs[2], vs[3]
+	envV, stV, agV, sumV, apV := vs[0], vs[1], vs[2], vs[3], vs[4]
 	var errs []string
 	for i, env := range envs {
 		b, err := json.Marshal(env)
@@ -243,8 +256,13 @@ func schemaErrors(envs []protocol.Envelope) ([]string, error) {
 			for _, p := range agV.validateAGUI(body) {
 				errs = append(errs, pre+p)
 			}
-			if body["type"] == protocol.TypeCustom && body["name"] == protocol.CustomToolSummary {
-				for _, p := range sumV.validate(sumV.root, body["value"], "body.value") {
+			if body["type"] == protocol.TypeActivitySnapshot && body["activityType"] == protocol.ActivityToolSummary {
+				for _, p := range sumV.validate(sumV.root, body["content"], "body.content") {
+					errs = append(errs, pre+p)
+				}
+			}
+			if val, _ := body["value"].(map[string]any); body["type"] == protocol.TypeCustom && val[protocol.KeyShowCommand] != nil {
+				for _, p := range apV.validate(apV.root, val, "body.value") {
 					errs = append(errs, pre+p)
 				}
 			}

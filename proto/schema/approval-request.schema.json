@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antee.local/proto/schema/approval-request.schema.json",
+  "title": "Antee 승인 요청 덧붙임 (blocked(permission) 힌트가 붙은 CUSTOM의 value)",
+  "description": "value는 에이전트 원본(예: Hermes approval.request) 그대로이고, 커넥터가 antee_show_command 하나만 덧붙인다 (PROTOCOL.md §3.3 \"도구 진행 문구\").",
+  "type": "object",
+  "properties": {
+    "antee_show_command": { "type": "boolean", "description": "true면 요약을 확신하지 못한 명령(여러 명령·치환·리다이렉트·모르는 명령 등). 앱 승인 시트가 명령 원문을 처음부터 펼친다. false면 접힌 \"자세히 보기\"" }
+  },
+  "required": ["antee_show_command"]
+}
