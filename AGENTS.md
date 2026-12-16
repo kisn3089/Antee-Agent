@@ -59,6 +59,7 @@ Slack·Telegram으로 받던 알림/지시를 아바타·파일 뷰어·푸시·
 - 메일은 macOS Mail 앱 경유로만 다룬다. 메일 계정 비밀번호를 커넥터·에이전트 쪽에 저장하는 코드를 쓰지 않는다.
 - 아바타·알림·위젯·워치는 **상태 레코드만** 보고 상태를 판단한다. AG-UI 이벤트를 UI 곳곳에서 직접 해석해 상태를 추론하는 코드를 쓰지 않는다(정규화는 커넥터 §4.5 한 곳에서).
 - **아바타 외형(착용 소품)은 상태가 아니다.** 원본은 커넥터(`avatar.appearance`), 변경은 에이전트의 `antee_avatar` 도구로만 한다. 소품은 슬롯(`hand`·`head`·`eyes`·`face`)에 붙는 래스터 이미지뿐이고 SVG·코드는 받지 않는다. 사용자 이미지는 커넥터가 재인코딩해 EXIF를 지운다. 소품이 상태 링·배지·립싱크를 가리게 그리지 않는다. 상세: `docs/DESIGN.md` §8.2.1, ADR-018
+- **색은 시맨틱 색(`label`, `systemBackground`, `systemRed` 등)이나 에셋 카탈로그 Color Set(라이트·다크 값)만 쓴다.** 코드에 hex 색을 하드코딩하지 않는다. 테마(시스템 따름·화이트·블랙)는 루트의 `.preferredColorScheme` 한 곳에서만 바꾼다. 상세: `docs/DESIGN.md` §8.9
 - OSC 7501 파서는 스펙의 보안 규칙(크기 제한, base64 검증, 제어 문자 거부, 마크업 해석 금지)을 반드시 지키고 퍼징 테스트를 포함한다.
 - Swift: Swift 6 strict concurrency, SwiftUI + `@Observable`, 서드파티 UI 라이브러리 지양(예외: Rive 런타임). 공용 로직은 `AgentKit`에 두고 타깃별 코드에는 UI만.
 - Go: 표준 라이브러리 우선. 외부 의존성은 tsnet, YAML 파서 정도로 최소화(전송은 `net/http`만, ADR-016).
