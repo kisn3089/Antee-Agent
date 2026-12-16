@@ -2,9 +2,13 @@ package protocol
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -55,7 +59,9 @@ func def(t *testing.T, root schemaDef, name string) schemaDef {
 		t.Fatalf("$defs/%s 없음", name)
 	}
 	var d schemaDef
-	json.Unmarshal(raw, &d)
+	if err := json.Unmarshal(raw, &d); err != nil {
+		t.Fatalf("$defs/%s: %v", name, err)
+	}
 	for _, a := range d.AllOf {
 		for k, v := range def(t, root, strings.TrimPrefix(a.Ref, "#/$defs/")).Properties {
 			d.Properties[k] = v
@@ -109,16 +115,45 @@ func TestFieldsMatchAGUISchema(t *testing.T) {
 	} {
 		checkFields(t, c.def, c.v, def(t, ag, c.def), false)
 	}
-	// type 상수가 스키마 EventType enum에 있는지.
+	// protocol.go의 Type* 상수가 전부 스키마 EventType enum에 있는지. 상수 목록은 소스에서 읽는다(여기 다시 적지 않음).
 	var et struct {
 		Enum []string `json:"enum"`
 	}
-	json.Unmarshal(ag.Defs["EventType"], &et)
-	for _, ty := range []string{TypeRunStarted, TypeRunFinished, TypeRunError, TypeTextMessageStart, TypeTextMessageContent, TypeTextMessageEnd, TypeToolCallStart, TypeToolCallEnd, TypeCustom} {
+	if err := json.Unmarshal(ag.Defs["EventType"], &et); err != nil {
+		t.Fatal(err)
+	}
+	types := constsWithPrefix(t, "Type")
+	if len(types) == 0 {
+		t.Fatal("Type* 상수를 못 찾음")
+	}
+	for name, ty := range types {
 		if !slices.Contains(et.Enum, ty) {
-			t.Errorf("EventType에 %s 없음", ty)
+			t.Errorf("%s = %q가 EventType에 없음", name, ty)
 		}
 	}
+}
+
+// constsWithPrefix는 protocol.go를 구문 분석해 이름이 prefix로 시작하는 문자열 상수(이름 → 값)를 모은다.
+func constsWithPrefix(t *testing.T, prefix string) map[string]string {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), "protocol.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	ast.Inspect(f, func(n ast.Node) bool { // 구문 트리의 모든 노드를 돈다
+		vs, ok := n.(*ast.ValueSpec)
+		if !ok {
+			return true
+		}
+		for i, id := range vs.Names[:min(len(vs.Names), len(vs.Values))] { // 값 없는 선언(var x int)은 건너뜀
+			if lit, ok := vs.Values[i].(*ast.BasicLit); ok && strings.HasPrefix(id.Name, prefix) && lit.Kind == token.STRING {
+				out[id.Name], _ = strconv.Unquote(lit.Value)
+			}
+		}
+		return true
+	})
+	return out
 }
 
 func TestFieldsMatchAnteeSchema(t *testing.T) {
@@ -149,11 +184,21 @@ func TestRoundTripDocExamples(t *testing.T) {
 		if err := json.Unmarshal(env.Body, c.body); err != nil {
 			t.Fatalf("%s body: %v", name, err)
 		}
-		env.Body, _ = json.Marshal(c.body)
-		out, _ := json.Marshal(env)
+		var err error
+		if env.Body, err = json.Marshal(c.body); err != nil {
+			t.Fatal(err)
+		}
+		out, err := json.Marshal(env)
+		if err != nil {
+			t.Fatal(err)
+		}
 		var want, got any
-		json.Unmarshal([]byte(c.frame), &want)
-		json.Unmarshal(out, &got)
+		if err := json.Unmarshal([]byte(c.frame), &want); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatal(err)
+		}
 		if !reflect.DeepEqual(want, got) {
 			t.Errorf("%s 왕복 불일치\n want %s\n got  %s", name, c.frame, out)
 		}

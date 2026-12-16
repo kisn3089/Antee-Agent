@@ -1,0 +1,89 @@
+// Package agent는 에이전트 어댑터 계약(PROTOCOL.md §3.3 "어댑터 계약")과, 어댑터 출력을 앱으로 보낼 봉투로
+// 바꾸는 공용 단계(Run)다. 어댑터는 AG-UI 이벤트(+상태 힌트)만 만들고, 봉투 조립·§4.5 상태 정규화는 여기서 한 번만 한다.
+package agent
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"antee/connector/protocol"
+	"antee/connector/status"
+)
+
+// Event는 어댑터가 내놓는 단위: AG-UI 이벤트 하나와, AG-UI로 표현할 수 없는 상태 힌트(없으면 nil).
+type Event struct {
+	AGUI protocol.Event
+	Hint *status.Hint
+}
+
+// ErrRunClosed는 RUN_FINISHED·RUN_ERROR를 낸 뒤 들어온 원본에 대한 에러다. 버리되 호출자가 기록할 수 있게 알린다.
+var ErrRunClosed = errors.New("agent: 이미 끝난 실행")
+
+// Adapter는 에이전트 실행 하나의 원본을 AG-UI 1.0 이벤트로 옮기는 계약이다. 실행마다 하나 만든다.
+// In은 에이전트 원본 한 덩어리의 타입이다(Hermes RunEvent, Chat Completions chunk …). [In any]는 TS의 <In>과 같은 제네릭.
+// 구현: hermes.Converter. 계약 테스트: agenttest.Check (모든 구현이 같은 스위트를 돌린다).
+//
+// 계약:
+//  1. 첫 이벤트는 RUN_STARTED 또는 RUN_ERROR. 모든 이벤트의 Timestamp(epoch ms)를 채운다(원본에 없으면 주입된 시계).
+//  2. 연 TEXT_MESSAGE·TOOL_CALL은 RUN_FINISHED 전에 닫는다. END는 열린 것만 닫는다.
+//  3. 끝난 뒤 Convert는 (nil, ErrRunClosed), Fail은 nil.
+//  4. 원본을 버리지 않는다: 모르거나 풀 수 없거나 AG-UI로 옮길 수 없는 원본은 CUSTOM(value=원본)으로 넘기고 에러를 내지 않는다.
+//  5. 원본은 protocol.CapRaw로 상한을 건다. 다른 실행의 원본이면 에러.
+//  6. AG-UI로 표현 못 하는 대기(실행 도중 승인·되묻기)는 Hint로 알린다. Hint.Msg에는 명령 원문 같은 상세를 넣지 않는다.
+type Adapter[In any] interface {
+	Convert(in In) ([]Event, error)
+	// Fail은 실패를 스트림 밖(실행 상태 조회 등)에서 알았을 때 부른다 → RUN_ERROR.
+	Fail(message string) []Event
+}
+
+// Meta는 실행 하나의 봉투·상태 레코드 공통 값이다.
+type Meta struct {
+	AgentID, ThreadID, RunID string
+	App                      string // 상태 레코드 app
+	Source                   string // 상태 레코드 source (protocol.Source*)
+}
+
+// Run은 어댑터 하나와 실행 하나를 묶는다: 원본 → 어댑터 → AG-UI 봉투(ch=agui) + 정규화된 상태 봉투(ch=status).
+// 동시에 여러 고루틴(가벼운 스레드)에서 부르지 않는다.
+type Run[In any] struct {
+	a Adapter[In]
+	m Meta
+	n int // 이 실행에서 만든 봉투 수 → 봉투 id
+}
+
+func NewRun[In any](a Adapter[In], m Meta) *Run[In] { return &Run[In]{a: a, m: m} }
+
+// Convert는 원본 하나를 봉투들로 바꾼다. 어댑터가 에러를 내도 그 전에 만든 봉투는 함께 돌려준다.
+func (r *Run[In]) Convert(in In) ([]protocol.Envelope, error) {
+	evs, err := r.a.Convert(in)
+	return r.wrap(evs), err
+}
+
+// Fail은 실행을 실패로 닫는다(Adapter.Fail).
+func (r *Run[In]) Fail(message string) []protocol.Envelope { return r.wrap(r.a.Fail(message)) }
+
+func (r *Run[In]) wrap(evs []Event) []protocol.Envelope {
+	var out []protocol.Envelope
+	for _, ev := range evs {
+		ts := time.UnixMilli(ev.AGUI.EventBase().Timestamp).UTC().Format("2006-01-02T15:04:05.000Z07:00") // Go 날짜 형식은 예시 시각으로 쓴다
+		out = append(out, r.envelope(protocol.ChAGUI, ts, ev.AGUI))
+		if rec, ok := status.Normalize(ev.AGUI, ev.Hint); ok {
+			rec.AgentID, rec.App, rec.Source, rec.UpdatedAt = r.m.AgentID, r.m.App, r.m.Source, ts
+			out = append(out, r.envelope(protocol.ChStatus, ts, protocol.StatusBody{Op: protocol.OpUpsert, Record: &rec}))
+		}
+	}
+	return out
+}
+
+func (r *Run[In]) envelope(ch, ts string, body any) protocol.Envelope {
+	b, err := json.Marshal(body)
+	if err != nil {
+		panic(err) // 우리 구조체와 이미 검증된 JSON 원본만 넣으므로 실패할 수 없다
+	}
+	env := protocol.Envelope{V: protocol.Version, ID: fmt.Sprintf("%s.%d", r.m.RunID, r.n), Ch: ch, TS: ts,
+		AgentID: r.m.AgentID, ThreadID: r.m.ThreadID, RunID: r.m.RunID, Body: b}
+	r.n++
+	return env
+}

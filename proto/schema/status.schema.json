@@ -22,7 +22,7 @@
         "progress": { "type": "integer", "minimum": 0, "maximum": 100, "description": "OSC 7501: 없으면 진행률 미정" },
         "app": { "type": "string" },
         "title": { "type": "string", "description": "OSC 7501 (Antee 내부는 base64가 아닌 UTF-8)" },
-        "msg": { "type": "string", "description": "OSC 7501 (Antee 내부는 base64가 아닌 UTF-8)" },
+        "msg": { "type": "string", "description": "OSC 7501 (Antee 내부는 base64가 아닌 UTF-8). UTF-8 4096바이트 이하(커넥터가 글자 경계에서 자름). 푸시·잠금 화면·워치에 그대로 나가므로 명령 원문 같은 상세는 넣지 않는다 (PROTOCOL.md §4.8)" },
         "source": { "enum": ["agui", "osc7501", "hermes", "connector"], "description": "Antee: 레코드를 만든 입력" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "seenAt": { "type": ["string", "null"], "format": "date-time", "description": "Antee: done·error를 사용자가 확인한 시각" },

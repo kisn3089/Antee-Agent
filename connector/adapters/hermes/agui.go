@@ -4,120 +4,134 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
+	"antee/connector/agent"
 	"antee/connector/protocol"
+	"antee/connector/status"
 )
 
-// Converter는 Hermes 실행 하나의 Runs API 이벤트를 앱으로 보낼 봉투로 바꾼다:
-// AG-UI 1.0 이벤트(ch=agui)와 상태 레코드 upsert(ch=status). PROTOCOL.md §3.3 매핑과 §4.5 정규화를 여기 한 곳에서 한다.
-// 실행마다 하나씩 만든다. 열린 텍스트 메시지·도구 호출을 기억해야 해서 상태가 있다. 동시에 여러 고루틴에서 부르지 않는다.
-//
-// Hermes의 승인·되묻기는 실행 도중에 멈췄다가 같은 실행이 이어진다. AG-UI 1.0의 interrupt는 실행을 끝내고
-// 다음 실행으로 재개하는 모델이라 맞지 않는다. 그래서 AG-UI 쪽은 CUSTOM("hermes.<이벤트>")로 원본을 넘기고,
-// 대기 상태는 상태 레코드 blocked로만 표현한다(§3.3 "상태 레코드 매핑").
-type Converter struct {
-	agentID, threadID, runID string
+// Name은 Hermes 어댑터의 agentId·상태 레코드 app 값이다.
+const Name = "hermes"
 
-	n         int  // 이 실행에서 만든 봉투 수 → 봉투 id
+// NewRun은 Hermes 실행 하나의 파이프라인(Runs API 이벤트 → 봉투)을 만든다. 커넥터가 Hermes를 붙이는 지점은 여기 하나다.
+// threadID는 Hermes session_id, runID는 POST /v1/runs가 돌려준 run_id. now는 시계(테스트에서 고정값을 넣는다).
+func NewRun(threadID, runID string, now func() time.Time) *agent.Run[RunEvent] {
+	return agent.NewRun[RunEvent](NewConverter(threadID, runID, now),
+		agent.Meta{AgentID: Name, ThreadID: threadID, RunID: runID, App: Name, Source: protocol.SourceHermes})
+}
+
+// Converter는 Hermes 실행 하나의 Runs API 이벤트를 AG-UI 1.0 이벤트로 바꾼다(agent.Adapter 구현, PROTOCOL.md §3.3).
+// 상태 레코드는 만들지 않는다: AG-UI로 표현 못 하는 승인·되묻기 대기만 status.Hint로 알리고, 정규화는 connector/status가 한다.
+// 열린 텍스트 메시지·도구 호출을 기억해야 해서 상태가 있다. 동시에 여러 고루틴에서 부르지 않는다.
+type Converter struct {
+	threadID, runID string
+	now             func() time.Time
+
 	started   bool // RUN_STARTED를 보냈는가
 	closed    bool // RUN_FINISHED·RUN_ERROR를 보냈는가 (스펙: 그 뒤엔 아무것도 보내지 않음)
 	msgID     string
 	msgs      int
-	openTools []string // 열려 있는 toolCallId, 연 순서대로
-	out       []protocol.Envelope
+	openTools []string        // 열려 있는 toolCallId, 연 순서대로
+	seenTools map[string]bool // 한 번이라도 연 toolCallId (같은 id로 두 번 열지 않음)
+	out       []agent.Event
 }
 
-// NewConverter는 agentID(예: "hermes")와 threadID(= Hermes session_id)로 변환기를 만든다.
-func NewConverter(agentID, threadID string) *Converter {
-	return &Converter{agentID: agentID, threadID: threadID}
+// 컴파일러가 Converter가 agent.Adapter 계약을 만족하는지 확인하게 한다(값은 버림).
+var _ agent.Adapter[RunEvent] = (*Converter)(nil)
+
+func NewConverter(threadID, runID string, now func() time.Time) *Converter {
+	return &Converter{threadID: threadID, runID: runID, now: now, seenTools: map[string]bool{}}
 }
 
 // clarifySuffix는 Hermes가 되묻기 질문 끝에 붙이는 채팅용 안내다(§3.3 [캡처]). API 경로에서는 의미가 없어 상태 msg에서만 뗀다.
 const clarifySuffix = "\nReply \"skip\" to skip this question."
 
-// Convert는 이벤트 하나를 봉투들로 바꾼다. 실행이 닫힌 뒤에 온 이벤트는 버린다.
-func (c *Converter) Convert(e RunEvent) ([]protocol.Envelope, error) {
+// Convert는 이벤트 하나를 AG-UI 이벤트들로 바꾼다.
+func (c *Converter) Convert(e RunEvent) ([]agent.Event, error) {
 	if c.closed {
-		return nil, nil
+		return nil, agent.ErrRunClosed
 	}
-	if c.runID == "" {
-		c.runID = e.RunID
-	} else if e.RunID != c.runID {
+	if e.RunID != c.runID {
 		return nil, fmt.Errorf("hermes: 변환기는 run %s 전용인데 %s 이벤트가 옴", c.runID, e.RunID)
 	}
-	ms := int64(math.Round(e.Timestamp * 1000)) // Hermes는 초(소수), AG-UI timestamp는 밀리초 정수
+	ms := c.now().UnixMilli()
+	if e.Timestamp > 0 {
+		ms = int64(math.Round(e.Timestamp * 1000)) // Hermes는 초(소수), AG-UI timestamp는 밀리초 정수
+	}
 	if !c.started {
 		c.started = true
-		c.agui(ms, protocol.RunStarted{Type: protocol.TypeRunStarted, ThreadID: c.threadID, RunID: c.runID, ProtocolVersion: protocol.AGUIVersion, Base: protocol.Base{Timestamp: ms}})
-		c.status(ms, protocol.StateWorking, "", "", "")
+		c.emit(protocol.RunStarted{Type: protocol.TypeRunStarted, ThreadID: c.threadID, RunID: c.runID, ProtocolVersion: protocol.AGUIVersion, Base: protocol.Base{Timestamp: ms}}, nil)
 	}
+	if !c.convert(e, ms) {
+		// 모르거나, 풀 수 없거나, AG-UI로 옮기면 깨지는 원본(빈·중복 tool_call_id 등)은 버리지 않고 CUSTOM으로 넘긴다.
+		c.custom(ms, e, nil)
+	}
+	return c.flush(), nil
+}
 
+// convert는 아는 이벤트를 옮긴다. 옮기지 못하면 아무것도 바꾸지 않고 false(→ CUSTOM). 그래서 디코드·검사를 먼저 한다.
+func (c *Converter) convert(e RunEvent, ms int64) bool {
 	switch e.Event {
 	case EventMessageDelta:
 		var d struct {
 			Delta string `json:"delta"`
 		}
-		if err := e.Decode(&d); err != nil {
-			return nil, err
+		if e.Decode(&d) != nil {
+			return false
 		}
 		if c.msgID == "" {
 			c.msgs++
 			c.msgID = fmt.Sprintf("%s.m%d", c.runID, c.msgs)
-			c.agui(ms, protocol.TextMessageStart{Type: protocol.TypeTextMessageStart, MessageID: c.msgID, Role: "assistant", Base: protocol.Base{Timestamp: ms}})
+			c.emit(protocol.TextMessageStart{Type: protocol.TypeTextMessageStart, MessageID: c.msgID, Role: "assistant", Base: protocol.Base{Timestamp: ms}}, nil)
 		}
-		c.agui(ms, protocol.TextMessageContent{Type: protocol.TypeTextMessageContent, MessageID: c.msgID, Delta: d.Delta, Base: protocol.Base{Timestamp: ms}})
+		c.emit(protocol.TextMessageContent{Type: protocol.TypeTextMessageContent, MessageID: c.msgID, Delta: d.Delta, Base: protocol.Base{Timestamp: ms}}, nil)
 
 	case EventToolStarted:
 		var d struct {
 			Tool       string `json:"tool"`
 			ToolCallID string `json:"tool_call_id"`
-			Preview    string `json:"preview"`
 		}
-		if err := e.Decode(&d); err != nil {
-			return nil, err
+		if e.Decode(&d) != nil || d.Tool == "" || d.ToolCallID == "" || c.seenTools[d.ToolCallID] {
+			return false
 		}
 		// 스펙은 메시지와 도구 호출이 겹쳐도 허용하지만, Hermes는 도구 앞뒤 텍스트가 서로 다른 응답이라 여기서 끊는다.
 		c.endText(ms)
+		c.seenTools[d.ToolCallID] = true
 		c.openTools = append(c.openTools, d.ToolCallID)
-		c.agui(ms, protocol.ToolCallStart{Type: protocol.TypeToolCallStart, ToolCallID: d.ToolCallID, ToolCallName: d.Tool, Base: protocol.Base{Timestamp: ms, RawEvent: e.Raw}})
-		msg := d.Tool
-		if d.Preview != "" {
-			msg += ": " + d.Preview
-		}
-		c.status(ms, protocol.StateWorking, "", msg, "")
+		// preview(명령 원문일 수 있음)는 rawEvent 원본에만 있다. 상태 msg에는 도구 이름만 간다(connector/status).
+		c.emit(protocol.ToolCallStart{Type: protocol.TypeToolCallStart, ToolCallID: d.ToolCallID, ToolCallName: d.Tool, Base: protocol.Base{Timestamp: ms, RawEvent: protocol.CapRaw(e.Raw)}}, nil)
 
 	case EventToolCompleted:
 		var d struct {
 			ToolCallID string `json:"tool_call_id"`
 		}
-		if err := e.Decode(&d); err != nil {
-			return nil, err
+		if e.Decode(&d) != nil || !slices.Contains(c.openTools, d.ToolCallID) {
+			return false
 		}
 		// TOOL_CALL_END는 스펙상 "인자 완료"다. Hermes는 인자·결과 본문을 주지 않아 ARGS·RESULT는 만들지 않고,
 		// 끝난 시점·error·duration은 rawEvent 원본으로 넘긴다.
-		c.endTool(ms, d.ToolCallID, e.Raw)
+		c.endTool(ms, d.ToolCallID, protocol.CapRaw(e.Raw))
 
 	case EventApprovalRequest:
 		var d ApprovalRequest
-		if err := e.Decode(&d); err != nil {
-			return nil, err
+		if e.Decode(&d) != nil {
+			return false // 승인 요청을 못 풀면 blocked를 만들 수 없다 → CUSTOM. Hermes는 300초 뒤 시간 초과로 정리한다(실행되지 않음).
 		}
-		c.custom(ms, e)
-		c.status(ms, protocol.StateBlocked, protocol.KindPermission, d.Description+": "+d.Command, d.PromptID)
+		// 상태 msg(=푸시·잠금 화면·워치, §4.8)에는 걸린 위험 규칙만. 명령 원문은 CUSTOM 원본으로 앱 승인 시트에만 간다.
+		c.custom(ms, e, &status.Hint{Kind: protocol.KindPermission, Msg: d.Description, ApprovalID: d.PromptID})
 
 	case EventClarifyRequest:
 		var d ClarifyRequest
-		if err := e.Decode(&d); err != nil {
-			return nil, err
+		if e.Decode(&d) != nil {
+			return false
 		}
-		c.custom(ms, e)
-		c.status(ms, protocol.StateBlocked, protocol.KindQuestion, strings.TrimSuffix(d.Question, clarifySuffix), "")
+		c.custom(ms, e, &status.Hint{Kind: protocol.KindQuestion, Msg: strings.TrimSuffix(d.Question, clarifySuffix)})
 
 	case EventApprovalSettled, EventClarifySettled:
-		c.custom(ms, e)
-		c.status(ms, protocol.StateWorking, "", "", "")
+		c.custom(ms, e, &status.Hint{}) // 대기 해제 → working
 
 	case EventRunCompleted:
 		var d struct {
@@ -127,66 +141,55 @@ func (c *Converter) Convert(e RunEvent) ([]protocol.Envelope, error) {
 				TotalTokens  int64 `json:"total_tokens"`
 			} `json:"usage"`
 		}
-		if err := e.Decode(&d); err != nil {
-			return nil, err
+		raw, err := withoutKey(e.Raw, "output") // output은 message.delta를 이어 붙인 것과 같아(중복·무제한) 원본에서 뺀다
+		if err != nil || e.Decode(&d) != nil {
+			return false
 		}
 		c.closeAll(ms)
-		fin := protocol.RunFinished{Type: protocol.TypeRunFinished, ThreadID: c.threadID, RunID: c.runID, Base: protocol.Base{Timestamp: ms, RawEvent: e.Raw}}
+		fin := protocol.RunFinished{Type: protocol.TypeRunFinished, ThreadID: c.threadID, RunID: c.runID, Base: protocol.Base{Timestamp: ms, RawEvent: protocol.CapRaw(raw)}}
 		if u := d.Usage; u != nil {
 			fin.Usage = []protocol.TokenUsage{{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, TotalTokens: u.TotalTokens}}
 		}
-		c.agui(ms, fin)
-		c.status(ms, protocol.StateDone, "", "", "")
+		c.emit(fin, nil)
 		c.closed = true
 
 	case EventRunCancelled:
 		// 스펙: 멈춘 실행은 성공으로 보고하지 않고 outcome=cancelled. 상태는 사용자 인터럽트 → idle(§4.5).
 		c.closeAll(ms)
-		c.agui(ms, protocol.RunFinished{Type: protocol.TypeRunFinished, ThreadID: c.threadID, RunID: c.runID,
-			Outcome: &protocol.RunOutcome{Type: protocol.OutcomeCancelled}, Base: protocol.Base{Timestamp: ms, RawEvent: e.Raw}})
-		c.status(ms, protocol.StateIdle, "", "", "")
+		c.emit(protocol.RunFinished{Type: protocol.TypeRunFinished, ThreadID: c.threadID, RunID: c.runID,
+			Outcome: &protocol.RunOutcome{Type: protocol.OutcomeCancelled}, Base: protocol.Base{Timestamp: ms, RawEvent: protocol.CapRaw(e.Raw)}}, nil)
 		c.closed = true
 
 	default:
-		// 모르는 이벤트는 버리지 않고 원본 그대로 CUSTOM으로 넘긴다.
-		c.custom(ms, e)
+		return false
 	}
-	return c.flush(), nil
+	return true
 }
 
-// Fail은 실행이 실패로 끝났을 때 부른다 → RUN_ERROR + 상태 error.
+// Fail은 실행이 실패로 끝났을 때 부른다 → RUN_ERROR.
 // Hermes 실패 이벤트는 아직 캡처하지 않았다(model-bogus는 이벤트 없이 GET /v1/runs/{id}의 status "failed"·output만 있음).
-// 그래서 스트림이 종료 이벤트 없이 끝나면 호출자가 실행 상태를 조회해 이 함수로 넘긴다.
-func (c *Converter) Fail(runID, message string, at time.Time) []protocol.Envelope {
+// 그래서 스트림이 종료 이벤트 없이 끝나면 호출자가 실행 상태를 조회해 이 함수로 넘긴다. 시각은 주입된 시계.
+func (c *Converter) Fail(message string) []agent.Event {
 	if c.closed {
 		return nil
 	}
-	if c.runID == "" {
-		c.runID = runID
-	}
-	ms := at.UnixMilli()
 	// RUN_ERROR는 열린 메시지·도구 호출을 함께 끝내므로 따로 닫지 않는다. 스트림 첫 이벤트로 와도 된다(스펙).
-	c.agui(ms, protocol.RunError{Type: protocol.TypeRunError, Message: message, Base: protocol.Base{Timestamp: ms}})
-	c.status(ms, protocol.StateError, "", message, "")
+	c.emit(protocol.RunError{Type: protocol.TypeRunError, Message: message, Base: protocol.Base{Timestamp: c.now().UnixMilli()}}, nil)
 	c.closed = true
 	return c.flush()
 }
 
 func (c *Converter) endText(ms int64) {
 	if c.msgID != "" {
-		c.agui(ms, protocol.TextMessageEnd{Type: protocol.TypeTextMessageEnd, MessageID: c.msgID, Base: protocol.Base{Timestamp: ms}})
+		c.emit(protocol.TextMessageEnd{Type: protocol.TypeTextMessageEnd, MessageID: c.msgID, Base: protocol.Base{Timestamp: ms}}, nil)
 		c.msgID = ""
 	}
 }
 
+// endTool은 열린 도구 호출 id를 닫는다. 호출자가 열려 있는 id인지 먼저 확인한다.
 func (c *Converter) endTool(ms int64, id string, raw json.RawMessage) {
-	for i, open := range c.openTools {
-		if open == id {
-			c.openTools = append(c.openTools[:i], c.openTools[i+1:]...)
-			c.agui(ms, protocol.ToolCallEnd{Type: protocol.TypeToolCallEnd, ToolCallID: id, Base: protocol.Base{Timestamp: ms, RawEvent: raw}})
-			return
-		}
-	}
+	c.openTools = slices.DeleteFunc(c.openTools, func(open string) bool { return open == id })
+	c.emit(protocol.ToolCallEnd{Type: protocol.TypeToolCallEnd, ToolCallID: id, Base: protocol.Base{Timestamp: ms, RawEvent: raw}}, nil)
 }
 
 // closeAll은 RUN_FINISHED 전에 열린 것을 모두 닫는다(스펙: 끝나기 전에 연 것은 전부 닫아야 함).
@@ -197,37 +200,26 @@ func (c *Converter) closeAll(ms int64) {
 	}
 }
 
-func (c *Converter) custom(ms int64, e RunEvent) {
-	c.agui(ms, protocol.Custom{Type: protocol.TypeCustom, Name: "hermes." + e.Event, Value: e.Raw, Base: protocol.Base{Timestamp: ms}})
+func (c *Converter) custom(ms int64, e RunEvent, h *status.Hint) {
+	c.emit(protocol.Custom{Type: protocol.TypeCustom, Name: "hermes." + e.Event, Value: protocol.CapRaw(e.Raw), Base: protocol.Base{Timestamp: ms}}, h)
 }
 
-func (c *Converter) agui(ms int64, ev any) { c.emit(protocol.ChAGUI, ms, ev) }
-
-func (c *Converter) status(ms int64, state, kind, msg, approvalID string) {
-	c.emit(protocol.ChStatus, ms, protocol.StatusBody{Op: protocol.OpUpsert, Record: &protocol.StatusRecord{
-		AgentID: c.agentID, State: state, Kind: kind, App: "hermes", Msg: msg,
-		Source: "hermes", UpdatedAt: rfc3339(ms), ApprovalID: approvalID,
-	}})
+func (c *Converter) emit(ev protocol.Event, h *status.Hint) {
+	c.out = append(c.out, agent.Event{AGUI: ev, Hint: h})
 }
 
-func (c *Converter) emit(ch string, ms int64, body any) {
-	b, err := json.Marshal(body)
-	if err != nil {
-		panic(err) // 우리 구조체와 이미 JSON인 원본만 넣으므로 실패할 수 없다
-	}
-	c.out = append(c.out, protocol.Envelope{
-		V: protocol.Version, ID: fmt.Sprintf("%s.%d", c.runID, c.n), Ch: ch, TS: rfc3339(ms),
-		AgentID: c.agentID, ThreadID: c.threadID, RunID: c.runID, Body: b,
-	})
-	c.n++
-}
-
-func (c *Converter) flush() []protocol.Envelope {
+func (c *Converter) flush() []agent.Event {
 	out := c.out
 	c.out = nil
 	return out
 }
 
-func rfc3339(ms int64) string {
-	return time.UnixMilli(ms).UTC().Format("2006-01-02T15:04:05.000Z07:00")
+// withoutKey는 JSON 객체 원본에서 키 하나를 뺀다. 나머지 키는 이름순으로 다시 쓴다(Go map 인코딩 규칙).
+func withoutKey(raw json.RawMessage, key string) (json.RawMessage, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	delete(m, key)
+	return json.Marshal(m)
 }

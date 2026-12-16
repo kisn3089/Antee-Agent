@@ -5,7 +5,10 @@
 // (ADR-006 목표는 proto/의 JSON Schema에서 생성. 지금은 생성 도구 의존성을 들이지 않고 protocol_test.go가 필드 이름을 대조한다.)
 package protocol
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strconv"
+)
 
 // Version은 봉투 v 값이다(§8).
 const Version = 1
@@ -14,8 +17,6 @@ const Version = 1
 const (
 	ChAGUI   = "agui"
 	ChStatus = "status"
-	ChA2UI   = "a2ui"
-	ChAntee  = "antee"
 )
 
 // Envelope는 모든 프레임의 공통 봉투다 (proto/schema/envelope.schema.json).
@@ -51,7 +52,26 @@ const AGUIVersion = "1.0"
 // 필드가 바깥 JSON 객체에 펼쳐져 들어간다.
 type Base struct {
 	Timestamp int64           `json:"timestamp,omitempty"` // 유닉스 epoch 밀리초 (스펙 관례)
-	RawEvent  json.RawMessage `json:"rawEvent,omitempty"`  // 변환 전 에이전트 원본 이벤트 그대로
+	RawEvent  json.RawMessage `json:"rawEvent,omitempty"`  // 변환 전 에이전트 원본 이벤트 (CapRaw로 상한 적용)
+}
+
+// EventBase는 공통 필드를 돌려준다. Base를 넣은 구조체는 이 메서드도 물려받아(promoted) Event를 만족한다.
+func (b Base) EventBase() Base { return b }
+
+// Event는 아래 AG-UI 이벤트 구조체들의 공통 모양이다. 어댑터는 포인터가 아닌 값으로 넣는다
+// (정규화기가 값 타입으로 분기한다, connector/status).
+type Event interface{ EventBase() Base } // Go 인터페이스는 implements 선언 없이 메서드만 맞으면 만족한다
+
+// MaxRaw는 rawEvent·CUSTOM value에 싣는 에이전트 원본 하나의 상한(바이트)이다(PROTOCOL.md §3.3).
+// 앱·푸시 경로로 무제한 원본이 흘러가지 않게 한다.
+const MaxRaw = 64 << 10 // 64 KiB (<<는 비트 시프트: 64×1024)
+
+// CapRaw는 MaxRaw를 넘는 원본을 {"truncated":true,"bytes":N}으로 바꾼다. 중간을 자르면 JSON이 깨지므로 통째로 바꾼다.
+func CapRaw(raw json.RawMessage) json.RawMessage {
+	if len(raw) <= MaxRaw {
+		return raw
+	}
+	return json.RawMessage(`{"truncated":true,"bytes":` + strconv.Itoa(len(raw)) + `}`)
 }
 
 type RunStarted struct {
@@ -81,17 +101,14 @@ const OutcomeCancelled = "cancelled"
 
 // TokenUsage는 공급자·모델 하나의 토큰 수다. 받은 값만 채운다(스펙: 데이터 없는 수를 0으로 보내지 않음).
 type TokenUsage struct {
-	Provider     string `json:"provider,omitempty"`
-	Model        string `json:"model,omitempty"`
-	InputTokens  int64  `json:"inputTokens"`
-	OutputTokens int64  `json:"outputTokens"`
-	TotalTokens  int64  `json:"totalTokens"`
+	InputTokens  int64 `json:"inputTokens"`
+	OutputTokens int64 `json:"outputTokens"`
+	TotalTokens  int64 `json:"totalTokens"`
 }
 
 type RunError struct {
 	Type    string `json:"type"`
 	Message string `json:"message"`
-	Code    string `json:"code,omitempty"`
 	Base
 }
 
@@ -116,10 +133,9 @@ type TextMessageEnd struct {
 }
 
 type ToolCallStart struct {
-	Type            string `json:"type"`
-	ToolCallID      string `json:"toolCallId"`
-	ToolCallName    string `json:"toolCallName"`
-	ParentMessageID string `json:"parentMessageId,omitempty"`
+	Type         string `json:"type"`
+	ToolCallID   string `json:"toolCallId"`
+	ToolCallName string `json:"toolCallName"`
 	Base
 }
 
@@ -137,12 +153,8 @@ type Custom struct {
 	Base
 }
 
-// 상태 프레임 op(§4.7).
-const (
-	OpUpsert   = "upsert"
-	OpClear    = "clear"
-	OpSnapshot = "snapshot"
-)
+// 상태 프레임 op(§4.7). 지금은 upsert만 보낸다.
+const OpUpsert = "upsert"
 
 // 상태 값(§4.2)과 blocked의 kind.
 const (
@@ -154,8 +166,10 @@ const (
 
 	KindPermission = "permission"
 	KindQuestion   = "question"
-	KindAuth       = "auth"
 )
+
+// 상태 레코드 source 값(§4.3). 지금 쓰는 것만.
+const SourceHermes = "hermes"
 
 // StatusBody는 ch=status 봉투의 body다 (proto/schema/status.schema.json).
 type StatusBody struct {

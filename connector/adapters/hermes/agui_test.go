@@ -3,14 +3,18 @@ package hermes_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"antee/connector/adapters/hermes"
+	"antee/connector/agent"
+	"antee/connector/agent/agenttest"
 	"antee/connector/protocol"
 )
 
@@ -20,24 +24,57 @@ var update = flag.Bool("update", false, "testdata/golden 다시 쓰기")
 // runScenarios는 이벤트 스트림 캡처가 있는 실행 시나리오다.
 var runScenarios = []string{"run-basic", "run-approval-once", "run-approval-deny", "run-clarify-tool", "run-clarify-5q", "run-clarify-skip", "run-stop"}
 
+// fixedNow는 원본에 시각이 없을 때 쓰는 시계다. 캡처에는 시각이 다 있어 골든에는 나오지 않는다.
+func fixedNow() time.Time { return time.UnixMilli(1_800_000_000_000) }
+
+func meta(threadID, runID string) agent.Meta {
+	return agent.Meta{AgentID: hermes.Name, ThreadID: threadID, RunID: runID, App: hermes.Name, Source: protocol.SourceHermes}
+}
+
 func sessionID(t *testing.T, scenario string) string {
 	t.Helper()
 	var r struct {
 		SessionID string `json:"session_id"`
 	}
 	b, err := os.ReadFile("testdata/" + scenario + ".request.json")
-	if err != nil || json.Unmarshal(b, &r) != nil || r.SessionID == "" {
+	if err == nil {
+		err = json.Unmarshal(b, &r)
+	}
+	if err != nil || r.SessionID == "" {
 		t.Fatalf("%s.request.json에 session_id 없음: %v", scenario, err)
 	}
 	return r.SessionID
 }
 
-func encode(envs []protocol.Envelope) []byte {
+// readEvents는 캡처한 SSE를 RunEvent 목록으로 읽는다.
+func readEvents(t *testing.T, scenario string) []hermes.RunEvent {
+	t.Helper()
+	f, err := os.Open("testdata/" + scenario + ".events.sse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close() // defer: 함수가 끝날 때 실행(TS의 finally와 비슷)
+	var evs []hermes.RunEvent
+	err = hermes.ReadSSE(f, func(fr hermes.Frame) error {
+		e, err := hermes.ParseRunEvent([]byte(fr.Data))
+		evs = append(evs, e)
+		return err
+	})
+	if err != nil || len(evs) == 0 {
+		t.Fatalf("%s: %v (%d개)", scenario, err, len(evs))
+	}
+	return evs
+}
+
+func encode(t *testing.T, envs []protocol.Envelope) []byte {
+	t.Helper()
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false) // 골든 파일을 사람이 읽기 쉽게 <, >, &를 그대로 둔다
 	for _, e := range envs {
-		enc.Encode(e)
+		if err := enc.Encode(e); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return buf.Bytes()
 }
@@ -46,7 +83,6 @@ func golden(t *testing.T, scenario string, got []byte) {
 	t.Helper()
 	path := filepath.Join("testdata", "golden", scenario+".jsonl")
 	if *update {
-		os.MkdirAll(filepath.Dir(path), 0o755)
 		if err := os.WriteFile(path, got, 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -61,35 +97,19 @@ func golden(t *testing.T, scenario string, got []byte) {
 	}
 }
 
+// 캡처 → 어댑터 계약 스위트(agenttest) → 골든.
 func TestConverterGolden(t *testing.T) {
 	for _, sc := range runScenarios {
 		t.Run(sc, func(t *testing.T) {
-			f, err := os.Open("testdata/" + sc + ".events.sse")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer f.Close()
-			conv := hermes.NewConverter("hermes", sessionID(t, sc))
-			var all []protocol.Envelope
-			err = hermes.ReadSSE(f, func(fr hermes.Frame) error {
-				e, err := hermes.ParseRunEvent([]byte(fr.Data))
-				if err != nil {
-					return err
-				}
-				envs, err := conv.Convert(e)
-				all = append(all, envs...)
-				return err
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			checkWellFormed(t, all)
-			golden(t, sc, encode(all))
+			evs := readEvents(t, sc)
+			sid, rid := sessionID(t, sc), evs[0].RunID
+			envs := agenttest.Check(t, hermes.NewConverter(sid, rid, fixedNow), meta(sid, rid), evs, "")
+			golden(t, sc, encode(t, envs))
 		})
 	}
 }
 
-// model-bogus: 이벤트 없이 실행 상태만 failed로 남는다 → 상태 조회 결과로 Fail.
+// model-bogus: 이벤트 없이 실행 상태만 failed로 남는다 → 상태 조회 결과로 Fail. 시각은 실행 생성 시각을 시계로 넣는다.
 func TestConverterFailedGolden(t *testing.T) {
 	var st struct {
 		RunID     string  `json:"run_id"`
@@ -98,80 +118,170 @@ func TestConverterFailedGolden(t *testing.T) {
 		Output    string  `json:"output"`
 		CreatedAt float64 `json:"created_at"`
 	}
-	b, _ := os.ReadFile("testdata/model-bogus.status.json")
-	if err := json.Unmarshal(b, &st); err != nil || st.Status != "failed" {
+	b, err := os.ReadFile("testdata/model-bogus.status.json")
+	if err == nil {
+		err = json.Unmarshal(b, &st)
+	}
+	if err != nil || st.Status != "failed" {
 		t.Fatalf("model-bogus.status.json: %v %q", err, st.Status)
 	}
-	conv := hermes.NewConverter("hermes", st.SessionID)
 	at := time.UnixMilli(int64(math.Round(st.CreatedAt * 1000)))
-	envs := conv.Fail(st.RunID, st.Output, at)
-	if again := conv.Fail(st.RunID, "x", at); again != nil {
-		t.Fatalf("닫힌 실행에 또 보냄: %v", again)
-	}
-	checkWellFormed(t, envs)
-	golden(t, "model-bogus", encode(envs))
+	conv := hermes.NewConverter(st.SessionID, st.RunID, func() time.Time { return at })
+	envs := agenttest.Check[hermes.RunEvent](t, conv, meta(st.SessionID, st.RunID), nil, st.Output)
+	golden(t, "model-bogus", encode(t, envs))
 }
 
-// checkWellFormed는 골든과 별개로 AG-UI 스펙의 순서 규칙을 확인한다:
-// 첫 이벤트는 RUN_STARTED/RUN_ERROR, 연 메시지·도구 호출은 RUN_FINISHED 전에 닫힘, 종료 뒤엔 아무것도 없음.
-func checkWellFormed(t *testing.T, envs []protocol.Envelope) {
-	t.Helper()
-	open := map[string]bool{}
-	first, closed := true, false
-	for i, env := range envs {
-		if env.V != 1 || env.ID == "" || env.TS == "" || env.RunID == "" {
-			t.Fatalf("#%d 봉투 필드 누락: %+v", i, env)
-		}
-		if env.Ch != protocol.ChAGUI {
-			continue
-		}
-		var ev struct{ Type, MessageID, ToolCallID string }
-		json.Unmarshal(env.Body, &ev)
-		if closed {
-			t.Fatalf("#%d 실행 종료 뒤 %s", i, ev.Type)
-		}
-		if first && ev.Type != protocol.TypeRunStarted && ev.Type != protocol.TypeRunError {
-			t.Fatalf("첫 이벤트가 %s", ev.Type)
-		}
-		first = false
-		switch ev.Type {
-		case protocol.TypeTextMessageStart:
-			open[ev.MessageID] = true
-		case protocol.TypeTextMessageEnd:
-			delete(open, ev.MessageID)
-		case protocol.TypeToolCallStart:
-			open[ev.ToolCallID] = true
-		case protocol.TypeToolCallEnd:
-			delete(open, ev.ToolCallID)
-		case protocol.TypeRunFinished:
-			if len(open) > 0 {
-				t.Fatalf("RUN_FINISHED 때 열린 항목 %v", open)
+// 캡처에 없는 경계 경로. 원본 이벤트 JSON 목록 → 나와야 할 AG-UI type 순서(CUSTOM은 "CUSTOM:이름").
+func TestConverterEdges(t *testing.T) {
+	const run = `"run_id":"r1","timestamp":1`
+	ev := func(name, rest string) string { return `{"event":"` + name + `",` + run + rest + `}` }
+	toolStart := func(id string) string { return ev("tool.started", `,"tool":"terminal","tool_call_id":"`+id+`"`) }
+	cases := []struct {
+		name string
+		in   []string
+		want string
+	}{
+		{"모르는 이벤트 → CUSTOM", []string{ev("weird.new", ""), ev("run.completed", "")},
+			"RUN_STARTED CUSTOM:hermes.weird.new RUN_FINISHED"},
+		{"풀 수 없는 아는 이벤트 → CUSTOM, 앞서 만든 RUN_STARTED도 함께", []string{ev("message.delta", `,"delta":5`), ev("run.completed", "")},
+			"RUN_STARTED CUSTOM:hermes.message.delta RUN_FINISHED"},
+		{"풀 수 없는 approval.request → CUSTOM, blocked 없음", []string{ev("approval.request", `,"prompt_id":7`), ev("run.completed", "")},
+			"RUN_STARTED CUSTOM:hermes.approval.request RUN_FINISHED"},
+		{"첫 이벤트가 run.cancelled", []string{ev("run.cancelled", "")}, "RUN_STARTED RUN_FINISHED"},
+		{"빈 tool_call_id → CUSTOM", []string{toolStart(""), ev("run.completed", "")},
+			"RUN_STARTED CUSTOM:hermes.tool.started RUN_FINISHED"},
+		{"중복 tool_call_id → CUSTOM", []string{toolStart("a"), toolStart("a"), ev("run.completed", "")},
+			"RUN_STARTED TOOL_CALL_START CUSTOM:hermes.tool.started TOOL_CALL_END RUN_FINISHED"},
+		{"모르는 id의 tool.completed → CUSTOM", []string{ev("tool.completed", `,"tool_call_id":"zz"`), ev("run.completed", "")},
+			"RUN_STARTED CUSTOM:hermes.tool.completed RUN_FINISHED"},
+		{"열린 메시지·도구는 끝에서 닫힘", []string{ev("message.delta", `,"delta":"hi"`), toolStart("a"), ev("message.delta", `,"delta":"x"`), ev("run.completed", "")},
+			"RUN_STARTED TEXT_MESSAGE_START TEXT_MESSAGE_CONTENT TEXT_MESSAGE_END TOOL_CALL_START TEXT_MESSAGE_START TEXT_MESSAGE_CONTENT TEXT_MESSAGE_END TOOL_CALL_END RUN_FINISHED"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var in []hermes.RunEvent
+			for _, s := range c.in {
+				e, err := hermes.ParseRunEvent([]byte(s))
+				if err != nil {
+					t.Fatal(err)
+				}
+				in = append(in, e)
 			}
-			closed = true
-		case protocol.TypeRunError:
-			closed = true
-		}
-	}
-	if !closed {
-		t.Fatal("실행이 닫히지 않음")
+			envs := agenttest.Check(t, hermes.NewConverter("s", "r1", fixedNow), meta("s", "r1"), in, "")
+			var got []string
+			for _, env := range envs {
+				if env.Ch != protocol.ChAGUI {
+					if strings.Contains(c.name, "blocked 없음") && strings.Contains(string(env.Body), `"blocked"`) {
+						t.Errorf("blocked가 나옴: %s", env.Body)
+					}
+					continue
+				}
+				var b struct{ Type, Name string }
+				if err := json.Unmarshal(env.Body, &b); err != nil {
+					t.Fatal(err)
+				}
+				if b.Name != "" {
+					b.Type += ":" + b.Name
+				}
+				got = append(got, b.Type)
+			}
+			if g := strings.Join(got, " "); g != c.want {
+				t.Errorf("\n got  %s\n want %s", g, c.want)
+			}
+		})
 	}
 }
 
-// 목 서버 + Client + 변환기: 상태 레코드의 approvalId로 승인하면 골든과 같은 봉투가 끝까지 나온다.
+func TestConverterRunIDMismatch(t *testing.T) {
+	conv := hermes.NewConverter("s", "r1", fixedNow)
+	e, err := hermes.ParseRunEvent([]byte(`{"event":"message.delta","run_id":"r2","timestamp":1,"delta":"x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evs, err := conv.Convert(e); err == nil || evs != nil {
+		t.Fatalf("다른 run 이벤트 = %v, %v; want 에러", evs, err)
+	}
+}
+
+func TestConverterAfterClose(t *testing.T) {
+	conv := hermes.NewConverter("s", "r1", fixedNow)
+	done, err := hermes.ParseRunEvent([]byte(`{"event":"run.completed","run_id":"r1","timestamp":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conv.Convert(done); err != nil {
+		t.Fatal(err)
+	}
+	if evs, err := conv.Convert(done); evs != nil || !errors.Is(err, agent.ErrRunClosed) {
+		t.Fatalf("닫힌 뒤 Convert = %v, %v", evs, err)
+	}
+}
+
+// 시각 없는 원본은 1970이 아니라 주입된 시계를 쓴다.
+func TestConverterMissingTimestamp(t *testing.T) {
+	conv := hermes.NewConverter("s", "r1", fixedNow)
+	e, err := hermes.ParseRunEvent([]byte(`{"event":"message.delta","run_id":"r1","delta":"x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := conv.Convert(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range evs {
+		if got := ev.AGUI.EventBase().Timestamp; got != fixedNow().UnixMilli() {
+			t.Errorf("%T timestamp %d", ev.AGUI, got)
+		}
+	}
+}
+
+// 큰 원본은 상한으로 바뀌고, run.completed 원본에서는 output이 빠진다.
+func TestConverterRawCaps(t *testing.T) {
+	big := strings.Repeat("x", protocol.MaxRaw)
+	var in []hermes.RunEvent
+	for _, s := range []string{
+		`{"event":"approval.request","run_id":"r1","timestamp":1,"prompt_id":"p","description":"delete in root path","command":"` + big + `"}`,
+		`{"event":"run.completed","run_id":"r1","timestamp":2,"output":"` + big + `","usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}}`,
+	} {
+		e, err := hermes.ParseRunEvent([]byte(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		in = append(in, e)
+	}
+	envs := agenttest.Check(t, hermes.NewConverter("s", "r1", fixedNow), meta("s", "r1"), in, "")
+	all := string(encode(t, envs))
+	if strings.Contains(all, big[:100]) {
+		t.Error("큰 원본이 그대로 나감")
+	}
+	for _, want := range []string{`"value":{"truncated":true`, `"msg":"delete in root path"`, `"rawEvent":{"event":"run.completed"`} {
+		if !strings.Contains(all, want) {
+			t.Errorf("%s 없음", want)
+		}
+	}
+}
+
+// 목 서버 + Client + 파이프라인: 상태 레코드의 approvalId로 승인하면 골든과 같은 봉투가 끝까지 나온다.
 func TestConverterApprovalEndToEnd(t *testing.T) {
 	const sc = "run-approval-once"
 	srv, c := newClient(t, sc)
-	conv := hermes.NewConverter("hermes", sessionID(t, sc))
+	run := hermes.NewRun(sessionID(t, sc), srv.RunID, fixedNow)
 	var all []protocol.Envelope
 	err := c.Events(ctx(t), srv.RunID, func(e hermes.RunEvent) error {
-		envs, err := conv.Convert(e)
+		envs, err := run.Convert(e)
 		if err != nil {
 			return err
 		}
 		all = append(all, envs...)
 		for _, env := range envs {
 			var st protocol.StatusBody
-			if env.Ch != protocol.ChStatus || json.Unmarshal(env.Body, &st) != nil || st.Record == nil || st.Record.Kind != protocol.KindPermission {
+			if env.Ch != protocol.ChStatus {
+				continue
+			}
+			if err := json.Unmarshal(env.Body, &st); err != nil {
+				return err
+			}
+			if st.Record == nil || st.Record.Kind != protocol.KindPermission {
 				continue
 			}
 			// 앱의 승인 화면 대신: 상태 레코드만 보고 응답한다. execution_generation은 CUSTOM 원본에 있다.
@@ -182,6 +292,9 @@ func TestConverterApprovalEndToEnd(t *testing.T) {
 			if st.Record.ApprovalID != req.PromptID {
 				t.Errorf("approvalId %q != prompt_id %q", st.Record.ApprovalID, req.PromptID)
 			}
+			if strings.Contains(st.Record.Msg, req.Command) {
+				t.Errorf("상태 msg(푸시 본문)에 명령 원문이 있음: %q", st.Record.Msg)
+			}
 			if err := c.Approve(ctx(t), srv.RunID, hermes.ApprovalResponse{RequestID: st.Record.ApprovalID, ExecutionGeneration: req.ExecutionGeneration, Choice: "once"}); err != nil {
 				return err
 			}
@@ -191,8 +304,11 @@ func TestConverterApprovalEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := os.ReadFile("testdata/golden/" + sc + ".jsonl")
-	if got := encode(all); !bytes.Equal(got, want) {
+	want, err := os.ReadFile("testdata/golden/" + sc + ".jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := encode(t, all); !bytes.Equal(got, want) {
 		t.Errorf("목 서버 경유 결과가 골든과 다름\n%s", got)
 	}
 }
