@@ -159,6 +159,17 @@ type Custom struct {
 	Base
 }
 
+// CustomToolSummary는 도구 호출의 진행 문구를 싣는 CUSTOM name이다(§3.3, proto/schema/tool-summary.schema.json).
+// AG-UI 스키마가 TOOL_CALL_START에 필드 추가를 막아서(unevaluatedProperties: false) 별도 CUSTOM으로 보낸다.
+// 앱 타임라인은 toolCallId로 이 문구를 찾아 기본 표시에 쓴다(앱에서 요약을 계산하지 않음).
+const CustomToolSummary = "antee.tool.summary"
+
+// ToolSummary는 CustomToolSummary의 value다.
+type ToolSummary struct {
+	ToolCallID string `json:"toolCallId"`
+	Summary    string `json:"summary"`
+}
+
 // 상태 프레임 op(§4.7). 지금은 upsert만 보낸다.
 const OpUpsert = "upsert"
 

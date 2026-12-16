@@ -16,16 +16,17 @@ const MaxMsg = 4096
 // 맞지 않는다(§3.3 "AG-UI 1.0 스펙과 이 문서의 차이" 1). 그래서 이벤트는 CUSTOM으로 넘기고 대기는 힌트로 알린다.
 // 힌트는 CUSTOM 이벤트에만 붙인다(agent.Adapter 계약 6). 다른 이벤트에 붙은 힌트는 무시한다: 이벤트의 의미가 우선이다.
 type Hint struct {
-	// Kind는 protocol.KindPermission·KindQuestion(→ blocked) 또는 KindRelease(대기 해제 → working)다.
+	// Kind는 protocol.KindPermission·KindQuestion(→ blocked) 또는 KindWorking(→ working)이다.
 	Kind string
 	// Msg는 잠금 화면·푸시·워치에 그대로 나간다(§4.8). 명령 원문 같은 상세는 넣지 않는다:
-	// permission은 걸린 위험 규칙만, question은 질문 문장만.
+	// permission은 작업 요약 + 걸린 위험 규칙, question은 질문 문장, working은 작업 요약(summary 패키지 문구)만.
 	Msg        string
 	ApprovalID string // permission일 때 승인 요청 id
 }
 
-// KindRelease는 대기가 풀렸다는 힌트 Kind다(승인·되묻기가 답을 받았거나 시간 초과).
-const KindRelease = "release"
+// KindWorking은 working으로 두라는 힌트 Kind다: 대기 해제(승인·되묻기가 답을 받았거나 시간 초과, Msg 없음)
+// 또는 도구 진행 문구(protocol.CustomToolSummary, Msg=요약).
+const KindWorking = "working"
 
 // Normalize는 AG-UI 이벤트 하나(+힌트)를 루트 상태 레코드로 바꾼다. 상태가 바뀌지 않는 이벤트면 ok=false.
 // 돌려주는 레코드는 state·kind·msg·approvalId만 채운다. agentId·app·source·updatedAt은 호출자(agent.Run)가 채운다.
@@ -36,7 +37,7 @@ const KindRelease = "release"
 func Normalize(ev protocol.Event, h *Hint) (rec protocol.StatusRecord, ok bool) {
 	_, custom := ev.(protocol.Custom) // 타입 단언: ev에 담긴 값이 protocol.Custom인지만 본다
 	switch {
-	case h != nil && custom && h.Kind == KindRelease:
+	case h != nil && custom && h.Kind == KindWorking:
 		rec = protocol.StatusRecord{State: protocol.StateWorking, Msg: h.Msg}
 	case h != nil && custom:
 		rec = protocol.StatusRecord{State: protocol.StateBlocked, Kind: h.Kind, Msg: h.Msg, ApprovalID: h.ApprovalID}
@@ -45,9 +46,6 @@ func Normalize(ev protocol.Event, h *Hint) (rec protocol.StatusRecord, ok bool) 
 		switch e := ev.(type) {
 		case protocol.RunStarted:
 			rec.State = protocol.StateWorking
-		case protocol.ToolCallStart:
-			// 도구 이름만. 인자·미리보기(명령 원문일 수 있음)는 잠금 화면 Live Activity로 새지 않게 넣지 않는다.
-			rec = protocol.StatusRecord{State: protocol.StateWorking, Msg: e.ToolCallName}
 		case protocol.RunFinished:
 			switch {
 			case e.Outcome == nil:
@@ -62,7 +60,9 @@ func Normalize(ev protocol.Event, h *Hint) (rec protocol.StatusRecord, ok bool) 
 		case protocol.RunError:
 			rec = protocol.StatusRecord{State: protocol.StateError, Msg: e.Message}
 		default:
-			// TEXT_MESSAGE_*·TOOL_CALL_END·CUSTOM(힌트 없음): working 유지.
+			// TEXT_MESSAGE_*·TOOL_CALL_*·CUSTOM(힌트 없음): working 유지.
+			// TOOL_CALL_START도 바꾸지 않는다: 도구 이름("terminal")은 사람이 읽을 문구가 아니라서,
+			// 진행 문구는 바로 뒤 antee.tool.summary CUSTOM의 KindWorking 힌트로 온다(§4.5).
 			return rec, false
 		}
 	}

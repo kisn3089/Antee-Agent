@@ -11,6 +11,7 @@ import (
 	"antee/connector/agent"
 	"antee/connector/protocol"
 	"antee/connector/status"
+	"antee/connector/summary"
 )
 
 // Name은 Hermes 어댑터의 agentId·상태 레코드 app 값이다.
@@ -29,6 +30,7 @@ func NewRun(threadID, runID string, now func() time.Time) *agent.Run[RunEvent] {
 type Converter struct {
 	threadID, runID string
 	now             func() time.Time
+	sum             summary.Summarizer
 
 	started   bool // RUN_STARTED를 보냈는가
 	closed    bool // RUN_FINISHED·RUN_ERROR를 보냈는가 (스펙: 그 뒤엔 아무것도 보내지 않음)
@@ -43,7 +45,7 @@ type Converter struct {
 var _ agent.Adapter[RunEvent] = (*Converter)(nil)
 
 func NewConverter(threadID, runID string, now func() time.Time) *Converter {
-	return &Converter{threadID: threadID, runID: runID, now: now, seenTools: map[string]bool{}}
+	return &Converter{threadID: threadID, runID: runID, now: now, sum: summary.Default(), seenTools: map[string]bool{}}
 }
 
 // clarifySuffix는 Hermes가 되묻기 질문 끝에 붙이는 채팅용 안내다(§3.3 [캡처]). API 경로에서는 의미가 없어 상태 msg에서만 뗀다.
@@ -93,6 +95,7 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 		var d struct {
 			Tool       string `json:"tool"`
 			ToolCallID string `json:"tool_call_id"`
+			Preview    string `json:"preview"`
 		}
 		if e.Decode(&d) != nil || d.Tool == "" || d.ToolCallID == "" || c.seenTools[d.ToolCallID] {
 			return false
@@ -101,8 +104,12 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 		c.endText(ms)
 		c.seenTools[d.ToolCallID] = true
 		c.openTools = append(c.openTools, d.ToolCallID)
-		// preview(명령 원문일 수 있음)는 rawEvent 원본에만 있다. 상태 msg에는 도구 이름만 간다(connector/status).
+		// preview(명령 원문일 수 있음)는 rawEvent 원본에만 있다. 타임라인 기본 표시·상태 msg에는 요약 문구만 간다(계약 7).
 		c.emit(protocol.ToolCallStart{Type: protocol.TypeToolCallStart, ToolCallID: d.ToolCallID, ToolCallName: d.Tool, Base: protocol.Base{Timestamp: ms, RawEvent: protocol.CapRaw(e.Raw)}}, nil)
+		s := c.sum.Summarize(d.Tool, d.Preview)
+		v, _ := json.Marshal(protocol.ToolSummary{ToolCallID: d.ToolCallID, Summary: s}) // 문자열 두 개짜리 구조체라 실패하지 않는다
+		c.emit(protocol.Custom{Type: protocol.TypeCustom, Name: protocol.CustomToolSummary, Value: v, Base: protocol.Base{Timestamp: ms}},
+			&status.Hint{Kind: status.KindWorking, Msg: s})
 
 	case EventToolCompleted:
 		var d struct {
@@ -122,8 +129,10 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 		if e.Decode(&d) != nil || d.PromptID == "" || d.Command == "" {
 			return false
 		}
-		// 상태 msg(=푸시·잠금 화면·워치, §4.8)에는 걸린 위험 규칙만. 명령 원문은 CUSTOM 원본으로 앱 승인 시트에만 간다.
-		c.custom(ms, e, &status.Hint{Kind: protocol.KindPermission, Msg: d.Description, ApprovalID: d.PromptID})
+		// 상태 msg(=푸시·잠금 화면·워치, §4.8)는 "<요약> 승인 필요 · <걸린 위험 규칙>". 명령 원문은 CUSTOM 원본으로
+		// 앱 승인 시트의 "자세히 보기"에만 간다(원문을 못 보고 승인하게 하지 않음).
+		// Hermes 승인은 위험한 터미널 명령 검사에서만 나오므로(approval.request에 tool 필드 없음) terminal로 요약한다.
+		c.custom(ms, e, &status.Hint{Kind: protocol.KindPermission, Msg: approvalMsg(c.sum.Summarize("terminal", d.Command), d.Description), ApprovalID: d.PromptID})
 
 	case EventClarifyRequest:
 		var d ClarifyRequest
@@ -133,7 +142,7 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 		c.custom(ms, e, &status.Hint{Kind: protocol.KindQuestion, Msg: strings.TrimSuffix(d.Question, clarifySuffix)})
 
 	case EventApprovalSettled, EventClarifySettled:
-		c.custom(ms, e, &status.Hint{Kind: status.KindRelease})
+		c.custom(ms, e, &status.Hint{Kind: status.KindWorking})
 
 	case EventRunCompleted:
 		var d struct {
@@ -207,7 +216,7 @@ func (c *Converter) closeAll(ms int64) {
 
 func (c *Converter) custom(ms int64, e RunEvent, h *status.Hint) {
 	v := protocol.CapRaw(e.Raw)
-	if h != nil && h.Kind != status.KindRelease {
+	if h != nil && h.Kind != status.KindWorking {
 		if len(e.Raw) <= protocol.MaxBlockingRaw {
 			v = e.Raw // 사람 개입 요청은 MaxBlockingRaw까지 통째로: 앱 승인 시트가 명령 전체를 보여야 한다
 		} else {
@@ -215,6 +224,15 @@ func (c *Converter) custom(ms int64, e RunEvent, h *status.Hint) {
 		}
 	}
 	c.emit(protocol.Custom{Type: protocol.TypeCustom, Name: "hermes." + e.Event, Value: v, Base: protocol.Base{Timestamp: ms}}, h)
+}
+
+// approvalMsg는 승인 대기 상태 msg다. 예: "폴더 제거 승인 필요 · delete in root path".
+func approvalMsg(phrase, rule string) string {
+	msg := summary.Stem(phrase) + " 승인 필요"
+	if rule != "" {
+		msg += " · " + rule
+	}
+	return msg
 }
 
 func (c *Converter) emit(ev protocol.Event, h *status.Hint) {

@@ -170,11 +170,11 @@ func TestConverterEdges(t *testing.T) {
 		{"빈 tool_call_id → CUSTOM", []string{toolStart(""), ev("run.completed", "")},
 			"RUN_STARTED CUSTOM:hermes.tool.started RUN_FINISHED"},
 		{"중복 tool_call_id → CUSTOM", []string{toolStart("a"), toolStart("a"), ev("run.completed", "")},
-			"RUN_STARTED TOOL_CALL_START CUSTOM:hermes.tool.started TOOL_CALL_END RUN_FINISHED"},
+			"RUN_STARTED TOOL_CALL_START CUSTOM:antee.tool.summary CUSTOM:hermes.tool.started TOOL_CALL_END RUN_FINISHED"},
 		{"모르는 id의 tool.completed → CUSTOM", []string{ev("tool.completed", `,"tool_call_id":"zz"`), ev("run.completed", "")},
 			"RUN_STARTED CUSTOM:hermes.tool.completed RUN_FINISHED"},
 		{"열린 메시지·도구는 끝에서 닫힘", []string{ev("message.delta", `,"delta":"hi"`), toolStart("a"), ev("message.delta", `,"delta":"x"`), ev("run.completed", "")},
-			"RUN_STARTED TEXT_MESSAGE_START TEXT_MESSAGE_CONTENT TEXT_MESSAGE_END TOOL_CALL_START TEXT_MESSAGE_START TEXT_MESSAGE_CONTENT TEXT_MESSAGE_END TOOL_CALL_END RUN_FINISHED"},
+			"RUN_STARTED TEXT_MESSAGE_START TEXT_MESSAGE_CONTENT TEXT_MESSAGE_END TOOL_CALL_START CUSTOM:antee.tool.summary TEXT_MESSAGE_START TEXT_MESSAGE_CONTENT TEXT_MESSAGE_END TOOL_CALL_END RUN_FINISHED"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -254,7 +254,7 @@ func TestConverterRawCaps(t *testing.T) {
 			t.Errorf("큰 원본이 그대로 나감: %s…", leak[:10])
 		}
 	}
-	for _, want := range []string{`"value":{"truncated":true`, `"msg":"delete in root path"`, `"approvalId":"p"`, `"rawEvent":{"event":"run.completed"`} {
+	for _, want := range []string{`"value":{"truncated":true`, `"msg":"파일 제거 승인 필요 · delete in root path"`, `"approvalId":"p"`, `"rawEvent":{"event":"run.completed"`} {
 		if !strings.Contains(all, want) {
 			t.Errorf("%s 없음", want)
 		}
@@ -292,8 +292,8 @@ func TestConverterApprovalEndToEnd(t *testing.T) {
 			if st.Record.ApprovalID != req.PromptID {
 				t.Errorf("approvalId %q != prompt_id %q", st.Record.ApprovalID, req.PromptID)
 			}
-			if strings.Contains(st.Record.Msg, req.Command) {
-				t.Errorf("상태 msg(푸시 본문)에 명령 원문이 있음: %q", st.Record.Msg)
+			if want := "폴더 제거 승인 필요 · delete in root path"; st.Record.Msg != want {
+				t.Errorf("상태 msg(푸시 본문) %q; want %q (명령 원문 없이 요약 + 위험 규칙)", st.Record.Msg, want)
 			}
 			if err := c.Approve(ctx(t), srv.RunID, hermes.ApprovalResponse{RequestID: st.Record.ApprovalID, ExecutionGeneration: req.ExecutionGeneration, Choice: "once"}); err != nil {
 				return err
