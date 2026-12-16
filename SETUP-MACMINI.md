@@ -23,7 +23,7 @@ xcode-select --install
 ```
 
 - **Tailscale:** 설치·로그인돼 있는지 확인하고, 관리 콘솔에서 맥미니의 tailnet 이름(예: `mac-mini`)을 기록해 둔다.
-- **FileVault:** 켜두면 재부팅 후 자동 로그인이 안 되므로, 정전·업데이트 후에는 직접 로그인해야 한다(센서 브리지가 본인 계정 로그인을 필요로 함). 보안을 위해 켜두는 쪽을 권장하고, 재부팅 후 로그인을 운영 습관으로 삼는다.
+- **FileVault:** 켜두면 재부팅 후 자동 로그인이 안 되므로, 정전·업데이트 후에는 직접 로그인해야 한다. 에이전트 계정(화면 세션)과 본인 계정(센서 브리지) **둘 다** 로그인 상태여야 한다(DESIGN.md ADR-014). 보안을 위해 켜두는 쪽을 권장하고, 재부팅 후 로그인을 운영 습관으로 삼는다.
 
 ## 1. 에이전트 전용 계정과 공유 작업 폴더
 
@@ -45,7 +45,47 @@ sudo chmod +a "user:antee allow list,add_file,search,add_subdirectory,delete_chi
 ls -led /Users/Shared/antee-workspace    # "0: user:antee allow ..." 항목이 보여야 함
 ```
 
-- `antee`로 GUI 로그인할 필요는 없다. 터미널에서 `sudo -iu antee`로 전환해 쓴다.
+- 2~6단계의 CLI 작업은 터미널에서 `sudo -iu antee`로 전환해 해도 된다. 다만 computer use(브라우저·Final Cut 조작)에는 `antee`의 **GUI 로그인이 필요하다**(1-1).
+
+### 1-1. 화면 세션 배치 (computer use용, DESIGN.md ADR-014)
+
+에이전트 계정이 화면(콘솔)을 차지하고, 본인 계정은 뒤에서 로그인만 유지한다.
+
+1. 시스템 설정 → 제어 센터 → **빠른 사용자 전환**을 메뉴 막대에 표시.
+2. 본인 계정(`inseong`)으로 로그인한 상태에서 빠른 사용자 전환으로 `antee`에 로그인한다. `inseong`은 로그아웃하지 않는다(백그라운드 세션으로 남음).
+3. `antee` 세션에서 처음 한 번:
+   - Google Chrome을 설치하고, **에이전트 전용 데이터 폴더**로만 띄운다(DESIGN.md ADR-015). 기본 프로필은 쓰지 않는다. Chrome 136부터 기본 폴더에서는 자동화(원격 디버깅)가 막힌다.
+     ```bash
+     mkdir -p "$HOME/Library/Application Support/antee/chrome"
+     open -na "Google Chrome" --args --user-data-dir="$HOME/Library/Application Support/antee/chrome"
+     ```
+     이 프로필에서는 Chrome 동기화(구글 계정 로그인)를 켜지 않고, 결제수단을 저장하지 않는다.
+   - Final Cut 등 조작할 앱 실행 확인(App Store 구매 앱이 이 계정에서 열리는지 확인).
+   - 시스템 설정 → 개인정보 보호 및 보안 → **화면 및 시스템 오디오 기록**, **손쉬운 사용**에 에이전트(또는 이를 실행하는 터미널·바이너리)를 추가.
+4. 모니터 없이 운용하면 해상도가 낮게 잡힐 수 있다. 화면 공유로 접속해 해상도를 확인하고, 필요하면 더미 HDMI를 꽂는다.
+5. 재부팅 후 순서: `inseong` 로그인 → 빠른 사용자 전환으로 `antee` 로그인(화면은 `antee`에 둔다).
+
+**확인:**
+
+```bash
+# antee GUI 세션의 터미널에서
+screencapture -x /Users/Shared/antee-workspace/scratch/screen-test.png   # 검은 화면이 아니어야 함
+who   # console에 antee, inseong은 백그라운드 세션으로 보여야 함
+```
+
+### 1-2. 계정 공유용 1Password 전용 보관함 (DESIGN.md ADR-015)
+
+1Password 유료 요금제가 필요하다(무료 요금제 없음).
+
+1. 본인 1Password에서 **"Antee Agent" 보관함**을 만들고, 에이전트가 써도 되는 사이트 로그인만 넣는다. OTP(2단계 인증 코드)는 넣지 않는다.
+2. 1Password.com → 개발자 → **서비스 계정**을 만들고 "Antee Agent" 보관함에 **읽기 권한만** 준다. 토큰은 한 번만 보이니 바로 다음 단계에서 저장한다.
+3. `antee` 계정에 1Password CLI(`op`)를 설치하고, 토큰은 `antee` 계정의 키체인에 저장한다. 셸 기록·파일에 평문으로 남기지 않는다.
+   ```bash
+   security add-generic-password -a antee -s antee-op-token -w   # 프롬프트에 토큰 붙여넣기
+   OP_SERVICE_ACCOUNT_TOKEN=$(security find-generic-password -a antee -s antee-op-token -w) \
+     op item list --vault "Antee Agent"     # 넣은 항목만 보여야 함
+   ```
+4. 개인 보관함 항목이 보이지 않는지 확인한다(서비스 계정은 기본 개인 보관함에 접근할 수 없다).
 
 ## 2. Hermes 설치 (에이전트 계정)
 
@@ -247,6 +287,8 @@ curl -sN http://127.0.0.1:8642/v1/chat/completions \
 
 - [ ] `antee` 계정, 공유 작업 폴더 + `user:antee` ACL
 - [ ] 에이전트 계정에서 본인 홈 폴더 접근이 거부됨
+- [ ] `antee` 화면 세션 + 화면 기록·손쉬운 사용 권한, 본인 계정은 백그라운드 로그인 유지 (1-1)
+- [ ] 에이전트 전용 Chrome 데이터 폴더, "Antee Agent" 보관함 + 읽기 전용 서비스 계정 토큰(키체인) (1-1, 1-2)
 - [ ] `hermes --tui`에서 ChatGPT 구독 모델로 도구 사용 대화 성공
 - [ ] `hermes gateway`가 127.0.0.1:8642에서 대기 (LaunchDaemon `com.antee.hermes-gateway`)
 - [ ] antee 셸 PATH에 `/Users/inseong` 경로 없음, `approvals.mode: manual`, clarify 켜짐(300초)
