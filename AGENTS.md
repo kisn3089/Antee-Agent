@@ -41,7 +41,7 @@ Slack·Telegram으로 받던 알림/지시를 아바타·파일 뷰어·푸시·
 
 | 디렉터리 | 무엇 | 언어/스택 |
 |---|---|---|
-| `connector/` | 맥미니 **에이전트 계정**에 상주하는 데몬. LLM 없는 일반 프로그램(에이전트 아님). tsnet으로 tailnet에 노드로 참가, WebSocket API, 에이전트 어댑터, 권한 정책, 레지스트리, 푸시 발송 | Go, `tailscale.com/tsnet` |
+| `connector/` | 맥미니 **에이전트 계정**에 상주하는 데몬. LLM 없는 일반 프로그램(에이전트 아님). tsnet으로 tailnet에 노드로 참가, HTTP API(SSE + POST, ADR-016), 에이전트 어댑터, 권한 정책, 레지스트리, 푸시 발송 | Go, `tailscale.com/tsnet` |
 | `apps/apple/macOS/Bridge/` + `Packages/BridgeKit/` | **센서 브리지.** 본인 macOS 계정(iCloud 로그인)에서 도는 헬퍼. 메시지 실시간 감시, EventKit, 사진 조회, Antee 폴더 단축어 실행, 승인 후 파일 복사, 접근 로그. 사용자 데이터 접근의 유일한 관문 | Swift (ADR-008) |
 | `apps/apple/` | iOS·iPadOS·macOS·watchOS 앱 (하나의 Xcode 프로젝트, 타깃 분리) | Swift 6, SwiftUI, Observation |
 | `apps/apple/Packages/AgentKit/` | 앱 공용 Swift 패키지: 프로토콜 모델, 연결 클라이언트, 오프라인 큐 | Swift Package |
@@ -59,7 +59,7 @@ Slack·Telegram으로 받던 알림/지시를 아바타·파일 뷰어·푸시·
 - 아바타·알림·위젯·워치는 **상태 레코드만** 보고 상태를 판단한다. AG-UI 이벤트를 UI 곳곳에서 직접 해석해 상태를 추론하는 코드를 쓰지 않는다(정규화는 커넥터 §4.5 한 곳에서).
 - OSC 7501 파서는 스펙의 보안 규칙(크기 제한, base64 검증, 제어 문자 거부, 마크업 해석 금지)을 반드시 지키고 퍼징 테스트를 포함한다.
 - Swift: Swift 6 strict concurrency, SwiftUI + `@Observable`, 서드파티 UI 라이브러리 지양(예외: Rive 런타임). 공용 로직은 `AgentKit`에 두고 타깃별 코드에는 UI만.
-- Go: 표준 라이브러리 우선. 외부 의존성은 tsnet, WebSocket 라이브러리, YAML 파서 정도로 최소화.
+- Go: 표준 라이브러리 우선. 외부 의존성은 tsnet, YAML 파서 정도로 최소화(전송은 `net/http`만, ADR-016).
 - 테스트: 프로토콜 인코딩/디코딩, 경로 탐색 방지(path traversal), 오프라인 큐 재전송은 반드시 테스트를 함께 작성.
 - **에이전트를 실제로 돌리는 캡처·테스트는 작은 모델(기본 `gpt-6-luna`)로 한다.** 작은 모델에서도 통과해야 결과가 모델 성능에 기대지 않고 일관된다. 모델은 요청 본문 `model`로 지정하고 하드코딩하지 않는다(`HERMES_TEST_MODEL`, 추후 로컬 모델 대비).
 - 보안 민감 코드(인증, 파일 경로 처리, 암호화)는 변경 이유를 PR 설명에 적는다.

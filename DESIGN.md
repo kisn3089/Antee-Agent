@@ -82,7 +82,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 │   - Notification Service Extension (알림 복호화)                        │
 │   - 오프라인 이벤트 큐                                                  │
 └───────────────┬──────────────────────────────────▲──────────────────────┘
-                │ ① tailnet 직결 WebSocket          │ ② APNs (앱이 꺼져 있을 때)
+                │ ① tailnet 직결 SSE + POST         │ ② APNs (앱이 꺼져 있을 때)
                 │   (앱이 켜져 있을 때)              │
                 │                          ┌───────┴────────┐
                 │                          │ push-gateway    │  Cloudflare Worker
@@ -92,7 +92,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 ┌──────────────────────── 맥미니 (두뇌) ─────────────┴──────────────────────┐
 │ [에이전트 계정 · 화면 세션(콘솔)]                                        │
 │  connector (Go, tsnet 노드)                                              │
-│   - WebSocket API / 인증(tailnet 신원)                                   │
+│   - HTTP API (SSE + POST) / 인증(tailnet 신원)                           │
 │   - 세션·루틴·이벤트·권한 정책·레지스트리 저장 (SQLite)                  │
 │   - 파일 접근 (공유 작업 폴더, 읽기 전용 기본)                           │
 │   - 어댑터 ─┬─ Hermes  → http://127.0.0.1:8642 (OpenAI 호환 API)         │
@@ -120,7 +120,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 
 책임:
 - tsnet으로 tailnet에 노드로 참가 (`hostname` 예: `agent-macmini`). 별도 tailscaled 없이 동작.
-- WebSocket 엔드포인트 제공. 연결 시 `tsnet.LocalClient().WhoIs()`로 상대의 tailnet 사용자/태그를 확인하고 설정의 허용 목록과 대조.
+- HTTP 엔드포인트 제공(SSE 스트림 + POST, ADR-016). 매 요청마다 `tsnet.LocalClient().WhoIs()`로 상대의 tailnet 사용자/태그를 확인하고 설정의 허용 목록과 대조.
 - 에이전트 어댑터 관리, 세션 생성·스트리밍 중계.
 - 루틴 정의 저장·실행, 실행 기록 보관.
 - 파일 목록/읽기 (허용 폴더만).
@@ -210,7 +210,7 @@ storage:
 
 전체 정의는 **`docs/PROTOCOL.md`**에 있다. 요약:
 
-- **전송:** tailnet 위 WebSocket, JSON 프레임. 공통 봉투에 채널(`ch`)을 둔다.
+- **전송:** tailnet 위 SSE(내려받기) + POST(올려보내기), JSON 봉투(ADR-016). 공통 봉투에 채널(`ch`)을 둔다.
 - **`agui` 채널:** 에이전트 대화·도구·추론·하위 에이전트·사람 개입 이벤트는 **AG-UI 1.0 표준 이벤트를 수정 없이** 싣는다(ADR-009).
 - **`status` 채널:** "에이전트가 지금 어떤 상태인가"는 **OSC 7501(Program Status Protocol) 의미 체계**의 상태 레코드로 통일한다. 상태: `idle / working / blocked(kind: permission·question·auth) / done / error`, 진행률, 계층 id, 수명 규칙(ADR-010). 아바타·알림·위젯·워치는 이 레코드만 본다.
 - **`a2ui` 채널:** 에이전트가 대화 중에 내려주는 생성형 UI. **A2UI v1.0 메시지를 수정 없이** 싣는다(ADR-013). 상세: `docs/GENERATIVE-UI.md`.
@@ -283,7 +283,7 @@ storage:
 
 ### 8.4 알림과 승인
 
-- 포그라운드: WebSocket 이벤트로 인앱 표시.
+- 포그라운드: SSE 스트림 이벤트로 인앱 표시.
 - 백그라운드: 암호화 푸시 → NSE 복호화 → 알림. 승인 요청 알림에는 [승인] / [거절] 액션 버튼.
 - 승인 액션은 백그라운드에서 tailnet으로 `approval.response` 전송. 실패 시 큐에 저장 후 재시도하고, 결과를 다시 알림으로 알려줌.
 - Apple Watch로 자동 미러링되며, 워치에서도 승인 가능.
@@ -329,7 +329,7 @@ storage:
 
 ### 8.7 오프라인 동작
 
-- 앱: 보낼 이벤트를 큐에 영속 저장 → 재연결 시 순서대로 전송 → 커넥터의 응답 id로 큐 정리.
+- 앱: 보낼 이벤트를 큐에 영속 저장 → 재연결 시 순서대로 `POST /v1/frames` → 2xx를 받은 항목만 큐에서 삭제. 내려받기는 `Last-Event-ID`로 끊긴 지점부터 재개.
 - 커넥터에 닿지 못하면 아바타를 `offline`으로 표시하고, 마지막 동기화 시각을 보여준다.
 
 ## 9. 저장소 구조
@@ -352,7 +352,7 @@ storage:
 ├── connector/             # Go
 │   ├── cmd/connector/
 │   ├── internal/
-│   │   ├── server/        # tsnet + WebSocket
+│   │   ├── server/        # tsnet + HTTP(SSE·POST)
 │   │   ├── auth/          # WhoIs 기반 인가
 │   │   ├── adapters/
 │   │   │   ├── hermes/
@@ -386,7 +386,7 @@ storage:
 
 | 단계 | 내용 | 예상 | 완료 기준 (Definition of Done) |
 |---|---|---|---|
-| P0 | connector 뼈대: tsnet 노드, WebSocket, `hello/welcome`, Hermes 어댑터, `message.send→delta` | 2–3주 | tailnet의 다른 기기에서 `websocat`으로 접속해 Hermes와 스트리밍 대화가 됨. 허용 목록 밖 사용자는 거절됨 |
+| P0 | connector 뼈대: tsnet 노드, SSE + POST, `hello/welcome`, Hermes 어댑터, `message.send→delta` | 2–3주 | tailnet의 다른 기기에서 `curl`(`-N /v1/stream` + `POST /v1/frames`)로 Hermes와 스트리밍 대화가 됨. 끊었다가 `Last-Event-ID`로 붙으면 빠진 이벤트가 옴. 허용 목록 밖 사용자는 거절됨 |
 | P1 | iOS/iPadOS 앱: 커넥터 등록, 에이전트 목록, 스트리밍 대화(AG-UI), 도구 작업 로그, 상태 레코드 기반 상태 표시 | 3–4주 | 폰에서 맥미니 Hermes와 대화하고 도구 진행 상황이 실시간으로 보임 |
 | P2 | push-gateway, 기기 등록, 암호화 푸시, NSE, 승인 액션, 루틴 + App Intents 4종 | 2–3주 | 앱 종료 상태에서 승인 알림 수신 → 버튼으로 승인 → 에이전트가 진행. 단축어로 루틴 실행 성공 |
 | P2.5 | 생성형 UI: A2UI 검증·저장(커넥터), `antee_ui` MCP 도구, SwiftUI 렌더러(기본 카탈로그 + Map·Chart·FilePreview·OpenLink), `ask` 모드 ↔ `blocked(question)` | 2–3주 | Hermes가 `antee_ui.show(mode=ask)`로 선택지를 띄우고, iPhone에서 고른 값이 도구 결과로 에이전트에 돌아감. 카탈로그 밖 surface는 커넥터가 거절. 재연결 후 열린 surface 복원 |
@@ -471,7 +471,7 @@ storage:
   - AG-UI 1.0은 안정화(frozen)된 스펙과 JSON Schema를 제공하므로 ADR-006(JSON Schema 단일 원천)과 그대로 맞물린다.
   - MCP(도구), A2A(에이전트 간)와 짝을 이루는 "에이전트 ↔ 사용자 화면" 표준이고, Claude Agent SDK 등 여러 프레임워크가 이미 지원한다. 어댑터를 새로 만들 때 변환할 대상이 명확하다.
   - interrupt(승인·수정·거절 후 재개) 개념이 표준에 있어 승인 UI를 표준 흐름에 얹을 수 있다.
-- 대가: Swift·Go SDK는 커뮤니티 수준이다 → JSON Schema에서 직접 타입 생성. 스펙 전송 바인딩은 SSE·Protobuf라 WebSocket 위에 싣는 방식은 Antee 정의.
+- 대가: Swift·Go SDK는 커뮤니티 수준이다 → JSON Schema에서 직접 타입 생성. 전송은 스펙의 HTTP+SSE 바인딩을 따르되, 앱→커넥터 POST 봉투는 Antee 정의(ADR-016).
 - 상세: `docs/PROTOCOL.md` §3.
 
 ### ADR-010 에이전트 상태는 OSC 7501 의미 체계로 통일
@@ -557,6 +557,24 @@ storage:
   - Google은 자동화 기능이 있는 브라우저의 로그인을 막는다는 보고가 많다. 구글 로그인은 실측 전까지 보장하지 않는다.
   - Go 문자열은 GC 메모리에 복사본이 남을 수 있다. 값은 `[]byte`로만 다루고 쓴 뒤 0으로 덮는다.
   - 비밀번호 자동 변경(`/.well-known/change-password`)은 리다이렉트일 뿐이라 후순위(§14-14).
+
+### ADR-016 앱↔커넥터 전송은 SSE + POST (WebSocket 아님)
+- 결정: 커넥터→앱은 `GET /v1/stream` SSE(`id:` = 기기별 `seq`, `Last-Event-ID`로 재개), 앱→커넥터는 봉투 하나당 `POST /v1/frames`(2xx = 영속 저장, `id`로 멱등), 파일 바이트는 `GET /v1/files/…`(Range). 상세: `docs/PROTOCOL.md` §2.
+- 근거:
+  - **유실 금지 규칙과 맞는다.** 오프라인 큐는 "보냈다"가 아니라 "커넥터가 받았다"를 알아야 지울 수 있다. POST는 2xx가 곧 확인이라 별도 ack 프레임·재전송 타이머가 필요 없다. WebSocket이면 같은 ack 체계를 직접 만들어야 한다.
+  - **재개가 표준에 있다.** SSE `Last-Event-ID`가 끊긴 지점부터 다시 받기를 정의한다. WebSocket이면 seq·재개 핸드셰이크를 Antee가 정의해야 한다. 어느 쪽이든 커넥터의 링 버퍼는 필요하다.
+  - **같은 모양을 이미 다룬다.** Hermes Runs API(`/v1/runs/{id}/events` SSE + POST 응답)와 AG-UI HTTP+SSE 바인딩이 같은 구조다. 커넥터의 `ReadSSE`·캡처 testdata·목 서버를 앱 쪽 테스트에도 그대로 쓴다.
+  - **의존성이 준다.** Go는 `net/http` + `http.Flusher`만으로 된다(WebSocket 라이브러리 불필요). Swift는 `URLSession.bytes(for:)`의 `.lines`로 SSE를 읽는다.
+  - **디버깅:** `curl -N`과 `curl -d`로 끝난다. 앱 없이 P0 완료 조건을 확인할 수 있다.
+  - **watchOS:** Apple TN3135는 watchOS에서 `URLSessionWebSocketTask` 같은 저수준 네트워킹을 오디오 스트리밍·통화 앱으로 제한한다. 일반 `URLSession` HTTP는 제한이 없다(P6에서 실측).
+- 대안:
+  - **WebSocket(기존 설계):** 지연이 가장 낮고 한 연결로 양방향. 하지만 ack·재개를 직접 정의해야 하고 Go 외부 의존성이 생긴다. 지금 Antee의 앱→커넥터 메시지는 드물고(사용자 입력·승인·센서 이벤트) 각각 확인이 필요해서 POST가 더 맞다.
+  - **HTTP/2 하나로 묶기(gRPC 등):** Protobuf 생성·도구가 늘어난다. JSON Schema 단일 원천(ADR-006)과 맞지 않는다.
+  - Meta Muse의 방식은 확인하지 않았다(참고용, 결정 근거 아님).
+- 대가:
+  - 앱→커넥터마다 HTTP 요청 비용. keep-alive로 한 연결을 재사용하므로 사용자 입력 빈도에서는 무시할 수준이다.
+  - **다시 볼 조건:** 앱→커넥터로 연속 스트림이 필요해질 때(음성 원본 실시간 전송 등). 그때는 그 기능만 별도 WebSocket 엔드포인트로 추가하고 나머지는 유지한다.
+  - SSE는 텍스트라 바이너리(파일·스크린샷)는 봉투에 싣지 않고 `GET /v1/files/…`로 따로 받는다.
 
 ## 13. 용어집
 

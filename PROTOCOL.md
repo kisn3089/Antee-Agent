@@ -32,7 +32,10 @@ Claude Agent SDK ───┤▶ (AG-UI 네이티브)        │                
 
 ## 2. 전송과 봉투
 
-- 전송: tailnet 위 WebSocket, JSON 텍스트 프레임. (AG-UI 스펙은 HTTP+SSE와 HTTP+Protobuf 바인딩을 정의하고 전송 방식은 자유롭다. Antee는 양방향이 필요하므로 WebSocket 위에 AG-UI 이벤트를 싣는다.)
+- 전송: tailnet 위 **HTTP, 내려받기는 SSE, 올려보내기는 POST** (DESIGN.md ADR-016). AG-UI HTTP+SSE 바인딩, Hermes Runs API와 같은 모양이다. 매 요청마다 커넥터가 `WhoIs`로 상대를 확인한다.
+  - **커넥터→앱** `GET /v1/stream` (SSE): SSE 이벤트 하나 = 봉투 하나(`data:` 한 줄 JSON). SSE `id:`는 커넥터가 기기별로 단조 증가시키는 `seq`. 재연결 시 앱이 `Last-Event-ID`를 보내면 그 뒤부터 다시 보낸다. 커넥터 보관 범위(링 버퍼) 밖이면 `welcome` + 스냅샷(상태 레코드 `snapshot`, 열린 surface, `MESSAGES_SNAPSHOT`)부터 다시 보낸다. 15초마다 SSE 주석(`:`)으로 연결을 유지한다.
+  - **앱→커넥터** `POST /v1/frames`: 본문은 봉투 하나. **2xx는 커넥터가 영속 저장했다는 뜻**이고 앱은 이때 오프라인 큐에서 지운다. 같은 `id`를 다시 보내면 처음 결과를 그대로 돌려준다(멱등). 요청-응답이 자연스러운 메시지(`hello`→`welcome`, `file.list`, `error`)는 응답 본문에 봉투로 돌려준다.
+  - **파일 바이트** `GET /v1/files/{경로}`: `Range` 지원. 허용 폴더·경로 검증은 커넥터(§6 `file.read`와 같은 규칙).
 - 모든 프레임은 공통 봉투를 가진다.
 
 ```json
@@ -312,8 +315,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 | 앱→커넥터 | `status.seen` | `done`·`error` 레코드 확인 처리 |
 | 앱→커넥터 | `routine.run` | 루틴 실행 |
 | 앱→커넥터 | `sensor.event` | 센서 이벤트 (`docs/SENSORS.md` §9) |
-| 앱→커넥터 | `file.list` / `file.read` | 공유 작업 폴더 파일 |
-| 커넥터→앱 | `file.chunk` | 파일 데이터 조각 |
+| 앱→커넥터 | `file.list` / `file.read` | 공유 작업 폴더 파일. 바이트는 봉투가 아니라 `GET /v1/files/{경로}`로 받는다(§2) |
 | 커넥터→앱 | `access.log` | 접근 로그 항목 (`docs/SENSORS.md` §11) |
 | 커넥터→앱 | `registry.snapshot` | 센서 레지스트리·Antee 폴더 단축어 목록 |
 | 커넥터→앱 | `surface.closed` | 생성형 UI surface가 응답·만료·닫힘으로 읽기 전용이 됨 (`surfaceId`, `reason`, `answeredBy`) |
