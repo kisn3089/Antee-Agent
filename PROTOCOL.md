@@ -238,6 +238,8 @@ OSC 7501의 키를 그대로 쓰고, Antee에 필요한 필드만 덧붙인다.
 | speaking | TTS 재생 중 또는 `TEXT_MESSAGE_CONTENT` 수신 중 (레코드는 working) |
 | offline | 앱이 커넥터에 연결하지 못함 (레코드와 무관, 앱 로컬 판단) |
 
+아바타의 **외형(착용 소품)**은 상태가 아니다. `ch: antee`의 `avatar.appearance`로 따로 오고(§6), 상태 판단에 쓰지 않는다. 상세: `docs/DESIGN.md` §8.2.1.
+
 ### 4.7 프레임 예시
 
 ```json
@@ -318,6 +320,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 | 앱→커넥터 | `file.list` / `file.read` | 공유 작업 폴더 파일. 바이트는 봉투가 아니라 `GET /v1/files/{경로}`로 받는다(§2) |
 | 커넥터→앱 | `access.log` | 접근 로그 항목 (`docs/SENSORS.md` §11) |
 | 커넥터→앱 | `registry.snapshot` | 센서 레지스트리·Antee 폴더 단축어 목록 |
+| 커넥터→앱 | `avatar.appearance` | 에이전트별 아바타 외형 스냅숏: `{ agentId, revision, slots: { hand\|head\|eyes\|face: { itemId, scale, dx, dy, rotate } } }`. 연결 직후와 변경 때마다 통째로 보낸다. 사용자 소품 이미지는 봉투에 싣지 않고 `GET /v1/avatar/items/{itemId}.png`로 받는다. 기본 소품은 앱 번들에 있다 (`docs/DESIGN.md` §8.2.1) |
 | 커넥터→앱 | `surface.closed` | 생성형 UI surface가 응답·만료·닫힘으로 읽기 전용이 됨 (`surfaceId`, `reason`, `answeredBy`) |
 | 양방향 | `error` | 코드, 메시지, 원 요청 id |
 
