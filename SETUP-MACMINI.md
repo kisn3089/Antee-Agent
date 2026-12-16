@@ -23,7 +23,7 @@ xcode-select --install
 ```
 
 - **Tailscale:** 설치·로그인돼 있는지 확인하고, 관리 콘솔에서 맥미니의 tailnet 이름(예: `mac-mini`)을 기록해 둔다.
-- **FileVault:** 켜두면 재부팅 후 자동 로그인이 안 되므로, 정전·업데이트 후에는 직접 로그인해야 한다(센서 브리지가 본인 계정 로그인을 필요로 함). 보안을 위해 켜두는 쪽을 권장하고, 재부팅 후 로그인을 운영 습관으로 삼는다.
+- **FileVault:** 켜두면 재부팅 후 자동 로그인이 안 되므로, 정전·업데이트 후에는 직접 로그인해야 한다. 에이전트 계정(화면 세션)과 본인 계정(센서 브리지) **둘 다** 로그인 상태여야 한다(DESIGN.md ADR-014). 보안을 위해 켜두는 쪽을 권장하고, 재부팅 후 로그인을 운영 습관으로 삼는다.
 
 ## 1. 에이전트 전용 계정과 공유 작업 폴더
 
@@ -33,11 +33,17 @@ sudo sysadminctl -addUser antee -fullName "Antee Agent" -password -
 
 # 2) 공유 작업 폴더 생성 (본인 계정 소유)
 #    별도 그룹은 만들지 않는다. 사용자 이름이 antee라 같은 이름의 그룹을 만들면 헷갈린다.
-mkdir -p /Users/Shared/antee-workspace/scratch
+mkdir -p /Users/Shared/antee-workspace
 
 # 3) antee 계정에 쓰기 권한을 상속 ACL로 준다 (새로 생기는 하위 폴더·파일에도 적용)
+#    상속 ACL은 이후에 만든 항목에만 붙는다. 하위 폴더는 반드시 이 다음에 만든다.
 sudo chmod +a "user:antee allow list,add_file,search,add_subdirectory,delete_child,readattr,writeattr,readextattr,writeextattr,readsecurity,file_inherit,directory_inherit" /Users/Shared/antee-workspace
+
+# 4) 하위 폴더는 ACL 다음에 만든다
+mkdir -p /Users/Shared/antee-workspace/scratch
 ```
+
+- 예전 순서(폴더를 먼저 만들고 ACL 적용)로 이미 만들었다면 `ls -led /Users/Shared/antee-workspace/scratch`에 `inherited` 항목이 없다. 그 경우 `scratch`를 지우고 다시 만들거나, 위 `chmod +a`를 `scratch`에도 실행한다.
 
 **확인:**
 
@@ -46,7 +52,48 @@ ls -led /Users/Shared/antee-workspace    # "0: user:antee allow ..." 항목이 �
 ```
 
 - 파일 읽기·쓰기 권한이 빠진 것처럼 보이지만 macOS ACL은 디렉터리와 파일 권한이 같은 비트다. 하위 파일로 상속되면 `list`→`read`, `add_file`→`write`, `search`→`execute`, `add_subdirectory`→`append`로 보인다. 파일에서 `ls -le`로 `user:antee inherited allow read,write,execute,append,...`가 보이면 정상이다.
-- `antee`로 GUI 로그인할 필요는 없다. 터미널에서 `sudo -iu antee`로 전환해 쓴다.
+
+- 2~6단계의 CLI 작업은 터미널에서 `sudo -iu antee`로 전환해 해도 된다. 다만 computer use(브라우저·Final Cut 조작)에는 `antee`의 **GUI 로그인이 필요하다**(1-1).
+
+### 1-1. 화면 세션 배치 (computer use용, DESIGN.md ADR-014)
+
+에이전트 계정이 화면(콘솔)을 차지하고, 본인 계정은 뒤에서 로그인만 유지한다.
+
+1. 시스템 설정 → 제어 센터 → **빠른 사용자 전환**을 메뉴 막대에 표시.
+2. 본인 계정(`inseong`)으로 로그인한 상태에서 빠른 사용자 전환으로 `antee`에 로그인한다. `inseong`은 로그아웃하지 않는다(백그라운드 세션으로 남음).
+3. `antee` 세션에서 처음 한 번:
+   - Google Chrome을 설치하고, **에이전트 전용 데이터 폴더**로만 띄운다(DESIGN.md ADR-015). 기본 프로필은 쓰지 않는다. Chrome 136부터 기본 폴더에서는 자동화(원격 디버깅)가 막힌다.
+     ```bash
+     mkdir -p "$HOME/Library/Application Support/antee/chrome"
+     open -na "Google Chrome" --args --user-data-dir="$HOME/Library/Application Support/antee/chrome"
+     ```
+     이 프로필에서는 Chrome 동기화(구글 계정 로그인)를 켜지 않고, 결제수단을 저장하지 않는다.
+   - Final Cut 등 조작할 앱 실행 확인(App Store 구매 앱이 이 계정에서 열리는지 확인).
+   - 시스템 설정 → 개인정보 보호 및 보안 → **화면 및 시스템 오디오 기록**, **손쉬운 사용**에 에이전트(또는 이를 실행하는 터미널·바이너리)를 추가.
+4. 모니터 없이 운용하면 해상도가 낮게 잡힐 수 있다. 화면 공유로 접속해 해상도를 확인하고, 필요하면 더미 HDMI를 꽂는다.
+5. 재부팅 후 순서: `inseong` 로그인 → 빠른 사용자 전환으로 `antee` 로그인(화면은 `antee`에 둔다).
+
+**확인:**
+
+```bash
+# antee GUI 세션의 터미널에서
+screencapture -x /Users/Shared/antee-workspace/scratch/screen-test.png   # 검은 화면이 아니어야 함
+who   # console에 antee, inseong은 백그라운드 세션으로 보여야 함
+```
+
+### 1-2. 계정 공유용 1Password 전용 보관함 (DESIGN.md ADR-015)
+
+1Password 유료 요금제가 필요하다(무료 요금제 없음).
+
+1. 본인 1Password에서 **"Antee Agent" 보관함**을 만들고, 에이전트가 써도 되는 사이트 로그인만 넣는다. OTP(2단계 인증 코드)는 넣지 않는다.
+2. 1Password.com → 개발자 → **서비스 계정**을 만들고 "Antee Agent" 보관함에 **읽기 권한만** 준다. 토큰은 한 번만 보이니 바로 다음 단계에서 저장한다.
+3. **보류 (DESIGN.md §14-15):** 아래처럼 토큰을 `antee` 키체인에 두면, 같은 계정에서 도는 Hermes의 터미널 도구가 `security find-generic-password`로 토큰을 꺼내 보관함 전체를 읽을 수 있다. 토큰 보관 위치가 정해질 때까지 이 단계는 실행하지 않는다. 아래는 동작 확인용 기록이다.
+   ```bash
+   security add-generic-password -a antee -s antee-op-token -w   # 프롬프트에 토큰 붙여넣기
+   OP_SERVICE_ACCOUNT_TOKEN=$(security find-generic-password -a antee -s antee-op-token -w) \
+     op item list --vault "Antee Agent"     # 넣은 항목만 보여야 함
+   ```
+4. 개인 보관함 항목이 보이지 않는지 확인한다(서비스 계정은 기본 개인 보관함에 접근할 수 없다).
 
 ## 2. Hermes 설치 (에이전트 계정)
 
@@ -136,6 +183,8 @@ hermes gateway
 ```
 
 - `API_SERVER_HOST`는 **바꾸지 않는다**(기본 127.0.0.1). 이 API는 터미널 명령을 포함한 Hermes의 모든 도구에 접근할 수 있으므로 외부에 열면 안 된다. 외부 접근은 나중에 커넥터(tsnet)가 맡는다.
+
+> **computer use에는 아래 LaunchDaemon 방식이 맞지 않는다.** LaunchDaemon은 `UserName=antee`여도 로그인한 `antee`의 화면(Aqua) 세션 밖에서 돈다. 그래서 여기서 띄운 브라우저·Final Cut은 화면 세션과 화면 기록·손쉬운 사용 권한을 보지 못한다. P0(텍스트 대화·캡처)는 이대로 쓰고, computer use를 붙일 때 `~/Library/LaunchAgents`의 LaunchAgent(`LimitLoadToSessionType=Aqua`)로 옮긴다. ADR-014상 `antee`는 어차피 GUI 로그인 상태여야 하므로 잃는 것은 "로그인 전 실행"뿐이다(DESIGN.md §14-11).
 
 **상시 실행 (LaunchDaemon, 본인 계정에서 sudo):** 부팅하면 로그인 없이 `antee` 계정으로 게이트웨이를 띄우고, 죽으면 다시 띄운다. PATH는 plist에서 고정하므로 본인 계정 경로가 섞이지 않는다.
 
@@ -253,6 +302,8 @@ rm -f "$H"   # 끝나면 헤더 파일 삭제
 
 - [ ] `antee` 계정, 공유 작업 폴더 + `user:antee` ACL
 - [ ] 에이전트 계정에서 본인 홈 폴더 접근이 거부됨
+- [ ] `antee` 화면 세션 + 화면 기록·손쉬운 사용 권한, 본인 계정은 백그라운드 로그인 유지 (1-1)
+- [ ] 에이전트 전용 Chrome 데이터 폴더, "Antee Agent" 보관함 + 읽기 전용 서비스 계정 토큰(키체인) (1-1, 1-2)
 - [ ] `hermes --tui`에서 ChatGPT 구독 모델로 도구 사용 대화 성공
 - [ ] `hermes gateway`가 127.0.0.1:8642에서 대기 (LaunchDaemon `com.antee.hermes-gateway`)
 - [ ] antee 셸 PATH에 `/Users/inseong` 경로 없음, `approvals.mode: manual`, clarify 켜짐(300초)
