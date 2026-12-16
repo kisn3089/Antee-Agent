@@ -33,11 +33,17 @@ sudo sysadminctl -addUser antee -fullName "Antee Agent" -password -
 
 # 2) 공유 작업 폴더 생성 (본인 계정 소유)
 #    별도 그룹은 만들지 않는다. 사용자 이름이 antee라 같은 이름의 그룹을 만들면 헷갈린다.
-mkdir -p /Users/Shared/antee-workspace/scratch
+mkdir -p /Users/Shared/antee-workspace
 
 # 3) antee 계정에 쓰기 권한을 상속 ACL로 준다 (새로 생기는 하위 폴더·파일에도 적용)
+#    상속 ACL은 이후에 만든 항목에만 붙는다. 하위 폴더는 반드시 이 다음에 만든다.
 sudo chmod +a "user:antee allow list,add_file,search,add_subdirectory,delete_child,readattr,writeattr,readextattr,writeextattr,readsecurity,file_inherit,directory_inherit" /Users/Shared/antee-workspace
+
+# 4) 하위 폴더는 ACL 다음에 만든다
+mkdir -p /Users/Shared/antee-workspace/scratch
 ```
+
+- 예전 순서(폴더를 먼저 만들고 ACL 적용)로 이미 만들었다면 `ls -led /Users/Shared/antee-workspace/scratch`에 `inherited` 항목이 없다. 그 경우 `scratch`를 지우고 다시 만들거나, 위 `chmod +a`를 `scratch`에도 실행한다.
 
 **확인:**
 
@@ -81,7 +87,7 @@ who   # console에 antee, inseong은 백그라운드 세션으로 보여야 함
 
 1. 본인 1Password에서 **"Antee Agent" 보관함**을 만들고, 에이전트가 써도 되는 사이트 로그인만 넣는다. OTP(2단계 인증 코드)는 넣지 않는다.
 2. 1Password.com → 개발자 → **서비스 계정**을 만들고 "Antee Agent" 보관함에 **읽기 권한만** 준다. 토큰은 한 번만 보이니 바로 다음 단계에서 저장한다.
-3. `antee` 계정에 1Password CLI(`op`)를 설치하고, 토큰은 `antee` 계정의 키체인에 저장한다. 셸 기록·파일에 평문으로 남기지 않는다.
+3. **보류 (DESIGN.md §14-15):** 아래처럼 토큰을 `antee` 키체인에 두면, 같은 계정에서 도는 Hermes의 터미널 도구가 `security find-generic-password`로 토큰을 꺼내 보관함 전체를 읽을 수 있다. 토큰 보관 위치가 정해질 때까지 이 단계는 실행하지 않는다. 아래는 동작 확인용 기록이다.
    ```bash
    security add-generic-password -a antee -s antee-op-token -w   # 프롬프트에 토큰 붙여넣기
    OP_SERVICE_ACCOUNT_TOKEN=$(security find-generic-password -a antee -s antee-op-token -w) \
@@ -177,6 +183,8 @@ hermes gateway
 ```
 
 - `API_SERVER_HOST`는 **바꾸지 않는다**(기본 127.0.0.1). 이 API는 터미널 명령을 포함한 Hermes의 모든 도구에 접근할 수 있으므로 외부에 열면 안 된다. 외부 접근은 나중에 커넥터(tsnet)가 맡는다.
+
+> **computer use에는 아래 LaunchDaemon 방식이 맞지 않는다.** LaunchDaemon은 `UserName=antee`여도 로그인한 `antee`의 화면(Aqua) 세션 밖에서 돈다. 그래서 여기서 띄운 브라우저·Final Cut은 화면 세션과 화면 기록·손쉬운 사용 권한을 보지 못한다. P0(텍스트 대화·캡처)는 이대로 쓰고, computer use를 붙일 때 `~/Library/LaunchAgents`의 LaunchAgent(`LimitLoadToSessionType=Aqua`)로 옮긴다. ADR-014상 `antee`는 어차피 GUI 로그인 상태여야 하므로 잃는 것은 "로그인 전 실행"뿐이다(DESIGN.md §14-11).
 
 **상시 실행 (LaunchDaemon, 본인 계정에서 sudo):** 부팅하면 로그인 없이 `antee` 계정으로 게이트웨이를 띄우고, 죽으면 다시 띄운다. PATH는 plist에서 고정하므로 본인 계정 경로가 섞이지 않는다.
 
