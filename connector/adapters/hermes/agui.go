@@ -117,7 +117,7 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 		c.openTools = append(c.openTools, d.ToolCallID)
 		// preview(명령 원문일 수 있음)는 rawEvent 원본에만 있다. 타임라인 기본 표시·상태 msg에는 요약 문구만 간다(계약 7).
 		c.emit(protocol.ToolCallStart{Type: protocol.TypeToolCallStart, ToolCallID: d.ToolCallID, ToolCallName: d.Tool, Base: protocol.Base{Timestamp: ms, RawEvent: protocol.CapRaw(e.Raw)}}, nil)
-		s, _ := c.sum.Summarize(d.Tool, d.Preview) // 진행 표시는 확신 여부와 무관(확신 없으면 이미 일반 문구)
+		s := c.sum.Summarize(d.Tool, d.Preview).Progress
 		c.lastSummary = s
 		v, _ := json.Marshal(protocol.ToolSummary{ToolCallID: d.ToolCallID, Summary: s}) // 문자열 두 개짜리 구조체라 실패하지 않는다
 		c.emit(protocol.ActivitySnapshot{Type: protocol.TypeActivitySnapshot, MessageID: d.ToolCallID + ".summary", ActivityType: protocol.ActivityToolSummary,
@@ -141,20 +141,11 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 		if e.Decode(&d) != nil || d.PromptID == "" || d.Command == "" {
 			return false
 		}
-		// 상태 msg(=푸시·잠금 화면·워치, §4.8)는 "<요약> 승인 필요 · <걸린 위험 규칙>". 명령 원문은 CUSTOM 원본으로
-		// 앱 승인 시트에만 간다. 요약을 확신하지 못하면 "명령 실행 승인 필요"로 쓰고 시트가 원문을 펼치게 한다
-		// (KeyShowCommand). "폴더 확인"만 보고 "ls && rm -rf /"를 승인하는 일이 없게.
+		// 상태 msg(=푸시·잠금 화면·워치, §4.8)는 "명령어 실행 승인 필요 · <걸린 위험 규칙>". 명령 원문은 CUSTOM 원본으로
+		// 앱 승인 시트의 접힌 "자세히 보기"에만 간다. 요약이 명령 종류를 말하지 않으니 "ls && rm -rf /"를 "폴더 확인"으로 잘못 말할 일이 없다.
 		// Hermes 승인은 위험한 터미널 명령 검사에서만 나오므로(approval.request에 tool 필드 없음) terminal로 요약한다.
-		phrase, sure := c.sum.Summarize("terminal", d.Command)
-		if !sure {
-			phrase = summary.Generic // 구현이 계약을 어겨도 승인 문구는 일반 문구로
-		}
-		raw, err := withKey(e.Raw, protocol.KeyShowCommand, !sure)
-		if err != nil {
-			return false
-		}
-		e.Raw = raw // e는 값 복사본이라 호출자의 원본은 그대로다
-		c.custom(ms, e, &status.Hint{Kind: protocol.KindPermission, Msg: approvalMsg(phrase, d.Description), ApprovalID: d.PromptID})
+		phrase := c.sum.Summarize("terminal", d.Command)
+		c.custom(ms, e, &status.Hint{Kind: protocol.KindPermission, Msg: approvalMsg(phrase.Approval, d.Description), ApprovalID: d.PromptID})
 
 	case EventClarifyRequest:
 		var d ClarifyRequest
@@ -249,9 +240,9 @@ func (c *Converter) custom(ms int64, e RunEvent, h *status.Hint) {
 	c.emit(protocol.Custom{Type: protocol.TypeCustom, Name: "hermes." + e.Event, Value: v, Base: protocol.Base{Timestamp: ms}}, h)
 }
 
-// approvalMsg는 승인 대기 상태 msg다. 예: "폴더 제거 승인 필요 · delete in root path".
-func approvalMsg(phrase, rule string) string {
-	msg := summary.Stem(phrase) + " 승인 필요"
+// approvalMsg는 승인 대기 상태 msg다. 예: "명령어 실행 승인 필요 · delete in root path".
+func approvalMsg(approval, rule string) string {
+	msg := approval + " 승인 필요"
 	if rule != "" {
 		msg += " · " + rule
 	}
@@ -266,20 +257,6 @@ func (c *Converter) flush() []agent.Event {
 	out := c.out
 	c.out = nil
 	return out
-}
-
-// withKey는 JSON 객체 원본에 키 하나를 덧붙인다. 키는 이름순으로 다시 쓴다(Go map 인코딩 규칙).
-func withKey(raw json.RawMessage, key string, v any) (json.RawMessage, error) {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, err
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	m[key] = b
-	return json.Marshal(m)
 }
 
 // withoutKey는 JSON 객체 원본에서 키 하나를 뺀다. 나머지 키는 이름순으로 다시 쓴다(Go map 인코딩 규칙).

@@ -174,10 +174,6 @@ type ActivitySnapshot struct {
 // messageId는 "<toolCallId>.summary". 앱 타임라인은 content.toolCallId로 짝지어 기본 표시에 쓴다(앱에서 요약을 계산하지 않음).
 const ActivityToolSummary = "antee.tool.summary"
 
-// KeyShowCommand는 커넥터가 승인 요청 CUSTOM value(에이전트 원본)에 덧붙이는 키다(proto/schema/approval-request.schema.json).
-// true면 요약을 확신하지 못한 명령이라 앱 승인 시트가 명령 원문을 처음부터 펼쳐 보여 준다. false면 접힌 "자세히 보기".
-const KeyShowCommand = "antee_show_command"
-
 // ToolSummary는 ActivityToolSummary의 content다.
 type ToolSummary struct {
 	ToolCallID string `json:"toolCallId"`

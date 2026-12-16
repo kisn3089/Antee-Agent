@@ -255,7 +255,7 @@ func TestConverterRawCaps(t *testing.T) {
 			t.Errorf("큰 원본이 그대로 나감: %s…", leak[:10])
 		}
 	}
-	for _, want := range []string{`"value":{"truncated":true`, `"msg":"파일 제거 승인 필요 · delete in root path"`, `"approvalId":"p"`, `"rawEvent":{"event":"run.completed"`} {
+	for _, want := range []string{`"value":{"truncated":true`, `"msg":"명령어 실행 승인 필요 · delete in root path"`, `"approvalId":"p"`, `"rawEvent":{"event":"run.completed"`} {
 		if !strings.Contains(all, want) {
 			t.Errorf("%s 없음", want)
 		}
@@ -293,7 +293,7 @@ func TestConverterApprovalEndToEnd(t *testing.T) {
 			if st.Record.ApprovalID != req.PromptID {
 				t.Errorf("approvalId %q != prompt_id %q", st.Record.ApprovalID, req.PromptID)
 			}
-			if want := "폴더 제거 승인 필요 · delete in root path"; st.Record.Msg != want {
+			if want := "명령어 실행 승인 필요 · delete in root path"; st.Record.Msg != want {
 				t.Errorf("상태 msg(푸시 본문) %q; want %q (명령 원문 없이 요약 + 위험 규칙)", st.Record.Msg, want)
 			}
 			if err := c.Approve(ctx(t), srv.RunID, hermes.ApprovalResponse{RequestID: st.Record.ApprovalID, ExecutionGeneration: req.ExecutionGeneration, Choice: "once"}); err != nil {
@@ -320,7 +320,7 @@ func TestConverterApprovalEndToEnd(t *testing.T) {
 			msgs = append(msgs, st.Record.State+":"+st.Record.Msg)
 		}
 	}
-	if g, w := strings.Join(msgs, "|"), "working:|working:폴더 제거 중...|blocked:폴더 제거 승인 필요 · delete in root path|working:폴더 제거 중...|done:"; g != w {
+	if g, w := strings.Join(msgs, "|"), "working:|working:명령어 실행 중...|blocked:명령어 실행 승인 필요 · delete in root path|working:명령어 실행 중...|done:"; g != w {
 		t.Errorf("상태 흐름\n got  %s\n want %s", g, w)
 	}
 }
@@ -383,24 +383,12 @@ func TestSuiteCatchesBlockingRawBypass(t *testing.T) {
 	}
 }
 
-// 승인 문구는 요약을 확신할 때만 구체적이다. 여러 명령·치환·리다이렉트·간접 실행이면 "명령 실행 승인 필요"이고
-// value의 antee_show_command=true로 앱이 명령 원문을 펼친다. 승인이 풀리면 마지막 진행 문구로 돌아간다.
+// 승인 문구는 명령이 하나든 여럿이든 "명령어 실행 승인 필요 · <규칙>"이고, 명령 원문은 value에 그대로 남는다(앱 "자세히 보기").
+// 승인이 풀리면 마지막 진행 문구로 돌아간다.
 func TestConverterApprovalSummary(t *testing.T) {
-	for _, c := range []struct {
-		cmd, msg string
-		show     bool
-	}{
-		{"rm -rf /Users/Shared/antee-workspace/scratch/x", "폴더 제거 승인 필요 · r", false},
-		{"nice -n 10 rm x", "파일 제거 승인 필요 · r", false},
-		{"sudo -iu agent rm x", "파일 제거 승인 필요 · r", false},
-		{"ls && rm -rf /", "명령 실행 승인 필요 · r", true},
-		{"find . -delete", "명령 실행 승인 필요 · r", true},
-		{"echo hi > x; rm -rf y", "명령 실행 승인 필요 · r", true},
-		{"xargs rm", "명령 실행 승인 필요 · r", true},
-		{"(rm x)", "명령 실행 승인 필요 · r", true},
-	} {
-		t.Run(c.cmd, func(t *testing.T) {
-			q, _ := json.Marshal(c.cmd)
+	for _, cmd := range []string{"rm -rf /Users/Shared/antee-workspace/scratch/x", "ls && rm -rf /", "echo hi > x; rm -rf y"} {
+		t.Run(cmd, func(t *testing.T) {
+			q, _ := json.Marshal(cmd)
 			var in []hermes.RunEvent
 			for _, s := range []string{
 				`{"event":"tool.started","run_id":"r1","timestamp":1,"tool":"terminal","tool_call_id":"t1","preview":` + string(q) + `}`,
@@ -432,14 +420,13 @@ func TestConverterApprovalSummary(t *testing.T) {
 					if err := json.Unmarshal(env.Body, &b); err != nil {
 						t.Fatal(err)
 					}
-					if b.Name == "hermes.approval.request" && (b.Value[protocol.KeyShowCommand] != c.show || b.Value["command"] != c.cmd) {
-						t.Errorf("승인 value %s=%v, command=%v; want %v, 원문 그대로", protocol.KeyShowCommand, b.Value[protocol.KeyShowCommand], b.Value["command"], c.show)
+					if b.Name == "hermes.approval.request" && b.Value["command"] != cmd {
+						t.Errorf("승인 value command=%v; want 원문 그대로", b.Value["command"])
 					}
 				}
 			}
 			// working(실행 시작) → working(요약) → blocked → working(요약 복귀) → done
-			work, _ := (summary.Rules{}).Summarize("terminal", c.cmd)
-			want := []string{"working:", "working:" + work, "blocked:" + c.msg, "working:" + work, "done:"}
+			want := []string{"working:", "working:명령어 실행 중...", "blocked:명령어 실행 승인 필요 · r", "working:명령어 실행 중...", "done:"}
 			if strings.Join(msgs, "|") != strings.Join(want, "|") {
 				t.Errorf("\n got  %v\n want %v", msgs, want)
 			}
@@ -447,11 +434,11 @@ func TestConverterApprovalSummary(t *testing.T) {
 	}
 }
 
-// fixedSum은 주입 확인용 요약기다(공개 어휘 안의 고정 문구).
+// fixedSum은 주입 확인용 요약기다.
 type fixedSum struct{}
 
-func (fixedSum) Summarize(string, string) (string, bool) {
-	return "단축어 실행" + summary.Suffix, true
+func (fixedSum) Summarize(string, string) summary.Phrase {
+	return summary.Phrase{Progress: "단축어 실행 중...", Approval: "단축어 실행"}
 }
 
 // WithSummarizer로 끼운 요약기가 실제로 쓰인다(죽은 필드가 아님).

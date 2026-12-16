@@ -41,7 +41,6 @@ func TestSchemaErrorsCatchViolations(t *testing.T) {
 		{env("status", `{"op":"upsert","record":{"id":null,"state":"working","progress":500}}`), "maximum"},
 		{env("agui", `{"type":"ACTIVITY_SNAPSHOT","messageId":"a.summary","activityType":"antee.tool.summary","content":{"toolCallId":"a"}}`), `required "summary"`},
 		{env("agui", `{"type":"ACTIVITY_SNAPSHOT","messageId":"a.summary","activityType":"antee.tool.summary","content":{"toolCallId":"a","summary":"x","command":"rm -rf /"}}`), "없는 키"},
-		{env("agui", `{"type":"CUSTOM","name":"hermes.approval.request","value":{"command":"rm x","antee_show_command":"yes"}}`), "boolean"},
 		{protocol.Envelope{V: 1, ID: "", Ch: "agui", TS: "t", Body: json.RawMessage(`{"type":"RUN_STARTED","threadId":"a","runId":"b"}`)}, "minLength"},
 	} {
 		errs, err := schemaErrors([]protocol.Envelope{c.env})
@@ -104,10 +103,10 @@ func TestValidatorCoversSchemaKeywords(t *testing.T) {
 // 계약 7 검사가 요약 누락·id 불일치·힌트 누락을 실제로 잡는지.
 func TestCheckSummaryCatchesViolations(t *testing.T) {
 	summary := func(id string, h *status.Hint) agent.Event {
-		v, _ := json.Marshal(protocol.ToolSummary{ToolCallID: id, Summary: "폴더 제거 중..."})
+		v, _ := json.Marshal(protocol.ToolSummary{ToolCallID: id, Summary: "명령어 실행 중..."})
 		return agent.Event{AGUI: protocol.ActivitySnapshot{MessageID: id + ".summary", ActivityType: protocol.ActivityToolSummary, Content: v}, Hint: h}
 	}
-	good := &status.Hint{Kind: status.KindWorking, Msg: "폴더 제거 중..."}
+	good := &status.Hint{Kind: status.KindWorking, Msg: "명령어 실행 중..."}
 	for name, rest := range map[string][]agent.Event{
 		"요약 없음":       nil,
 		"CUSTOM으로 보냄": {{AGUI: protocol.Custom{Name: protocol.ActivityToolSummary}, Hint: good}},

@@ -7,6 +7,6 @@ import (
 	"antee/connector/summary/summarytest"
 )
 
-func TestRulesContract(t *testing.T) { summarytest.Check(t, summary.Rules{}) }
-
-func TestDefaultContract(t *testing.T) { summarytest.Check(t, summary.Default()) }
+func TestDefaultContract(t *testing.T) {
+	summarytest.Check(t, summary.Default(), summary.Default().Vocabulary())
+}

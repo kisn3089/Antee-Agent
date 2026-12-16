@@ -35,10 +35,9 @@ var ErrRunClosed = errors.New("agent: 이미 끝난 실행")
 //  6. AG-UI로 표현 못 하는 대기(실행 도중 승인·되묻기)와 진행 문구는 CUSTOM·ACTIVITY_SNAPSHOT에만 Hint를 붙여 알린다(다른 이벤트에는 붙이지 않음).
 //     대기 해제는 Kind=status.KindWorking. Hint.Msg에는 명령 원문 같은 상세를 넣지 않는다.
 //     승인 요청은 승인 id와 사람이 볼 명령이 둘 다 있을 때만 힌트를 낸다(없으면 CUSTOM만 → 보이지 않는 명령을 승인하는 일이 없다).
-//     승인 요청 value에는 protocol.KeyShowCommand(bool)를 넣는다: 요약을 확신하지 못하면 true(앱이 명령 원문을 펼침).
 //  7. 도구 호출을 열면(TOOL_CALL_START) 바로 뒤에 ACTIVITY_SNAPSHOT{messageId "<toolCallId>.summary",
 //     activityType protocol.ActivityToolSummary, content {toolCallId, summary}}를 Hint{Kind: status.KindWorking, Msg: summary}와
-//     함께 낸다. summary는 summary.Summarizer가 만든 공개 어휘 문구다(명령 원문 금지). 대기 해제 힌트 Msg는 마지막 요약을 다시 쓴다.
+//     함께 낸다. summary는 summary.Summarizer가 만든 문구 표 안의 진행 문구다(명령 원문 금지). 대기 해제 힌트 Msg는 마지막 요약을 다시 쓴다.
 type Adapter[In any] interface {
 	Convert(in In) ([]Event, error)
 	// Fail은 실패를 스트림 밖(실행 상태 조회 등)에서 알았을 때 부른다 → RUN_ERROR.

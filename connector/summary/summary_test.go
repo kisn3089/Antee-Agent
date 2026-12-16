@@ -1,84 +1,74 @@
 package summary
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
-	"unicode"
-	"unicode/utf8"
 )
 
-// 공개 어휘 자체가 모바일 한 줄 조건을 지키고, 규칙 표의 모든 값이 어휘 안에 있는지(SSOT 대조).
-func TestPhrases(t *testing.T) {
-	for _, p := range Phrases {
-		if n := utf8.RuneCountInString(p + Suffix); n > 24 || p == "" {
-			t.Errorf("%q: %d글자", p, n)
-		}
-		for _, r := range p {
-			if unicode.IsControl(r) {
-				t.Errorf("%q: 제어 문자", p)
-			}
-		}
-	}
-	var all []string
-	for _, v := range tools {
-		all = append(all, v)
-	}
-	for _, v := range commands {
-		all = append(all, v)
-	}
-	for _, p := range toolParts {
-		all = append(all, p.stem)
-	}
-	for _, v := range all {
-		if !IsPhrase(v) {
-			t.Errorf("표의 %q가 Phrases에 없음", v)
+func TestTable(t *testing.T) {
+	for _, c := range []struct{ tool, input, progress, approval string }{
+		// terminal은 명령이 하나든 여럿이든 같은 문구다(명령 원문은 승인 시트 "자세히 보기"에만).
+		{"terminal", "rm -rf /Users/Shared/antee-workspace/scratch/x", "명령어 실행 중...", "명령어 실행"},
+		{"terminal", "ls && rm -rf /", "명령어 실행 중...", "명령어 실행"},
+		{"terminal", "", "명령어 실행 중...", "명령어 실행"},
+		{"read_file", "/a/b", "파일 읽는 중...", "파일 읽기"},
+		{"write_file", "/a/b", "파일 쓰는 중...", "파일 쓰기"},
+		{"patch", "", "파일 고치는 중...", "파일 고치기"},
+		{"clarify", "", "질문하는 중...", "질문하기"},
+		{"image_generate", "cat", "이미지 만드는 중...", "이미지 만들기"},
+		{"skill_view", "x", "스킬 호출 중...", "스킬 호출"},
+		{"web_search", "x", "검색하는 중...", "검색"}, // search가 web보다 앞 줄이라 먼저
+		{"Browser_Navigate", "x", "웹 살펴보는 중...", "웹 살펴보기"},
+		{"mystery", "x", "도구 실행 중...", "도구 실행"},
+	} {
+		if got := Default().Summarize(c.tool, c.input); got != (Phrase{c.progress, c.approval}) {
+			t.Errorf("Summarize(%q, %q) = %+v; want %q/%q", c.tool, c.input, got, c.progress, c.approval)
 		}
 	}
 }
 
-func TestRules(t *testing.T) {
-	for _, c := range []struct {
-		tool, input, want string
-		sure              bool
-	}{
-		{"terminal", "rm -rf /Users/Shared/antee-workspace/scratch/x", "폴더 제거 중...", true},
-		{"terminal", "rm -fr x", "폴더 제거 중...", true},
-		{"terminal", "rm --recursive x", "폴더 제거 중...", true},
-		{"terminal", "rm -f a.txt", "파일 제거 중...", true},
-		{"terminal", "/bin/rm a.txt", "파일 제거 중...", true},
-		{"terminal", "sudo -u agent rm -R x", "폴더 제거 중...", true},
-		{"terminal", "sudo -iu agent rm x", "파일 제거 중...", true},
-		{"terminal", "nice -n 10 rm x", "파일 제거 중...", true},
-		{"terminal", "LANG=C FOO=1 git status", "Git 작업 중...", true},
-		{"terminal", "ls -la ~/Desktop", "폴더 확인 중...", true},
-		{"terminal", "find . -name '*.md'", "폴더 확인 중...", true},
-		// 확신 없음 → Generic (승인 시트가 명령을 펼침)
-		{"terminal", "ls && rm -rf /", "명령 실행 중...", false},
-		{"terminal", "echo hi > x; rm -rf y", "명령 실행 중...", false},
-		{"terminal", "find . -delete", "명령 실행 중...", false},
-		{"terminal", "find . -exec rm {} +", "명령 실행 중...", false},
-		{"terminal", "xargs rm", "명령 실행 중...", false},
-		{"terminal", "(rm x)", "명령 실행 중...", false},
-		{"terminal", "rm $(cat list)", "명령 실행 중...", false},
-		{"terminal", "rm `cat list`", "명령 실행 중...", false},
-		{"terminal", "cat < x", "명령 실행 중...", false},
-		{"terminal", "rm a || rm b", "명령 실행 중...", false},
-		{"terminal", "rm a\nrm b", "명령 실행 중...", false},
-		{"terminal", "cd /tmp && mkdir out", "명령 실행 중...", false},
-		{"terminal", "date '+%Y-%m-%d (%A)'", "명령 실행 중...", false},
-		{"terminal", "for i in {1..8} + 3 commands", "명령 실행 중...", false},
-		{"terminal", "sudo", "명령 실행 중...", false},
-		{"terminal", "", "명령 실행 중...", false},
-		{"read_file", "/a/b", "파일 읽기 중...", true},
-		{"image_generate", "cat", "이미지 생성 중...", true},
-		{"skill_view", "x", "스킬 호출 중...", true},
-		{"web_search", "x", "검색 중...", true},
-		{"mystery", "x", "도구 실행 중...", true},
+// 표가 틀리면 시작할 때 거절한다(문구는 잠금 화면·푸시에 그대로 나간다).
+func TestParseRejects(t *testing.T) {
+	const fb = `"fallback":{"progress":"도구 실행 중...","approval":"도구 실행"}`
+	for _, c := range []struct{ json, want string }{
+		{`{` + fb + `,"rules":[{"tool":"a","progress":"","approval":"x"}]}`, "비었거나"},
+		{`{` + fb + `,"rules":[{"tool":"a","progress":"가 중...","approval":" x"}]}`, "공백"},
+		{`{` + fb + `,"rules":[{"tool":"a","progress":"가\n나 중...","approval":"x"}]}`, "제어 문자"},
+		{`{` + fb + `,"rules":[{"tool":"a","progress":"가\u001b[31m 중...","approval":"x"}]}`, "제어 문자"},
+		{`{` + fb + `,"rules":[{"tool":"a","progress":"` + strings.Repeat("가", 22) + ` 중...","approval":"x"}]}`, "글자"},
+		{`{` + fb + `,"rules":[{"tool":"a","progress":"읽기","approval":"x"}]}`, "끝나야"},
+		{`{` + fb + `,"rules":[{"tool":"a","progress":"가 중...","approval":"x"},{"tool":"a","progress":"나 중...","approval":"y"}]}`, "중복"},
+		{`{` + fb + `,"rules":[{"contains":"a","progress":"가 중...","approval":"x"},{"contains":"a","progress":"나 중...","approval":"y"}]}`, "중복"},
+		{`{` + fb + `,"rules":[{"progress":"가 중...","approval":"x"}]}`, "하나만"},
+		{`{` + fb + `,"rules":[{"tool":"a","contains":"a","progress":"가 중...","approval":"x"}]}`, "하나만"},
+		{`{` + fb + `,"rules":[{"contains":"Web","progress":"가 중...","approval":"x"}]}`, "소문자"},
+		{`{` + fb + `,"rules":[{"tool":"a","progres":"가 중...","approval":"x"}]}`, "unknown field"},
+		{`{"rules":[]}`, "fallback"},
 	} {
-		if got, sure := (Rules{}).Summarize(c.tool, c.input); got != c.want || sure != c.sure {
-			t.Errorf("Summarize(%q, %q) = %q,%v; want %q,%v", c.tool, c.input, got, sure, c.want, c.sure)
+		if _, err := Parse([]byte(c.json)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err=%v; want %q", c.json, err, c.want)
 		}
 	}
-	if got := Stem("폴더 제거 중..."); got != "폴더 제거" {
-		t.Errorf("Stem = %q", got)
+}
+
+func TestLoad(t *testing.T) {
+	dir := t.TempDir()
+	if got, err := Load(dir); err != nil || got != Default() {
+		t.Errorf("파일 없으면 내장 표: %v %v", got, err)
+	}
+	p := filepath.Join(dir, FileName)
+	if err := os.WriteFile(p, []byte(`{"fallback":{"progress":"일하는 중...","approval":"작업"},"rules":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load(dir); err != nil || got.Summarize("terminal", "") != (Phrase{"일하는 중...", "작업"}) {
+		t.Errorf("설정 폴더 표가 안 쓰임: %+v %v", got, err)
+	}
+	if err := os.WriteFile(p, []byte(`{"rules":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(dir); err == nil {
+		t.Error("틀린 표를 받아들임")
 	}
 }
