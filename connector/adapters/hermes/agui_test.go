@@ -3,7 +3,6 @@ package hermes_test
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"flag"
 	"math"
 	"os"
@@ -27,8 +26,19 @@ var runScenarios = []string{"run-basic", "run-approval-once", "run-approval-deny
 // fixedNow는 원본에 시각이 없을 때 쓰는 시계다. 캡처에는 시각이 다 있어 골든에는 나오지 않는다.
 func fixedNow() time.Time { return time.UnixMilli(1_800_000_000_000) }
 
-func meta(threadID, runID string) agent.Meta {
-	return agent.Meta{AgentID: hermes.Name, ThreadID: threadID, RunID: runID, App: hermes.Name, Source: protocol.SourceHermes}
+// suite는 Hermes 변환기를 공용 어댑터 계약 스위트(agenttest)에 넣는다.
+func suite(threadID, runID string, now func() time.Time) agenttest.Suite[hermes.RunEvent] {
+	return agenttest.Suite[hermes.RunEvent]{
+		New:  func() agent.Adapter[hermes.RunEvent] { return hermes.NewConverter(threadID, runID, now) },
+		Meta: agent.Meta{AgentID: hermes.Name, ThreadID: threadID, RunID: runID, App: hermes.Name, Source: protocol.SourceHermes},
+		Unknown: func(runID string) hermes.RunEvent {
+			e, err := hermes.ParseRunEvent([]byte(`{"event":"agenttest.unknown","run_id":"` + runID + `","timestamp":1}`))
+			if err != nil {
+				panic(err) // 고정 문자열이라 실패하지 않는다
+			}
+			return e
+		},
+	}
 }
 
 func sessionID(t *testing.T, scenario string) string {
@@ -103,7 +113,7 @@ func TestConverterGolden(t *testing.T) {
 		t.Run(sc, func(t *testing.T) {
 			evs := readEvents(t, sc)
 			sid, rid := sessionID(t, sc), evs[0].RunID
-			envs := agenttest.Check(t, hermes.NewConverter(sid, rid, fixedNow), meta(sid, rid), evs, "")
+			envs := suite(sid, rid, fixedNow).Check(t, evs, "")
 			golden(t, sc, encode(t, envs))
 		})
 	}
@@ -126,8 +136,7 @@ func TestConverterFailedGolden(t *testing.T) {
 		t.Fatalf("model-bogus.status.json: %v %q", err, st.Status)
 	}
 	at := time.UnixMilli(int64(math.Round(st.CreatedAt * 1000)))
-	conv := hermes.NewConverter(st.SessionID, st.RunID, func() time.Time { return at })
-	envs := agenttest.Check[hermes.RunEvent](t, conv, meta(st.SessionID, st.RunID), nil, st.Output)
+	envs := suite(st.SessionID, st.RunID, func() time.Time { return at }).Check(t, nil, st.Output)
 	golden(t, "model-bogus", encode(t, envs))
 }
 
@@ -147,6 +156,13 @@ func TestConverterEdges(t *testing.T) {
 			"RUN_STARTED CUSTOM:hermes.message.delta RUN_FINISHED"},
 		{"풀 수 없는 approval.request → CUSTOM, blocked 없음", []string{ev("approval.request", `,"prompt_id":7`), ev("run.completed", "")},
 			"RUN_STARTED CUSTOM:hermes.approval.request RUN_FINISHED"},
+		{"prompt_id 없는 approval.request → CUSTOM, blocked 없음", []string{ev("approval.request", `,"command":"rm x","description":"d"`), ev("run.completed", "")},
+			"RUN_STARTED CUSTOM:hermes.approval.request RUN_FINISHED"},
+		{"command 없는 approval.request → CUSTOM, blocked 없음", []string{ev("approval.request", `,"prompt_id":"p","description":"d"`), ev("run.completed", "")},
+			"RUN_STARTED CUSTOM:hermes.approval.request RUN_FINISHED"},
+		{"prompt_id 없는 clarify.request → CUSTOM, blocked 없음", []string{ev("clarify.request", `,"question":"q?"`), ev("run.completed", "")},
+			"RUN_STARTED CUSTOM:hermes.clarify.request RUN_FINISHED"},
+		{"usage를 못 푸는 run.completed도 실행을 닫음", []string{ev("run.completed", `,"usage":"x"`)}, "RUN_STARTED RUN_FINISHED"},
 		{"첫 이벤트가 run.cancelled", []string{ev("run.cancelled", "")}, "RUN_STARTED RUN_FINISHED"},
 		{"빈 tool_call_id → CUSTOM", []string{toolStart(""), ev("run.completed", "")},
 			"RUN_STARTED CUSTOM:hermes.tool.started RUN_FINISHED"},
@@ -167,7 +183,7 @@ func TestConverterEdges(t *testing.T) {
 				}
 				in = append(in, e)
 			}
-			envs := agenttest.Check(t, hermes.NewConverter("s", "r1", fixedNow), meta("s", "r1"), in, "")
+			envs := suite("s", "r1", fixedNow).Check(t, in, "")
 			var got []string
 			for _, env := range envs {
 				if env.Ch != protocol.ChAGUI {
@@ -192,31 +208,6 @@ func TestConverterEdges(t *testing.T) {
 	}
 }
 
-func TestConverterRunIDMismatch(t *testing.T) {
-	conv := hermes.NewConverter("s", "r1", fixedNow)
-	e, err := hermes.ParseRunEvent([]byte(`{"event":"message.delta","run_id":"r2","timestamp":1,"delta":"x"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if evs, err := conv.Convert(e); err == nil || evs != nil {
-		t.Fatalf("다른 run 이벤트 = %v, %v; want 에러", evs, err)
-	}
-}
-
-func TestConverterAfterClose(t *testing.T) {
-	conv := hermes.NewConverter("s", "r1", fixedNow)
-	done, err := hermes.ParseRunEvent([]byte(`{"event":"run.completed","run_id":"r1","timestamp":1}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conv.Convert(done); err != nil {
-		t.Fatal(err)
-	}
-	if evs, err := conv.Convert(done); evs != nil || !errors.Is(err, agent.ErrRunClosed) {
-		t.Fatalf("닫힌 뒤 Convert = %v, %v", evs, err)
-	}
-}
-
 // 시각 없는 원본은 1970이 아니라 주입된 시계를 쓴다.
 func TestConverterMissingTimestamp(t *testing.T) {
 	conv := hermes.NewConverter("s", "r1", fixedNow)
@@ -235,13 +226,14 @@ func TestConverterMissingTimestamp(t *testing.T) {
 	}
 }
 
-// 큰 원본은 상한으로 바뀌고, run.completed 원본에서는 output이 빠진다.
+// 큰 원본은 상한으로 바뀌고(run.completed 원본에서는 output이 빠짐), 승인 요청 원본만 예외로 명령 전체가 앱에 간다.
 func TestConverterRawCaps(t *testing.T) {
 	big := strings.Repeat("x", protocol.MaxRaw)
 	var in []hermes.RunEvent
 	for _, s := range []string{
-		`{"event":"approval.request","run_id":"r1","timestamp":1,"prompt_id":"p","description":"delete in root path","command":"` + big + `"}`,
-		`{"event":"run.completed","run_id":"r1","timestamp":2,"output":"` + big + `","usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}}`,
+		`{"event":"approval.request","run_id":"r1","timestamp":1,"prompt_id":"p","description":"delete in root path","command":"rm ` + big + `"}`,
+		`{"event":"weird.new","run_id":"r1","timestamp":2,"blob":"y` + big + `"}`,
+		`{"event":"run.completed","run_id":"r1","timestamp":3,"output":"z` + big + `","usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}}`,
 	} {
 		e, err := hermes.ParseRunEvent([]byte(s))
 		if err != nil {
@@ -249,12 +241,17 @@ func TestConverterRawCaps(t *testing.T) {
 		}
 		in = append(in, e)
 	}
-	envs := agenttest.Check(t, hermes.NewConverter("s", "r1", fixedNow), meta("s", "r1"), in, "")
+	envs := suite("s", "r1", fixedNow).Check(t, in, "")
 	all := string(encode(t, envs))
-	if strings.Contains(all, big[:100]) {
-		t.Error("큰 원본이 그대로 나감")
+	if !strings.Contains(all, `"command":"rm `+big+`"`) {
+		t.Error("승인 요청 명령이 잘림: 앱 승인 시트가 명령 전체를 보여야 한다")
 	}
-	for _, want := range []string{`"value":{"truncated":true`, `"msg":"delete in root path"`, `"rawEvent":{"event":"run.completed"`} {
+	for _, leak := range []string{"y" + big[:100], "z" + big[:100]} {
+		if strings.Contains(all, leak) {
+			t.Errorf("큰 원본이 그대로 나감: %s…", leak[:10])
+		}
+	}
+	for _, want := range []string{`"value":{"truncated":true`, `"msg":"delete in root path"`, `"approvalId":"p"`, `"rawEvent":{"event":"run.completed"`} {
 		if !strings.Contains(all, want) {
 			t.Errorf("%s 없음", want)
 		}

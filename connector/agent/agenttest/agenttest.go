@@ -8,22 +8,64 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"antee/connector/agent"
 	"antee/connector/protocol"
 	"antee/connector/status"
 )
 
-// Check는 inputs를 실행 하나로 흘리고(fail이 비어 있지 않으면 끝에 Fail) 계약(agent.Adapter 문서 1~6)과
-// proto/schema를 검사한 뒤 봉투를 돌려준다. 골든 비교는 호출자 몫.
-func Check[In any](t *testing.T, a agent.Adapter[In], m agent.Meta, inputs []In, fail string) []protocol.Envelope {
+// Suite는 어댑터 구현 하나를 계약 스위트에 넣는 값이다. 구현마다 한 번 만들어 Check를 부른다.
+type Suite[In any] struct {
+	New  func() agent.Adapter[In] // 실행 하나용 새 어댑터
+	Meta agent.Meta
+	// Unknown은 이 어댑터가 모르는 runID 실행의 원본 하나를 만든다(계약 4 "모르는 원본 → CUSTOM", 5 "다른 실행 → 에러" 검사용).
+	Unknown func(runID string) In
+}
+
+// Check는 inputs를 새 어댑터의 실행 하나로 흘리고(fail이 비어 있지 않으면 끝에 Fail) 계약(agent.Adapter 문서 1~6)과
+// proto/schema를 검사한 뒤 봉투를 돌려준다. 모르는 원본·다른 실행 원본은 별도의 새 어댑터로 검사한다. 골든 비교는 호출자 몫.
+func (s Suite[In]) Check(t *testing.T, inputs []In, fail string) []protocol.Envelope {
+	t.Helper()
+	a := s.New()
+	envs := s.run(t, a, inputs, fail)
+	// 계약 3: 끝난 뒤에는 아무것도 내지 않는다.
+	if len(inputs) > 0 {
+		if evs, err := a.Convert(inputs[0]); len(evs) > 0 || !errors.Is(err, agent.ErrRunClosed) {
+			t.Errorf("끝난 실행에 Convert = %d개, %v; want 0, ErrRunClosed", len(evs), err)
+		}
+	}
+	if evs := a.Fail("x"); evs != nil {
+		t.Errorf("끝난 실행에 Fail = %d개", len(evs))
+	}
+	// 계약 5: 다른 실행의 원본은 에러, 이벤트 없음.
+	if evs, err := s.New().Convert(s.Unknown(s.Meta.RunID + ".other")); err == nil || len(evs) > 0 {
+		t.Errorf("다른 실행 원본 = %d개, %v; want 0, 에러", len(evs), err)
+	}
+	// 계약 4: 모르는 원본은 에러 없이 CUSTOM(앞에 RUN_STARTED만 올 수 있음), 힌트 없음.
+	evs, err := s.New().Convert(s.Unknown(s.Meta.RunID))
+	if err != nil || len(evs) == 0 {
+		t.Fatalf("모르는 원본 = %d개, %v; want CUSTOM", len(evs), err)
+	}
+	for i, ev := range evs {
+		_, started := ev.AGUI.(protocol.RunStarted)
+		_, custom := ev.AGUI.(protocol.Custom)
+		if !(custom && i == len(evs)-1 || started && i < len(evs)-1) || ev.Hint != nil {
+			t.Errorf("모르는 원본 → #%d %T(힌트 %v); want [RUN_STARTED] CUSTOM", i, ev.AGUI, ev.Hint)
+		}
+	}
+	return envs
+}
+
+func (s Suite[In]) run(t *testing.T, a agent.Adapter[In], inputs []In, fail string) []protocol.Envelope {
 	t.Helper()
 	rec := &recorder[In]{a: a}
-	run := agent.NewRun[In](rec, m)
+	run := agent.NewRun[In](rec, s.Meta)
 	var envs []protocol.Envelope
 	for i, in := range inputs {
 		out, err := run.Convert(in)
@@ -36,15 +78,6 @@ func Check[In any](t *testing.T, a agent.Adapter[In], m agent.Meta, inputs []In,
 		envs = append(envs, run.Fail(fail)...)
 	}
 	checkEvents(t, rec.evs)
-	// 계약 3: 끝난 뒤에는 아무것도 내지 않는다.
-	if len(inputs) > 0 {
-		if evs, err := a.Convert(inputs[0]); len(evs) > 0 || !errors.Is(err, agent.ErrRunClosed) {
-			t.Errorf("끝난 실행에 Convert = %d개, %v; want 0, ErrRunClosed", len(evs), err)
-		}
-	}
-	if evs := a.Fail("x"); evs != nil {
-		t.Errorf("끝난 실행에 Fail = %d개", len(evs))
-	}
 	CheckSchema(t, envs)
 	return envs
 }
@@ -67,7 +100,7 @@ func (r *recorder[In]) Fail(msg string) []agent.Event {
 	return evs
 }
 
-// checkEvents는 AG-UI 순서 규칙(계약 1·2)과 원본 상한(5)을 본다.
+// checkEvents는 AG-UI 순서 규칙(계약 1·2), 원본 상한(5), 힌트 위치(6)를 본다.
 func checkEvents(t *testing.T, evs []agent.Event) {
 	t.Helper()
 	open := map[string]bool{}
@@ -82,6 +115,10 @@ func checkEvents(t *testing.T, evs []agent.Event) {
 		}
 		if len(b.RawEvent) > protocol.MaxRaw {
 			t.Errorf("#%d rawEvent %d바이트 > MaxRaw", i, len(b.RawEvent))
+		}
+		_, custom := ev.AGUI.(protocol.Custom)
+		if ev.Hint != nil && !custom {
+			t.Errorf("#%d %T에 힌트: 힌트는 CUSTOM에만", i, ev.AGUI)
 		}
 		if closed {
 			t.Fatalf("#%d 실행 종료 뒤 %T", i, ev.AGUI)
@@ -116,7 +153,8 @@ func checkEvents(t *testing.T, evs []agent.Event) {
 			}
 			delete(open, "t:"+e.ToolCallID)
 		case protocol.Custom:
-			if len(e.Value) > protocol.MaxRaw {
+			// 사람 개입 요청(blocked 힌트)의 value는 상한 예외(protocol.MaxRaw 주석).
+			if blocking := ev.Hint != nil && ev.Hint.Kind != status.KindRelease; !blocking && len(e.Value) > protocol.MaxRaw {
 				t.Errorf("#%d CUSTOM value %d바이트 > MaxRaw", i, len(e.Value))
 			}
 		case protocol.RunFinished:
@@ -133,7 +171,7 @@ func checkEvents(t *testing.T, evs []agent.Event) {
 	}
 }
 
-// CheckSchema는 봉투마다 proto/schema(봉투·상태)와 AG-UI 1.0 스키마의 enum·const·required·허용 키를 대조한다.
+// CheckSchema는 봉투마다 proto/schema(봉투·상태)와 AG-UI 1.0 스키마 전체(중첩 필드의 type·enum·범위까지)를 대조한다.
 // 스키마가 단일 원천이므로 값 목록을 여기 다시 적지 않는다.
 func CheckSchema(t *testing.T, envs []protocol.Envelope) {
 	t.Helper()
@@ -147,18 +185,15 @@ func CheckSchema(t *testing.T, envs []protocol.Envelope) {
 }
 
 func schemaErrors(envs []protocol.Envelope) ([]string, error) {
-	envSchema, err := load("schema/envelope.schema.json")
-	if err != nil {
-		return nil, err
+	var vs [3]validator
+	for i, rel := range []string{"schema/envelope.schema.json", "schema/status.schema.json", "vendor/ag-ui/1.0/schema.json"} {
+		root, err := load(rel)
+		if err != nil {
+			return nil, err
+		}
+		vs[i] = validator{root}
 	}
-	stSchema, err := load("schema/status.schema.json")
-	if err != nil {
-		return nil, err
-	}
-	ag, err := load("vendor/ag-ui/1.0/schema.json")
-	if err != nil {
-		return nil, err
-	}
+	envV, stV, agV := vs[0], vs[1], vs[2]
 	var errs []string
 	for i, env := range envs {
 		b, err := json.Marshal(env)
@@ -170,13 +205,13 @@ func schemaErrors(envs []protocol.Envelope) ([]string, error) {
 			return nil, err
 		}
 		pre := fmt.Sprintf("#%d %s ", i, env.Ch)
-		for _, p := range validate(envSchema, envSchema, v, "") {
+		for _, p := range envV.validate(envV.root, v, "") {
 			errs = append(errs, pre+p)
 		}
 		body, _ := v["body"].(map[string]any) // ", ok"를 버리면 타입이 다를 때 nil
 		switch env.Ch {
 		case protocol.ChStatus:
-			for _, p := range validate(stSchema, stSchema, body, "body") {
+			for _, p := range stV.validate(stV.root, body, "body") {
 				errs = append(errs, pre+p)
 			}
 			r, _ := body["record"].(map[string]any)
@@ -184,7 +219,7 @@ func schemaErrors(envs []protocol.Envelope) ([]string, error) {
 				errs = append(errs, fmt.Sprintf("%smsg %d바이트 > %d", pre, len(msg), status.MaxMsg))
 			}
 		case protocol.ChAGUI:
-			for _, p := range validateAGUI(ag, body) {
+			for _, p := range agV.validateAGUI(body) {
 				errs = append(errs, pre+p)
 			}
 		}
@@ -207,100 +242,170 @@ func load(rel string) (node, error) {
 	return n, nil
 }
 
-func ref(root node, s node) node {
-	r, ok := s["$ref"].(string)
-	if !ok {
-		return s
-	}
-	d, _ := root["$defs"].(node)
-	n, _ := d[strings.TrimPrefix(r, "#/$defs/")].(node)
-	return n
+// validator는 JSON Schema 2020-12 중 proto 스키마들이 실제로 쓰는 키워드만 구현한다(표준 라이브러리만).
+// 구현하지 않은 키워드를 만나면 조용히 넘기지 않고 위반으로 보고한다: 스키마에 새 키워드가 생기면 여기서 드러난다.
+type validator struct{ root node }
+
+// annotations는 검사에 영향이 없는 설명용 키워드다. format·contentEncoding도 2020-12 기본값대로 주석으로만 본다.
+var annotations = map[string]bool{"$schema": true, "$id": true, "$anchor": true, "$defs": true, "title": true,
+	"description": true, "default": true, "format": true, "contentEncoding": true}
+
+var implemented = map[string]bool{"$ref": true, "allOf": true, "oneOf": true, "anyOf": true, "not": true, "type": true,
+	"const": true, "enum": true, "minLength": true, "maxLength": true, "pattern": true, "minimum": true, "maximum": true,
+	"required": true, "properties": true, "additionalProperties": true, "unevaluatedProperties": true,
+	"items": true, "minItems": true, "maxItems": true}
+
+func (v validator) validate(s node, x any, path string) []string {
+	errs, _ := v.check(s, x, path)
+	return errs
 }
 
-// validate는 Antee 스키마가 쓰는 JSON Schema 일부만 검사한다: $ref, type, const, enum, properties, required,
-// additionalProperties:false, items, maxItems, maxLength. 쓰지 않는 키워드가 생기면 여기 추가한다.
-func validate(root, s node, v any, path string) []string {
-	s = ref(root, s)
-	var errs []string
+// check는 x를 스키마 s로 검사한다. seen은 s($ref·allOf·일치한 oneOf/anyOf 포함)가 검사한 객체 키로,
+// unevaluatedProperties:false가 "어느 하위 스키마도 다루지 않은 키"를 찾는 데 쓴다.
+func (v validator) check(s node, x any, path string) (errs []string, seen map[string]bool) {
+	seen = map[string]bool{}
 	bad := func(f string, a ...any) { errs = append(errs, path+": "+fmt.Sprintf(f, a...)) }
-	if c, ok := s["const"]; ok && !reflect.DeepEqual(c, v) {
-		bad("%v != const %v", v, c)
+	sub := func(sch any, x any, path string) []string { // 하위 스키마 검사 + seen 합치기
+		e, sn := v.check(asNode(sch), x, path)
+		if len(e) == 0 {
+			for k := range sn {
+				seen[k] = true
+			}
+		}
+		return e
 	}
-	if e, ok := s["enum"].([]any); ok && !slices.ContainsFunc(e, func(x any) bool { return reflect.DeepEqual(x, v) }) {
-		bad("%v가 enum %v에 없음", v, e)
-	}
-	if ty, ok := s["type"]; ok && !typeOK(ty, v) {
-		bad("%v는 type %v 아님", v, ty)
-	}
-	if n, ok := s["maxLength"].(float64); ok {
-		if str, _ := v.(string); len([]rune(str)) > int(n) {
-			bad("길이 > %v", n)
+	for k := range s {
+		if !annotations[k] && !implemented[k] {
+			bad("검사기가 구현하지 않은 키워드 %q (agenttest에 추가할 것)", k)
 		}
 	}
-	switch x := v.(type) {
+	if r, ok := s["$ref"].(string); ok {
+		d, ok := asNode(v.root["$defs"])[strings.TrimPrefix(r, "#/$defs/")].(node)
+		if !ok || !strings.HasPrefix(r, "#/$defs/") {
+			bad("$ref %q를 풀 수 없음", r)
+		} else {
+			errs = append(errs, sub(d, x, path)...)
+		}
+	}
+	for _, part := range anyList(s["allOf"]) {
+		errs = append(errs, sub(part, x, path)...)
+	}
+	for _, kw := range []string{"oneOf", "anyOf"} {
+		alts, ok := s[kw].([]any)
+		if !ok {
+			continue
+		}
+		n := 0
+		for _, alt := range alts {
+			if len(sub(alt, x, path)) == 0 {
+				n++
+			}
+		}
+		if (kw == "oneOf" && n != 1) || n == 0 {
+			bad("%s 중 %d개 일치", kw, n)
+		}
+	}
+	if not, ok := s["not"]; ok {
+		if e, _ := v.check(asNode(not), x, path); len(e) == 0 {
+			bad("not 조건에 걸림: %v", x)
+		}
+	}
+	if c, ok := s["const"]; ok && !reflect.DeepEqual(c, x) {
+		bad("%v != const %v", x, c)
+	}
+	if e, ok := s["enum"].([]any); ok && !slices.ContainsFunc(e, func(y any) bool { return reflect.DeepEqual(y, x) }) {
+		bad("%v가 enum %v에 없음", x, e)
+	}
+	if ty, ok := s["type"]; ok && !typeOK(ty, x) {
+		bad("%v는 type %v 아님", x, ty)
+	}
+	switch x := x.(type) {
+	case string:
+		n := float64(utf8.RuneCountInString(x)) // JSON Schema 길이는 바이트가 아니라 글자 수
+		if m, ok := s["minLength"].(float64); ok && n < m {
+			bad("길이 %v < minLength %v", n, m)
+		}
+		if m, ok := s["maxLength"].(float64); ok && n > m {
+			bad("길이 %v > maxLength %v", n, m)
+		}
+		if p, ok := s["pattern"].(string); ok {
+			re, err := regexp.Compile(p)
+			if err != nil {
+				bad("pattern %q: %v", p, err)
+			} else if !re.MatchString(x) {
+				bad("%q가 pattern %q와 안 맞음", x, p)
+			}
+		}
+	case float64:
+		if m, ok := s["minimum"].(float64); ok && x < m {
+			bad("%v < minimum %v", x, m)
+		}
+		if m, ok := s["maximum"].(float64); ok && x > m {
+			bad("%v > maximum %v", x, m)
+		}
 	case map[string]any:
-		props, _ := s["properties"].(node)
 		for _, k := range anyStrings(s["required"]) {
 			if _, ok := x[k]; !ok {
 				bad("required %q 없음", k)
 			}
 		}
+		props := asNode(s["properties"])
+		ap, hasAP := s["additionalProperties"]
 		for k, val := range x {
-			ps, ok := props[k].(node)
-			if !ok {
-				if s["additionalProperties"] == false {
+			switch ps, ok := props[k]; {
+			case ok:
+				seen[k] = true
+				errs = append(errs, v.validate(asNode(ps), val, path+"."+k)...)
+			case !hasAP:
+			case ap == false:
+				bad("스키마에 없는 키 %q", k)
+			case ap == true:
+				seen[k] = true
+			default:
+				seen[k] = true
+				errs = append(errs, v.validate(asNode(ap), val, path+"."+k)...)
+			}
+		}
+		if up, ok := s["unevaluatedProperties"]; ok {
+			if up != false {
+				bad("unevaluatedProperties는 false만 구현함: %v", up)
+			}
+			for k := range x {
+				if !seen[k] {
 					bad("스키마에 없는 키 %q", k)
 				}
-				continue
 			}
-			errs = append(errs, validate(root, ps, val, path+"."+k)...)
 		}
 	case []any:
-		if n, ok := s["maxItems"].(float64); ok && len(x) > int(n) {
-			bad("항목 %d > %v", len(x), n)
+		if m, ok := s["minItems"].(float64); ok && float64(len(x)) < m {
+			bad("항목 %d < minItems %v", len(x), m)
 		}
-		if it, ok := s["items"].(node); ok {
+		if m, ok := s["maxItems"].(float64); ok && float64(len(x)) > m {
+			bad("항목 %d > maxItems %v", len(x), m)
+		}
+		if it, ok := s["items"]; ok {
 			for i, val := range x {
-				errs = append(errs, validate(root, it, val, fmt.Sprintf("%s[%d]", path, i))...)
+				errs = append(errs, v.validate(asNode(it), val, fmt.Sprintf("%s[%d]", path, i))...)
 			}
 		}
 	}
-	return errs
+	return errs, seen
 }
 
-// validateAGUI는 type이 EventType enum에 있는지, 해당 이벤트 정의($defs/Event의 oneOf 중 type const가 같은 것)의
-// required가 있는지, 정의(allOf로 합친 BaseEvent·Attributable 포함)에 없는 키가 없는지 본다.
-func validateAGUI(root node, body map[string]any) []string {
+// validateAGUI는 type이 EventType enum에 있는지 먼저 보고(읽기 쉬운 에러), $defs/Event의 oneOf 중 type const가 같은
+// 정의 하나로 이벤트 전체를 재귀 검사한다(allOf로 합친 BaseEvent·중첩 outcome·usage 등의 type·enum·범위·허용 키까지).
+func (v validator) validateAGUI(body map[string]any) []string {
 	ty, _ := body["type"].(string)
-	defs, _ := root["$defs"].(node)
-	et, _ := defs["EventType"].(node)
-	if errs := validate(root, et, ty, "type"); errs != nil {
+	defs := asNode(v.root["$defs"])
+	if errs := v.validate(asNode(defs["EventType"]), ty, "type"); errs != nil {
 		return errs
 	}
-	ev, _ := defs["Event"].(node)
-	for _, m := range anyList(ev["oneOf"]) {
-		d := ref(root, asNode(m))
-		if c, _ := asNode(asNode(d["properties"])["type"])["const"].(string); c != ty {
-			continue
+	for _, m := range anyList(asNode(defs["Event"])["oneOf"]) {
+		r, _ := asNode(m)["$ref"].(string)
+		d := asNode(defs[strings.TrimPrefix(r, "#/$defs/")])
+		if c, _ := asNode(asNode(d["properties"])["type"])["const"].(string); c == ty {
+			return v.validate(d, body, ty)
 		}
-		allowed := map[string]bool{}
-		for _, part := range append([]any{d}, anyList(d["allOf"])...) {
-			for k := range asNode(ref(root, asNode(part))["properties"]) {
-				allowed[k] = true
-			}
-		}
-		var errs []string
-		for _, k := range anyStrings(d["required"]) {
-			if _, ok := body[k]; !ok {
-				errs = append(errs, fmt.Sprintf("%s: required %q 없음", ty, k))
-			}
-		}
-		for k := range body {
-			if !allowed[k] {
-				errs = append(errs, fmt.Sprintf("%s: 스키마에 없는 키 %q", ty, k))
-			}
-		}
-		return errs
 	}
 	return []string{"Event oneOf에 " + ty + " 정의 없음"}
 }

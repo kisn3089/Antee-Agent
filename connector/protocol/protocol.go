@@ -64,6 +64,9 @@ type Event interface{ EventBase() Base } // Go 인터페이스는 implements 선
 
 // MaxRaw는 rawEvent·CUSTOM value에 싣는 에이전트 원본 하나의 상한(바이트)이다(PROTOCOL.md §3.3).
 // 앱·푸시 경로로 무제한 원본이 흘러가지 않게 한다.
+// 예외: 사람 개입 요청(상태 힌트 blocked를 붙인 CUSTOM, 예: Hermes approval.request·clarify.request)의 value는
+// 상한을 걸지 않는다. 앱 승인 시트가 명령 전체를 보여야 하기 때문이다(잘린 명령을 승인하게 하지 않음).
+// 그 크기는 어댑터 수신 단계에서 이미 묶여 있다(Hermes ReadSSE 이벤트 하나 4 MiB).
 const MaxRaw = 64 << 10 // 64 KiB (<<는 비트 시프트: 64×1024)
 
 // CapRaw는 MaxRaw를 넘는 원본을 {"truncated":true,"bytes":N}으로 바꾼다. 중간을 자르면 JSON이 깨지므로 통째로 바꾼다.

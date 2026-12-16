@@ -57,7 +57,7 @@ Claude Agent SDK ───┤▶ (AG-UI 네이티브)        │                
 | `body` | `ch=agui`면 AG-UI 이벤트, `ch=a2ui`면 A2UI v1.0 메시지를 **수정 없이** 그대로. 나머지는 각 채널 스키마 |
 | `id` | 앱→커넥터 프레임은 멱등 처리 키 |
 
-스키마 단일 원천(ADR-006): `proto/schema/`에 Antee 봉투·확장 스키마를 두고, AG-UI 1.0이 배포하는 JSON Schema를 `proto/vendor/ag-ui/`에 고정 버전으로 포함해 Go·Swift 타입을 함께 생성한다. 현재: `proto/schema/envelope.schema.json`·`status.schema.json`, `proto/vendor/ag-ui/1.0/schema.json`(출처·커밋은 같은 폴더 README). Go 타입(`connector/protocol`)은 아직 손으로 쓰고 테스트로 스키마와 필드 이름을 대조하며, 어댑터 계약 테스트(`agenttest`)가 내보내는 모든 봉투를 스키마 enum·required와 대조한다(생성은 Swift 쪽과 함께 도입).
+스키마 단일 원천(ADR-006): `proto/schema/`에 Antee 봉투·확장 스키마를 두고, AG-UI 1.0이 배포하는 JSON Schema를 `proto/vendor/ag-ui/`에 고정 버전으로 포함해 Go·Swift 타입을 함께 생성한다. 현재: `proto/schema/envelope.schema.json`·`status.schema.json`, `proto/vendor/ag-ui/1.0/schema.json`(출처·커밋은 같은 폴더 README). Go 타입(`connector/protocol`)은 아직 손으로 쓰고 테스트로 스키마와 필드 이름을 대조하며, 어댑터 계약 테스트(`agenttest`)가 내보내는 모든 봉투를 스키마 전체와 재귀 대조한다(표준 라이브러리로 쓴 JSON Schema 2020-12 부분 검사기: `$ref`·`allOf`·`oneOf`·`anyOf`·`not`·`type`·`const`·`enum`·`required`·`properties`·`additionalProperties`·`unevaluatedProperties:false`·`items`·`minItems`/`maxItems`·`minLength`/`maxLength`·`minimum`/`maximum`·`pattern`. `format`·`contentEncoding`은 주석으로만 보고 검사하지 않는다. 구현하지 않은 키워드가 스키마에 나오면 테스트가 실패한다). 생성은 Swift 쪽과 함께 도입.
 
 ## 3. AG-UI 채널 (`ch: "agui"`)
 
@@ -136,10 +136,11 @@ AG-UI 1.0은 안정화된 스펙과 JSON Schema를 제공한다. Antee가 쓰는
 어댑터는 바꿔 끼울 수 있게 계약 뒤에 둔다. 새 에이전트를 붙일 때는 계약을 구현하고 자기 `NewRun` 하나만 추가한다.
 
 - `agent.Adapter[In]`: 실행 하나의 원본(`In`)을 **AG-UI 이벤트만** 만든다(`Convert(In)`, 스트림 밖 실패는 `Fail(message)`). 봉투·상태 레코드는 만들지 않는다. 계약 조항(첫 이벤트, 열고 닫기, 끝난 뒤 `ErrRunClosed`, 원본을 버리지 않고 `CUSTOM`으로, 원본 상한, 시각은 주입된 시계)은 `agent.go` 주석.
-- AG-UI로 표현 못 하는 대기(실행 도중 승인·되묻기)는 이벤트에 `status.Hint{kind, msg, approvalId}`를 붙여 알린다.
+- AG-UI로 표현 못 하는 대기(실행 도중 승인·되묻기)는 **`CUSTOM` 이벤트에만** `status.Hint{kind, msg, approvalId}`를 붙여 알린다. kind는 `permission`·`question`(→ `blocked`) 또는 `status.KindRelease`(대기 해제 → `working`). 다른 이벤트에 붙은 힌트는 정규화가 무시한다(이벤트 의미가 우선). 승인 힌트는 승인 id와 사람이 볼 명령이 모두 있을 때만 낸다.
 - `agent.Run`이 봉투를 조립하고, 상태 레코드는 **`status.Normalize` 한 곳**에서 §4.5 표대로 만든다. 어댑터와 무관하다.
-- 계약 테스트 `agenttest.Check`: 모든 어댑터가 자기 캡처로 같은 스위트(순서 규칙 + `proto/schema`·AG-UI 스키마 enum·required 대조)를 돌린다.
-- 원본 상한: `rawEvent`·`CUSTOM value`는 64 KiB(`protocol.MaxRaw`). 넘으면 `{"truncated":true,"bytes":N}`로 바꾼다(중간을 자르면 JSON이 깨짐).
+- 계약 테스트 `agenttest.Suite.Check`: 모든 어댑터가 자기 캡처와 "모르는 원본" 견본(`Unknown(runID)`)을 넣어 같은 스위트를 돌린다. 순서 규칙, 끝난 뒤 `ErrRunClosed`, 모르는 원본 → `CUSTOM`, 다른 실행 원본 → 에러, 힌트는 `CUSTOM`에만, 원본 상한, `proto/schema`·AG-UI 스키마 재귀 대조.
+- 원본 상한: `rawEvent`·`CUSTOM value`는 64 KiB(`protocol.MaxRaw`). 넘으면 `{"truncated":true,"bytes":N}`로 바꾼다(중간을 자르면 JSON이 깨짐). **예외: 사람 개입 요청(`blocked` 힌트를 붙인 `CUSTOM`, 예: `hermes.approval.request`·`hermes.clarify.request`)의 value는 상한을 걸지 않는다.** 앱 승인 시트가 명령 전체를 보여야 하기 때문이다(잘린 명령을 승인하게 하지 않음). 크기는 어댑터 수신 단계에서 이미 묶여 있다(Hermes SSE 이벤트 하나 4 MiB).
+- 종료 원본은 항상 실행을 닫는다: 부속 필드(`usage` 등)를 못 풀면 그 필드만 버리고 `RUN_FINISHED`를 낸다("못 옮기면 `CUSTOM`" 규칙의 예외).
 - 터미널 에이전트(OSC 7501)는 AG-UI를 만들지 않으므로 이 계약 밖이다(§5, 레코드를 그대로 씀).
 
 #### Hermes Runs API → AG-UI·상태 레코드 변환 (구현: `connector/adapters/hermes/agui.go`)
@@ -152,10 +153,10 @@ AG-UI 사실은 고정한 스키마 `proto/vendor/ag-ui/1.0/schema.json`과 스�
 | `message.delta` | 열린 메시지가 없으면 `TEXT_MESSAGE_START`(role assistant, messageId `<run_id>.m<n>`), 그다음 `TEXT_MESSAGE_CONTENT` | 변화 없음 |
 | `tool.started` | 열린 텍스트 메시지 `TEXT_MESSAGE_END` → `TOOL_CALL_START` {toolCallId=tool_call_id, toolCallName=tool}. tool·tool_call_id가 비었거나 이미 쓴 id면 `CUSTOM` | `working`, msg=도구 이름(preview는 명령일 수 있어 rawEvent에만) |
 | `tool.completed` | `TOOL_CALL_END`. 열려 있지 않은 id면 `CUSTOM` | 변화 없음 |
-| `approval.request` | `CUSTOM` name=`hermes.approval.request`, value=원본 | `blocked(permission)`, msg=`description`(걸린 위험 규칙)만, approvalId=prompt_id (§4.8) |
-| `clarify.request` | `CUSTOM` name=`hermes.clarify.request`, value=원본 | `blocked(question)`, msg=질문(끝의 `Reply "skip"…` 안내 제거) |
+| `approval.request` | `CUSTOM` name=`hermes.approval.request`, value=원본(상한 예외) | `blocked(permission)`, msg=`description`(걸린 위험 규칙)만, approvalId=prompt_id (§4.8). `prompt_id`나 `command`가 비었으면 변화 없음(CUSTOM만, value는 상한 적용) |
+| `clarify.request` | `CUSTOM` name=`hermes.clarify.request`, value=원본(상한 예외) | `blocked(question)`, msg=질문(끝의 `Reply "skip"…` 안내 제거). `prompt_id`가 비었으면 변화 없음 |
 | `approval.settled` / `clarify.settled` | `CUSTOM` name=`hermes.<이벤트>` | `working` |
-| `run.completed` | 열린 메시지·도구 호출 닫기 → `RUN_FINISHED` {usage: [{inputTokens, outputTokens, totalTokens}]} | `done` |
+| `run.completed` | 열린 메시지·도구 호출 닫기 → `RUN_FINISHED` {usage: [{inputTokens, outputTokens, totalTokens}]}. usage를 못 풀면 usage만 빼고 닫는다 | `done` |
 | `run.cancelled` | 열린 것 닫기 → `RUN_FINISHED` {outcome: {type: "cancelled"}} | `idle` |
 | 실패 (`GET /v1/runs/{id}` status `failed`) | `RUN_ERROR` {message=output} | `error`, msg=output |
 | 그 밖의 이벤트, 풀 수 없는 아는 이벤트 | `CUSTOM` name=`hermes.<이벤트>`, value=원본 | 변화 없음 |

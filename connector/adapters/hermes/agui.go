@@ -117,21 +117,23 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 
 	case EventApprovalRequest:
 		var d ApprovalRequest
-		if e.Decode(&d) != nil {
-			return false // 승인 요청을 못 풀면 blocked를 만들 수 없다 → CUSTOM. Hermes는 300초 뒤 시간 초과로 정리한다(실행되지 않음).
+		// 못 풀거나, 승인 id나 사람이 볼 명령이 없으면 blocked를 만들지 않는다 → CUSTOM만(계약 6).
+		// Hermes는 300초 뒤 시간 초과로 정리한다(실행되지 않음).
+		if e.Decode(&d) != nil || d.PromptID == "" || d.Command == "" {
+			return false
 		}
 		// 상태 msg(=푸시·잠금 화면·워치, §4.8)에는 걸린 위험 규칙만. 명령 원문은 CUSTOM 원본으로 앱 승인 시트에만 간다.
 		c.custom(ms, e, &status.Hint{Kind: protocol.KindPermission, Msg: d.Description, ApprovalID: d.PromptID})
 
 	case EventClarifyRequest:
 		var d ClarifyRequest
-		if e.Decode(&d) != nil {
+		if e.Decode(&d) != nil || d.PromptID == "" {
 			return false
 		}
 		c.custom(ms, e, &status.Hint{Kind: protocol.KindQuestion, Msg: strings.TrimSuffix(d.Question, clarifySuffix)})
 
 	case EventApprovalSettled, EventClarifySettled:
-		c.custom(ms, e, &status.Hint{}) // 대기 해제 → working
+		c.custom(ms, e, &status.Hint{Kind: status.KindRelease})
 
 	case EventRunCompleted:
 		var d struct {
@@ -142,8 +144,11 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 			} `json:"usage"`
 		}
 		raw, err := withoutKey(e.Raw, "output") // output은 message.delta를 이어 붙인 것과 같아(중복·무제한) 원본에서 뺀다
-		if err != nil || e.Decode(&d) != nil {
-			return false
+		if err != nil {
+			raw = e.Raw
+		}
+		if e.Decode(&d) != nil {
+			d.Usage = nil // 종료 이벤트는 usage를 못 풀어도 실행을 닫는다(계약 4 예외). 원본은 rawEvent에 남는다.
 		}
 		c.closeAll(ms)
 		fin := protocol.RunFinished{Type: protocol.TypeRunFinished, ThreadID: c.threadID, RunID: c.runID, Base: protocol.Base{Timestamp: ms, RawEvent: protocol.CapRaw(raw)}}
@@ -201,7 +206,11 @@ func (c *Converter) closeAll(ms int64) {
 }
 
 func (c *Converter) custom(ms int64, e RunEvent, h *status.Hint) {
-	c.emit(protocol.Custom{Type: protocol.TypeCustom, Name: "hermes." + e.Event, Value: protocol.CapRaw(e.Raw), Base: protocol.Base{Timestamp: ms}}, h)
+	v := protocol.CapRaw(e.Raw)
+	if h != nil && h.Kind != status.KindRelease {
+		v = e.Raw // 사람 개입 요청은 상한 예외: 앱 승인 시트가 명령 전체를 보여야 한다(protocol.MaxRaw 주석)
+	}
+	c.emit(protocol.Custom{Type: protocol.TypeCustom, Name: "hermes." + e.Event, Value: v, Base: protocol.Base{Timestamp: ms}}, h)
 }
 
 func (c *Converter) emit(ev protocol.Event, h *status.Hint) {

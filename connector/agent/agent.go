@@ -23,15 +23,18 @@ var ErrRunClosed = errors.New("agent: 이미 끝난 실행")
 
 // Adapter는 에이전트 실행 하나의 원본을 AG-UI 1.0 이벤트로 옮기는 계약이다. 실행마다 하나 만든다.
 // In은 에이전트 원본 한 덩어리의 타입이다(Hermes RunEvent, Chat Completions chunk …). [In any]는 TS의 <In>과 같은 제네릭.
-// 구현: hermes.Converter. 계약 테스트: agenttest.Check (모든 구현이 같은 스위트를 돌린다).
+// 구현: hermes.Converter. 계약 테스트: agenttest.Suite.Check (모든 구현이 같은 스위트를 돌린다).
 //
 // 계약:
 //  1. 첫 이벤트는 RUN_STARTED 또는 RUN_ERROR. 모든 이벤트의 Timestamp(epoch ms)를 채운다(원본에 없으면 주입된 시계).
 //  2. 연 TEXT_MESSAGE·TOOL_CALL은 RUN_FINISHED 전에 닫는다. END는 열린 것만 닫는다.
 //  3. 끝난 뒤 Convert는 (nil, ErrRunClosed), Fail은 nil.
 //  4. 원본을 버리지 않는다: 모르거나 풀 수 없거나 AG-UI로 옮길 수 없는 원본은 CUSTOM(value=원본)으로 넘기고 에러를 내지 않는다.
-//  5. 원본은 protocol.CapRaw로 상한을 건다. 다른 실행의 원본이면 에러.
-//  6. AG-UI로 표현 못 하는 대기(실행 도중 승인·되묻기)는 Hint로 알린다. Hint.Msg에는 명령 원문 같은 상세를 넣지 않는다.
+//     예외: 종료 원본(완료·취소)은 부속 필드(usage 등)를 못 풀어도 그 필드만 버리고 실행을 닫는다(CUSTOM이면 실행이 영영 안 닫힘).
+//  5. 원본은 protocol.CapRaw로 상한을 건다(사람 개입 요청 원본은 예외, protocol.MaxRaw 주석). 다른 실행의 원본이면 에러.
+//  6. AG-UI로 표현 못 하는 대기(실행 도중 승인·되묻기)는 CUSTOM 이벤트에만 Hint를 붙여 알린다(다른 이벤트에는 붙이지 않음).
+//     대기 해제는 Kind=status.KindRelease. Hint.Msg에는 명령 원문 같은 상세를 넣지 않는다.
+//     승인 요청은 승인 id와 사람이 볼 명령이 둘 다 있을 때만 힌트를 낸다(없으면 CUSTOM만 → 보이지 않는 명령을 승인하는 일이 없다).
 type Adapter[In any] interface {
 	Convert(in In) ([]Event, error)
 	// Fail은 실패를 스트림 밖(실행 상태 조회 등)에서 알았을 때 부른다 → RUN_ERROR.

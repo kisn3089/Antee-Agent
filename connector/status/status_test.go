@@ -33,7 +33,8 @@ func TestNormalizeTable(t *testing.T) {
 		{"힌트 permission → blocked(permission)", protocol.Custom{}, &Hint{Kind: protocol.KindPermission, Msg: "delete in root path", ApprovalID: "p1"},
 			&protocol.StatusRecord{State: "blocked", Kind: "permission", Msg: "delete in root path", ApprovalID: "p1"}},
 		{"힌트 question → blocked(question)", protocol.Custom{}, &Hint{Kind: protocol.KindQuestion, Msg: "어느 파일?"}, &protocol.StatusRecord{State: "blocked", Kind: "question", Msg: "어느 파일?"}},
-		{"힌트 대기 해제 → working", protocol.Custom{}, &Hint{}, &protocol.StatusRecord{State: "working"}},
+		{"힌트 대기 해제 → working", protocol.Custom{}, &Hint{Kind: KindRelease}, &protocol.StatusRecord{State: "working"}},
+		{"CUSTOM 아닌 이벤트의 힌트는 무시(RUN_FINISHED → done)", protocol.RunFinished{}, &Hint{Kind: protocol.KindPermission}, &protocol.StatusRecord{State: "done"}},
 	}
 	for _, c := range cases {
 		got, ok := Normalize(c.ev, c.hint)
