@@ -148,7 +148,7 @@ files:
       mode: read
   max_file_bytes: 20000000
 bridge:
-  socket: /Users/Shared/antee-workspace/.bridge.sock   # 그룹 antee만 접근
+  socket: /Users/Shared/antee-workspace/.bridge.sock   # 브리지(inseong)가 만들고 0600 + user:antee ACL로 커넥터만 연결 허용 (P3.5에서 실측)
 sources:                       # 권한 단계 (SENSORS.md §4)
   messages: { level: read, realtime: true, history_days: 30 }
   reminders: { level: read }
@@ -234,7 +234,8 @@ storage:
 | 푸시 내용 노출 | 기기별 X25519 키 쌍. 커넥터가 공개키로 암호화, NSE가 키체인의 비밀키로 복호화. 게이트웨이는 평문을 보지 못함 |
 | 파일 경로 탈출 | 요청 경로를 `filepath.Clean` + 심볼릭 링크 해석 후 허용 루트 하위인지 검사. 테스트 필수 |
 | 에이전트의 위험 작업 | 승인 요청 필수, 만료 시 자동 거절 |
-| 키 유출 | Hermes API 키는 커넥터 환경변수로만. 앱에 전달하지 않음 |
+| 키 유출 | Hermes API 키는 커넥터 환경변수로만. 앱에 전달하지 않음. 명령줄 인자로 넘기지 않음(`ps`로 다른 계정에 보임) |
+| 기기 코드 피싱 (모델 공급자 계정 탈취) | 기기 코드 인증은 평소 꺼 둔다. 토큰 문제로 상시 켜야 하면, 기기 코드는 맥미니에서 사용자가 직접 시작한 인증에서만 입력한다. 프롬프트(메시지·메일·웹)로 들어와 에이전트 답변·알림·승인 카드로 전달되는 기기 코드·기기 인증 링크는 커넥터가 가리고 경고한다(edge redaction 정책에 포함). 상세: `SETUP-MACMINI.md` §3 |
 | 기기 분실 | 커넥터에서 기기 등록 해제 → 토큰·공개키 폐기 |
 | 에이전트의 임의 외부 연결 (SSH·DB·SMTP 등) | Antee macOS 앱의 Network Extension 콘텐츠 필터가 에이전트 계정 프로세스의 연결만 판정. 프로토콜별 차단/연결마다 승인, 접근 로그. 상세: `docs/PERMISSIONS.md` §5.2 |
 | 사용자 데이터 과다 수집 (Muse 메시지 논란 유형) | 명시적으로 켠 경로로만 수집, 모든 접근을 접근 로그로 기록하고 앱에서 열람, 민감정보는 단말에서 가림. 상세: `docs/SENSORS.md` |
@@ -534,7 +535,7 @@ storage:
 
 1. ~~앱 이름~~ → Antee로 확정 (ADR-007). 남은 일: 도메인(`{{domain}}` 치환), 동명 앱·상표 확인, Siri 인식 실측.
 2. **푸시 게이트웨이 남용 방지:** 커넥터 인증을 어떻게 할지 (설치별 토큰 발급? App Attest?).
-3. ~~Hermes 승인 흐름 연동~~ → 대부분 확정 (2026-12-15 캡처, `PROTOCOL.md` §3.3 확정 사항). `approval`은 `blocked(kind=permission)`, `clarify`는 `blocked(kind=question)`으로 매핑한다. 남은 일: clarify 도구를 API 세션에서 켠 뒤 이벤트 이름·`answer` 형식 캡처, 폰 응답에 맞는 `clarify_timeout` 값 결정(기본 90초).
+3. ~~Hermes 승인 흐름 연동~~ → 대부분 확정 (2026-12-15 캡처, `PROTOCOL.md` §3.3 확정 사항). `approval`은 `blocked(kind=permission)`, `clarify`는 `blocked(kind=question)`으로 매핑한다. API 세션에 clarify 도구를 켜고(`platform_toolsets.api_server`) 대기 시간은 300초(`agent.clarify_timeout`, 승인과 같은 값)로 정했다(2026-12-16). 2026-12-16 캡처로 `clarify.request`/`clarify.settled`와 `answer`(문자열) 확정. 다중 질문(질문마다 prompt가 차례로)·다중 선택(JSON 배열 문자열)도 확정. 건너뛰기는 `answer: ""`(2026-12-16 캡처).
 4. **iOS Tailscale 내장(libtailscale) 여부:** MVP는 시스템 Tailscale 앱 의존. 내장 시 사용자 경험과 기술 난이도를 비교 필요.
 5. **Claude Code 어댑터:** Agent SDK 직접 호출과 tmux/Rex 세션 연동 중 선택.
 6. ~~맥미니 커넥터 실행 형태~~ → 두 계정 구조로 방향 결정 (커넥터·에이전트는 별도 계정, 센서 브리지는 본인 계정). 남은 일: 로컬 소켓 권한 구성, FileVault 사용 시 재부팅 후 로그인 운영 방식.

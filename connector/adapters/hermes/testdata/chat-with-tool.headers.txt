@@ -1,0 +1,9 @@
+HTTP/1.1 200 OK
+Content-Type: text/event-stream
+Cache-Control: no-cache
+X-Accel-Buffering: no
+X-Hermes-Session-Id: fixture-chat-with-tool
+Transfer-Encoding: chunked
+Date: Tue, 15 Dec 2026 04:59:40 GMT
+Server: Python/3.14 aiohttp/3.14.5
+

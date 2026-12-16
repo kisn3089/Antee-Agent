@@ -29,37 +29,29 @@ xcode-select --install
 
 ```bash
 # 1) 표준(관리자 아님) 사용자 생성 — 비밀번호는 프롬프트로 입력
-sudo sysadminctl -addUser antee-agent -fullName "Antee Agent" -password -
+sudo sysadminctl -addUser antee -fullName "Antee Agent" -password -
 
-# 2) 공유 그룹 생성 후 두 계정 추가
-sudo dseditgroup -o create antee
-sudo dseditgroup -o edit -a inseong -t user antee
-sudo dseditgroup -o edit -a antee-agent -t user antee
+# 2) 공유 작업 폴더 생성 (본인 계정 소유)
+#    별도 그룹은 만들지 않는다. 사용자 이름이 antee라 같은 이름의 그룹을 만들면 헷갈린다.
+mkdir -p /Users/Shared/antee-workspace/scratch
 
-# 3) 공유 작업 폴더 생성
-sudo mkdir -p /Users/Shared/antee-workspace/{inbox,outbox,scratch}
-sudo chown -R antee-agent:antee /Users/Shared/antee-workspace
-sudo chmod -R 2770 /Users/Shared/antee-workspace
-
-# 4) 새로 생기는 파일도 그룹이 읽고 쓰도록 상속 ACL 추가
-sudo chmod -R +a "group:antee allow list,add_file,search,add_subdirectory,delete_child,readattr,writeattr,readextattr,writeextattr,readsecurity,read,write,append,delete,file_inherit,directory_inherit" /Users/Shared/antee-workspace
+# 3) antee 계정에 쓰기 권한을 상속 ACL로 준다 (새로 생기는 하위 폴더·파일에도 적용)
+sudo chmod +a "user:antee allow list,add_file,search,add_subdirectory,delete_child,readattr,writeattr,readextattr,writeextattr,readsecurity,file_inherit,directory_inherit" /Users/Shared/antee-workspace
 ```
 
 **확인:**
 
 ```bash
-dseditgroup -o checkmember -m inseong antee      # "yes inseong is a member of antee"
-dseditgroup -o checkmember -m antee-agent antee
-ls -le /Users/Shared/antee-workspace             # ACL 항목이 보여야 함
+ls -led /Users/Shared/antee-workspace    # "0: user:antee allow ..." 항목이 보여야 함
 ```
 
-- 그룹 변경은 **새로 연 터미널**부터 반영된다.
-- `antee-agent`로 GUI 로그인할 필요는 없다. 터미널에서 `sudo -iu antee-agent`로 전환해 쓴다.
+- 파일 읽기·쓰기 권한이 빠진 것처럼 보이지만 macOS ACL은 디렉터리와 파일 권한이 같은 비트다. 하위 파일로 상속되면 `list`→`read`, `add_file`→`write`, `search`→`execute`, `add_subdirectory`→`append`로 보인다. 파일에서 `ls -le`로 `user:antee inherited allow read,write,execute,append,...`가 보이면 정상이다.
+- `antee`로 GUI 로그인할 필요는 없다. 터미널에서 `sudo -iu antee`로 전환해 쓴다.
 
 ## 2. Hermes 설치 (에이전트 계정)
 
 ```bash
-sudo -iu antee-agent          # 에이전트 계정 셸로 전환
+sudo -iu antee          # 에이전트 계정 셸로 전환
 cd ~
 
 # CLI만 설치 (Hermes Desktop 앱은 설치하지 않음)
@@ -71,6 +63,17 @@ hermes doctor
 
 - 설정은 `~/.hermes/` 아래에 생긴다. 비밀값은 `~/.hermes/.env`, 일반 설정은 `~/.hermes/config.yaml`.
 
+**PATH 초기화 (설치 직후, 에이전트 계정에서):** 본인 계정 터미널에서 `sudo -iu antee`로 들어가면 본인 계정의 PATH(`/Users/inseong/.nvm/...` 등)가 그대로 따라온다. 그 셸에서 게이트웨이나 에이전트를 띄우면 에이전트도 그 경로를 쓴다. `~/.zprofile` 맨 위에서 PATH를 고정한다.
+
+```bash
+{ echo '# antee: PATH 초기화 — sudo로 들어와도 호출한 계정(inseong)의 PATH를 쓰지 않음'
+  echo 'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"'
+  cat ~/.zprofile; } > ~/.zprofile.new && mv ~/.zprofile.new ~/.zprofile
+zsh -lic 'print -l ${(s/:/)PATH}' | grep inseong   # 아무것도 안 나와야 함
+```
+
+- node·codex 등 도구는 Homebrew(`/opt/homebrew`)로 설치한다. 본인 계정의 nvm 같은 홈 폴더 경로에 의존하지 않는다.
+
 ## 3. 모델 공급자 연결
 
 ```bash
@@ -80,6 +83,11 @@ hermes model
 
 - **ChatGPT Plus 구독으로 시작한다.** Hermes 문서 기준, Anthropic 구독 OAuth 연결은 Max 플랜 + 추가 사용 크레딧이 필요하다. Claude Pro로는 쓸 수 없고, Claude를 쓰려면 API 키(종량제)가 필요하다.
 - Hermes는 컨텍스트 64K 이상 모델이 필요하다.
+- **인증이 끝나면 ChatGPT 웹 설정 → 보안에서 기기 코드 인증을 다시 끈다.** 이미 받은 OAuth 토큰은 계속 동작한다(2026-12-15 확인. 장기 갱신 여부는 미확인).
+  - 이유(기기 코드 피싱): 기기 코드 로그인은 "이 코드를 입력하세요" 한 번으로 다른 기기에 계정 권한을 준다. 공격자가 자기 쪽에서 로그인을 시작해 받은 코드를 사용자가 입력하게 만들면, 비밀번호·2단계 인증 없이 공격자 기기가 로그인된다.
+  - **토큰이 자주 끊겨 재인증이 잦으면 기기 코드 인증을 상시 켜 둘 수 있다.** 이때는 아래를 지킨다.
+    - 기기 코드는 맥미니에서 **사용자가 직접 시작한 인증**(`hermes model`)에서 나온 것만 입력한다.
+    - **프롬프트로 들어오는 기기 코드는 막는다.** 에이전트는 메시지·메일·웹페이지를 읽으므로, 외부 텍스트가 "이 코드를 입력하세요"라는 지시를 에이전트 답변·알림·승인 카드에 실어 사용자에게 보낼 수 있다(프롬프트 인젝션). 커넥터는 에이전트 출력에서 기기 코드 형식과 기기 인증 페이지 링크를 가리고 경고한다(`DESIGN.md` §7 위협 표).
 
 **대화 확인:**
 
@@ -96,7 +104,20 @@ hermes --tui
 hermes config --help
 ```
 
-- 에이전트 계정은 본인 계정의 홈 폴더(`/Users/inseong`)를 읽을 수 없다. `ls /Users/inseong/Documents`가 거부되는지 확인한다.
+```bash
+# 위험 명령 승인을 항상 사람에게 묻는다 (에이전트 계정에서)
+hermes config set approvals.mode manual
+```
+
+- **승인 모드는 `manual`로 둔다.** 기본값 `smart`는 `rm -rf`를 자동 승인했다(2026-12-15 확인). `manual`이어야 Runs API에 `approval.request`가 온다.
+
+```bash
+# 본인 계정 홈 폴더를 다른 계정이 못 읽게 (본인 계정에서, sudo 불필요)
+chmod 700 /Users/inseong
+sudo -u antee ls /Users/inseong     # Permission denied 여야 함
+```
+
+- 에이전트 계정은 본인 계정의 홈 폴더(`/Users/inseong`)를 읽을 수 없어야 한다. macOS 기본 홈 권한(755)은 다른 계정에 목록을 보여 주므로 위처럼 700으로 바꾼다.
 - 추가 격리(선택): Hermes 문서는 터미널 도구를 Docker 안에서 실행하는 방식을 권장한다. 맥미니에 이미 Docker가 있으므로 나중에 `hermes config set terminal.backend docker`로 켤 수 있다. 에이전트 계정의 Docker 사용 권한 설정이 필요하므로 이번에는 보류한다.
 
 ## 5. API 서버 켜기
@@ -115,40 +136,104 @@ hermes gateway
 ```
 
 - `API_SERVER_HOST`는 **바꾸지 않는다**(기본 127.0.0.1). 이 API는 터미널 명령을 포함한 Hermes의 모든 도구에 접근할 수 있으므로 외부에 열면 안 된다. 외부 접근은 나중에 커넥터(tsnet)가 맡는다.
-- 상시 실행은 지금은 tmux나 Rex 세션으로 충분하다. launchd 등록은 P0 이후.
+
+**상시 실행 (LaunchDaemon, 본인 계정에서 sudo):** 부팅하면 로그인 없이 `antee` 계정으로 게이트웨이를 띄우고, 죽으면 다시 띄운다. PATH는 plist에서 고정하므로 본인 계정 경로가 섞이지 않는다.
+
+```bash
+sudo tee /Library/LaunchDaemons/com.antee.hermes-gateway.plist >/dev/null <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.antee.hermes-gateway</string>
+  <key>UserName</key><string>antee</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/antee/.local/bin/hermes</string>
+    <string>gateway</string>
+  </array>
+  <key>WorkingDirectory</key><string>/Users/Shared/antee-workspace</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key><string>/Users/antee</string>
+    <key>PATH</key><string>/opt/homebrew/bin:/opt/homebrew/sbin:/Users/antee/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/Users/antee/.hermes/logs/launchd.out.log</string>
+  <key>StandardErrorPath</key><string>/Users/antee/.hermes/logs/launchd.err.log</string>
+</dict>
+</plist>
+PLIST
+sudo launchctl bootstrap system /Library/LaunchDaemons/com.antee.hermes-gateway.plist
+```
+
+| 하려는 일 | 명령 (본인 계정) |
+|---|---|
+| 상태 | `curl -s localhost:8642/health` 또는 `sudo launchctl print system/com.antee.hermes-gateway` |
+| 재시작 (설정 변경 후) | `sudo launchctl kickstart -k system/com.antee.hermes-gateway` |
+| 중지 (등록 해제) | `sudo launchctl bootout system/com.antee.hermes-gateway` |
+| 로그 | `sudo tail -f /Users/antee/.hermes/logs/launchd.err.log` |
+
+- 터미널에서 직접 `hermes gateway`를 띄워 시험할 때는 데몬을 먼저 중지한다(포트 8642 충돌).
+
+**5-1. API 세션에서 되묻기(clarify) 켜기 (에이전트 계정에서):** API 서버의 기본 툴셋 `hermes-api-server`는 clarify 도구를 뺀다. 켜야 실행 중 질문이 `clarify.request`로 오고 앱에서 답할 수 있다. 대기 시간은 승인과 같은 300초로 늘린다(기본 90초는 폰 푸시로 답하기에 짧다).
+
+```bash
+hermes tools enable clarify --platform api_server
+hermes config set agent.clarify_timeout 300
+hermes tools list --platform api_server | grep clarify   # ✓ enabled
+# 이어서 본인 계정에서 게이트웨이 재시작: sudo launchctl kickstart -k system/com.antee.hermes-gateway
+```
+
+**5-2. 구축 단계 도구 줄이기 (에이전트 계정에서):** 켜진 도구 설명이 요청마다 입력 토큰으로 나간다. 2026-12-16 측정: 한 단어 답변 run 1회 입력 토큰이 도구 16종일 때 14,490 → 3종일 때 4,238(약 71% 감소). 구축 단계에는 `terminal`·`file`·`clarify`만 남긴다. `memory`를 끄면 세션을 넘어 기억이 남지 않아 테스트 결과가 이전 실행에 영향받지 않는다.
+
+```bash
+for t in browser code_execution connections cronjob delegation image_gen memory mobile_device session_search skills todo vision web; do
+  hermes tools disable "$t" --platform api_server
+done
+# 다시 켜기: hermes tools enable <이름> --platform api_server  → 게이트웨이 재시작
+```
 
 ## 6. 응답 캡처 (가장 중요)
 
 다른 터미널에서 에이전트 계정으로 전환해 실행한다.
 
 ```bash
-sudo -iu antee-agent
-KEY=$(grep '^API_SERVER_KEY=' ~/.hermes/.env | cut -d= -f2)
+sudo -iu antee
+# 키는 명령줄 인자로 넘기지 않는다(ps로 다른 계정에 보임) → 600 권한 헤더 파일로 넘긴다
+H=$(mktemp) && chmod 600 "$H"
+trap 'rm -f "$H"' EXIT INT TERM   # Ctrl-C·오류·셸 종료 때도 키 파일을 지운다
+printf 'Authorization: Bearer %s\n' "$(grep '^API_SERVER_KEY=' ~/.hermes/.env | cut -d= -f2-)" > "$H"
 CAP=/Users/Shared/antee-workspace/scratch/hermes-capture
 mkdir -p $CAP && cd $CAP
 
 # 6-1. 상태 확인
 curl -s http://127.0.0.1:8642/health | tee health.json
-curl -s -H "Authorization: Bearer $KEY" http://127.0.0.1:8642/v1/capabilities | tee capabilities.json
-curl -s -H "Authorization: Bearer $KEY" http://127.0.0.1:8642/v1/models | tee models.json
+curl -s -H @"$H" http://127.0.0.1:8642/v1/capabilities | tee capabilities.json
+curl -s -H @"$H" http://127.0.0.1:8642/v1/models | tee models.json
 
 # 6-2. 도구 없는 짧은 대화 (스트리밍)
 curl -sN http://127.0.0.1:8642/v1/chat/completions \
-  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -H @"$H" -H "Content-Type: application/json" \
   -d '{"model":"hermes-agent","stream":true,"messages":[{"role":"user","content":"안녕, 한 문장으로 자기소개 해줘"}]}' \
   | tee chat-plain.sse
 
 # 6-3. 도구를 쓰는 대화 (hermes.tool.progress 이벤트 확인용)
 curl -sN http://127.0.0.1:8642/v1/chat/completions \
-  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -H @"$H" -H "Content-Type: application/json" \
   -d '{"model":"hermes-agent","stream":true,"messages":[{"role":"user","content":"현재 폴더의 파일 목록을 보여주고 오늘 날짜를 알려줘"}]}' \
   | tee chat-tool.sse
+
+rm -f "$H"   # 끝나면 헤더 파일 삭제
 ```
 
 **6-4. Runs API 캡처 (승인·질문 흐름 확인용)**
 - 캡처는 스크립트로 한다: `sudo -iu antee bash /Users/Shared/antee-workspace/capture-hermes.sh [시나리오...]` → `fixtures/<날짜>-<시각>/`
 - 시나리오: `status` `chat` `run` `approval`(once/deny + 잘못된 본문) `clarify`(텍스트 되묻기 → 후속 run) `clarifytool`(clarify 도구 → `/clarify`) `stop` `session`(같은/다른 session_id) `responses`(previous_response_id·conversation·스트림)
 - 실행마다 session_id에 시각을 붙여 분리한다. 같은 값을 쓰면 이전 대화가 이어지기 때문이다.
+- **캡처는 작은 모델로 돌린다**(기본 `gpt-6-luna`, run 본문 `model`로 지정). 바꾸려면 `HERMES_TEST_MODEL=<모델>`. 각 결과 폴더의 `_model.txt`에 쓴 모델이 남는다.
+- API 키는 curl에 `-H @파일`(600 권한 임시 파일)로 넘긴다. 명령줄 인자로 넘기면 `ps`로 다른 계정에서 보인다.
 - 승인 모드는 `~/.hermes/config.yaml`의 `approvals: mode: manual`. 기본값 `smart`는 `rm -rf`를 자동 승인했다.
 - 확정된 형식은 `PROTOCOL.md` §3.3 확정 사항에 정리했다.
 
@@ -166,12 +251,14 @@ curl -sN http://127.0.0.1:8642/v1/chat/completions \
 
 ## 8. 완료 체크리스트
 
-- [ ] `antee-agent` 계정, `antee` 그룹, 공유 작업 폴더 + ACL
+- [ ] `antee` 계정, 공유 작업 폴더 + `user:antee` ACL
 - [ ] 에이전트 계정에서 본인 홈 폴더 접근이 거부됨
 - [ ] `hermes --tui`에서 ChatGPT 구독 모델로 도구 사용 대화 성공
-- [ ] `hermes gateway`가 127.0.0.1:8642에서 대기
+- [ ] `hermes gateway`가 127.0.0.1:8642에서 대기 (LaunchDaemon `com.antee.hermes-gateway`)
+- [ ] antee 셸 PATH에 `/Users/inseong` 경로 없음, `approvals.mode: manual`, clarify 켜짐(300초)
+- [ ] 기기 코드 인증 다시 끔
 - [x] 캡처: status, chat, run, approval, clarify(텍스트), stop, session, responses (2026-12-15)
-- [ ] 캡처: clarifytool — API 세션에서 clarify 도구를 켠 뒤
+- [x] 캡처: clarifytool — clarify 도구 켠 뒤 (2026-12-16)
 - [ ] (선택) 메시지·문자 전달·Mail·Antee 단축어 폴더
 
 다음 단계: Apple Developer 가입 없이 진행 가능한 P0 — 커넥터(Go) 뼈대에서 위 캡처를 재생하는 목 서버부터 만든다.

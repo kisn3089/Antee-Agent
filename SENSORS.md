@@ -75,7 +75,7 @@ Muse는 iOS에서 메시지를 직접 읽을 수 없어서 Mac 앱을 통해 메
 
 ### 3.2 공유 작업 폴더
 
-- 경로: `/Users/Shared/antee-workspace`. 전용 그룹(`antee`)에 본인 계정과 에이전트 계정을 넣고 그룹 읽기·쓰기 권한을 준다.
+- 경로: `/Users/Shared/antee-workspace`. 본인 계정 소유 폴더에 에이전트 계정(`antee`)의 쓰기 권한을 상속 ACL(`user:antee`)로 준다. 별도 그룹은 두지 않는다.
 - 하위 구조 예:
   - `inbox/` — 사용자나 브리지가 에이전트에게 넘긴 파일
   - `outbox/` — 에이전트가 만든 결과물 (앱의 파일 뷰어 기본 위치)

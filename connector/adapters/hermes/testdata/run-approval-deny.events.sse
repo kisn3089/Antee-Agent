@@ -1,0 +1,94 @@
+: open
+
+id: 0
+data: {"event": "tool.started", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317516.121519, "tool": "terminal", "preview": "rm -rf /Users/Shared/antee-workspace/scratch/fixture-trash-deny", "tool_call_id": "call_byJ20utPEwpSkjQ7Jn1vGzG2", "seq": 0}
+
+id: 1
+data: {"event": "approval.request", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317516.1872158, "kind": "approval", "prompt_id": "527aeb4ac2354b2794f3846debbba692", "execution_generation": 1, "command": "rm -rf /Users/Shared/antee-workspace/scratch/fixture-trash-deny", "description": "delete in root path", "choices": ["once", "deny", "session", "always"], "seq": 1}
+
+id: 2
+data: {"event": "approval.settled", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317518.127189, "prompt_id": "527aeb4ac2354b2794f3846debbba692", "execution_generation": 1, "seq": 2}
+
+id: 3
+data: {"event": "tool.completed", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317518.137504, "tool": "terminal", "duration": 0, "error": true, "tool_call_id": "call_byJ20utPEwpSkjQ7Jn1vGzG2", "preview": "", "seq": 3}
+
+id: 4
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.300006, "delta": "\n\n\ud130", "seq": 4}
+
+id: 5
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.3023949, "delta": "\ubbf8", "seq": 5}
+
+id: 6
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.30322, "delta": "\ub110", "seq": 6}
+
+id: 7
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.3409128, "delta": " \uc2b9\uc778", "seq": 7}
+
+id: 8
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.341516, "delta": " \ub2e8\uacc4", "seq": 8}
+
+id: 9
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.342029, "delta": "\uc5d0\uc11c", "seq": 9}
+
+id: 10
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.3515332, "delta": " \uba85", "seq": 10}
+
+id: 11
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.358569, "delta": "\ub839", "seq": 11}
+
+id: 12
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.3590982, "delta": "\uc774", "seq": 12}
+
+id: 13
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.41922, "delta": " \uac70", "seq": 13}
+
+id: 14
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.428659, "delta": "\ubd80", "seq": 14}
+
+id: 15
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.435889, "delta": "\ub418\uc5b4", "seq": 15}
+
+id: 16
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.448957, "delta": " \uc2e4\ud589", "seq": 16}
+
+id: 17
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.469494, "delta": "\ub418\uc9c0", "seq": 17}
+
+id: 18
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.519719, "delta": " \uc54a\uc558", "seq": 18}
+
+id: 19
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.52184, "delta": "\uc2b5\ub2c8\ub2e4", "seq": 19}
+
+id: 20
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.541609, "delta": ".", "seq": 20}
+
+id: 21
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.5950131, "delta": " \ud3f4", "seq": 21}
+
+id: 22
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.6082392, "delta": "\ub354", "seq": 22}
+
+id: 23
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.656406, "delta": "\ub294", "seq": 23}
+
+id: 24
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.68343, "delta": " \uc0ad\uc81c", "seq": 24}
+
+id: 25
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.720763, "delta": "\ub418\uc9c0", "seq": 25}
+
+id: 26
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.727199, "delta": " \uc54a\uc558", "seq": 26}
+
+id: 27
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.7277372, "delta": "\uc2b5\ub2c8\ub2e4", "seq": 27}
+
+id: 28
+data: {"event": "message.delta", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317520.731035, "delta": ".", "seq": 28}
+
+id: 29
+data: {"event": "run.completed", "run_id": "run_f8295886c4574074b25ea6ee3d1b82e1", "timestamp": 1797317521.290261, "output": "\ud130\ubbf8\ub110 \uc2b9\uc778 \ub2e8\uacc4\uc5d0\uc11c \uba85\ub839\uc774 \uac70\ubd80\ub418\uc5b4 \uc2e4\ud589\ub418\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4. \ud3f4\ub354\ub294 \uc0ad\uc81c\ub418\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4.", "usage": {"input_tokens": 28603, "output_tokens": 65, "total_tokens": 28668}, "runtime": {"provider": "", "model": "", "route_source": "global"}, "completed": true, "partial": false, "interrupted": false, "seq": 29}
+
+: stream closed
+
