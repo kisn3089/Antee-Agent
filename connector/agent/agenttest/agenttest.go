@@ -122,6 +122,9 @@ func checkEvents(t testing.TB, evs []agent.Event) {
 		if ev.Hint != nil && !custom && !activity {
 			t.Errorf("#%d %T에 힌트: 힌트는 CUSTOM·ACTIVITY_SNAPSHOT에만", i, ev.AGUI)
 		}
+		if activity && ev.Hint != nil && ev.Hint.Kind != status.KindWorking {
+			t.Errorf("#%d ACTIVITY_SNAPSHOT 힌트 %q: working만(사람 개입 대기는 CUSTOM으로)", i, ev.Hint.Kind)
+		}
 		if closed {
 			t.Fatalf("#%d 실행 종료 뒤 %T", i, ev.AGUI)
 		}
@@ -177,7 +180,8 @@ func checkEvents(t testing.TB, evs []agent.Event) {
 }
 
 // checkSummary는 계약 7: TOOL_CALL_START 바로 뒤에 같은 toolCallId의 ACTIVITY_SNAPSHOT(antee.tool.summary)과
-// working 힌트(Msg=요약)가 오는지, 요약이 기본 문구 표(summary.Default)의 진행 문구인지 본다.
+// working 힌트(Msg=요약)가 오는지, 요약이 진행 문구 형식(summary.CheckProgress)인지 본다.
+// 어느 문구 표의 항목인지는 요약기 계약(summarytest.Check) 몫이다: 어댑터는 다른 요약기를 주입받을 수 있다.
 func checkSummary(t testing.TB, i int, id string, rest []agent.Event) {
 	t.Helper()
 	if len(rest) == 0 {
@@ -190,8 +194,8 @@ func checkSummary(t testing.TB, i int, id string, rest []agent.Event) {
 		t.Errorf("#%d TOOL_CALL_START(%s) 바로 뒤가 %s 활동이 아님: %T", i, id, protocol.ActivityToolSummary, rest[0].AGUI)
 		return
 	}
-	if !slices.ContainsFunc(summary.Default().Vocabulary(), func(p summary.Phrase) bool { return p.Progress == v.Summary }) {
-		t.Errorf("#%d 요약 %q가 문구 표에 없음", i+1, v.Summary)
+	if err := summary.CheckProgress(v.Summary); err != nil {
+		t.Errorf("#%d 요약: %v", i+1, err)
 	}
 	if h := rest[0].Hint; h == nil || h.Kind != status.KindWorking || h.Msg != v.Summary {
 		t.Errorf("#%d %s 힌트 %+v; want working, Msg=%q", i+1, protocol.ActivityToolSummary, h, v.Summary)

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -231,6 +232,7 @@ func TestConverterMissingTimestamp(t *testing.T) {
 }
 
 // 큰 원본은 상한으로 바뀌고(run.completed 원본에서는 output이 빠짐), 승인 요청 원본만 예외로 명령 전체가 앱에 간다.
+// 열린 도구 호출 없이 온 승인 요청이라 문구는 Fallback("도구 실행")이다.
 func TestConverterRawCaps(t *testing.T) {
 	big := strings.Repeat("x", protocol.MaxRaw)
 	var in []hermes.RunEvent
@@ -255,7 +257,7 @@ func TestConverterRawCaps(t *testing.T) {
 			t.Errorf("큰 원본이 그대로 나감: %s…", leak[:10])
 		}
 	}
-	for _, want := range []string{`"value":{"truncated":true`, `"msg":"명령어 실행 승인 필요 · delete in root path"`, `"approvalId":"p"`, `"rawEvent":{"event":"run.completed"`} {
+	for _, want := range []string{`"value":{"truncated":true`, `"msg":"도구 실행 승인 필요 · delete in root path"`, `"approvalId":"p"`, `"rawEvent":{"event":"run.completed"`} {
 		if !strings.Contains(all, want) {
 			t.Errorf("%s 없음", want)
 		}
@@ -434,6 +436,50 @@ func TestConverterApprovalSummary(t *testing.T) {
 	}
 }
 
+// 승인 문구는 지금 열린 도구 호출의 것이고(없으면 Fallback), 끝난 도구의 진행 문구는 settled 뒤에 되살아나지 않는다.
+func TestConverterApprovalUsesOpenTool(t *testing.T) {
+	const (
+		start = `{"event":"tool.started","run_id":"r1","timestamp":1,"tool":"%s","tool_call_id":"%s"}`
+		done  = `{"event":"tool.completed","run_id":"r1","timestamp":1,"tool_call_id":"%s"}`
+		req   = `{"event":"approval.request","run_id":"r1","timestamp":2,"prompt_id":"p","description":"r","command":"x"}`
+		set   = `{"event":"approval.settled","run_id":"r1","timestamp":3,"prompt_id":"p"}`
+		fin   = `{"event":"run.completed","run_id":"r1","timestamp":4}`
+	)
+	for name, c := range map[string]struct {
+		lines []string
+		want  []string
+	}{
+		"열린 write_file": {[]string{fmt.Sprintf(start, "write_file", "t1"), req, set, fin},
+			[]string{"working:", "working:파일 쓰는 중...", "blocked:파일 쓰기 승인 필요 · r", "working:파일 쓰는 중...", "done:"}},
+		"나중에 연 도구": {[]string{fmt.Sprintf(start, "read_file", "t1"), fmt.Sprintf(start, "terminal", "t2"), req, fin},
+			[]string{"working:", "working:파일 읽는 중...", "working:명령어 실행 중...", "blocked:명령어 실행 승인 필요 · r", "done:"}},
+		"도구 끝난 뒤": {[]string{fmt.Sprintf(start, "read_file", "t1"), fmt.Sprintf(done, "t1"), req, set, fin},
+			[]string{"working:", "working:파일 읽는 중...", "blocked:도구 실행 승인 필요 · r", "working:", "done:"}},
+	} {
+		var in []hermes.RunEvent
+		for _, s := range c.lines {
+			e, err := hermes.ParseRunEvent([]byte(s))
+			if err != nil {
+				t.Fatal(err)
+			}
+			in = append(in, e)
+		}
+		var msgs []string
+		for _, env := range suite("s", "r1", fixedNow).Check(t, in, "") {
+			if env.Ch == protocol.ChStatus {
+				var st protocol.StatusBody
+				if err := json.Unmarshal(env.Body, &st); err != nil {
+					t.Fatal(err)
+				}
+				msgs = append(msgs, st.Record.State+":"+st.Record.Msg)
+			}
+		}
+		if !slices.Equal(msgs, c.want) {
+			t.Errorf("%s:\n got  %v\n want %v", name, msgs, c.want)
+		}
+	}
+}
+
 // fixedSum은 주입 확인용 요약기다.
 type fixedSum struct{}
 
@@ -453,5 +499,37 @@ func TestConverterWithSummarizer(t *testing.T) {
 	}
 	if last := string(envs[len(envs)-1].Body); !strings.Contains(last, `"msg":"단축어 실행 중..."`) {
 		t.Errorf("주입한 요약기가 안 쓰임: %s", last)
+	}
+}
+
+// 캡처한 Hermes 도구 목록(GET /v1/toolsets, 꺼진 도구 포함)의 이름마다 문구 표에 정확한 줄이 있고, 표에는 목록에 없는 도구가 없다.
+// Hermes 업데이트로 도구가 늘거나 줄면 재캡처 후 이 테스트가 실패한다 → tool-phrases.json을 고친다.
+func TestPhraseTableCoversToolsets(t *testing.T) {
+	b, err := os.ReadFile("testdata/toolsets.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Data []struct {
+			Tools []string `json:"tools"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, ts := range v.Data {
+		names = append(names, ts.Tools...)
+	}
+	if len(names) == 0 {
+		t.Fatal("도구 목록이 비었음")
+	}
+	if miss := summary.Missing(summary.Default(), names); len(miss) > 0 {
+		t.Errorf("문구 표에 없는 도구(Fallback으로 표시됨): %v", miss)
+	}
+	for _, r := range summary.Default().Rules {
+		if !slices.Contains(names, r.Tool) {
+			t.Errorf("문구 표의 %q가 Hermes 도구 목록에 없음(지워졌으면 줄도 지울 것)", r.Tool)
+		}
 	}
 }

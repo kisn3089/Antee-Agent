@@ -114,6 +114,11 @@ func TestCheckSummaryCatchesViolations(t *testing.T) {
 		"id 불일치":      {summary("b", good)},
 		"힌트 없음":       {summary("a", nil)},
 		"msg 불일치":     {summary("a", &status.Hint{Kind: status.KindWorking, Msg: "rm -rf /"})},
+		"형식 위반": {func() agent.Event {
+			v, _ := json.Marshal(protocol.ToolSummary{ToolCallID: "a", Summary: "rm -rf /"})
+			return agent.Event{AGUI: protocol.ActivitySnapshot{MessageID: "a.summary", ActivityType: protocol.ActivityToolSummary, Content: v},
+				Hint: &status.Hint{Kind: status.KindWorking, Msg: "rm -rf /"}}
+		}()},
 	} {
 		rec := &recTB{TB: t}
 		checkSummary(rec, 0, "a", rest)
@@ -135,3 +140,23 @@ type recTB struct {
 
 func (r *recTB) Errorf(string, ...any) { r.n++ }
 func (r *recTB) Helper()               {}
+
+// ACTIVITY_SNAPSHOT에 blocked 힌트를 붙이면 잡는다(정규화가 무시하므로 어댑터가 낸 승인 요청이 사라진다).
+func TestCheckEventsCatchesBlockingActivityHint(t *testing.T) {
+	ts := protocol.Base{Timestamp: 1}
+	evs := func(kind string) []agent.Event {
+		return []agent.Event{
+			{AGUI: protocol.RunStarted{Base: ts}},
+			{AGUI: protocol.ActivitySnapshot{MessageID: "x", ActivityType: "other", Base: ts}, Hint: &status.Hint{Kind: kind}},
+			{AGUI: protocol.RunFinished{Base: ts}},
+		}
+	}
+	rec := &recTB{TB: t}
+	if checkEvents(rec, evs(protocol.KindPermission)); rec.n == 0 {
+		t.Error("ACTIVITY_SNAPSHOT의 permission 힌트를 못 잡음")
+	}
+	rec = &recTB{TB: t}
+	if checkEvents(rec, evs(status.KindWorking)); rec.n > 0 {
+		t.Error("working 힌트에 위반")
+	}
+}

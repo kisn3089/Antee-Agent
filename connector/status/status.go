@@ -15,6 +15,7 @@ const MaxMsg = 4096
 // 예: Hermes 승인·되묻기는 실행 도중 멈췄다가 같은 실행이 이어지는데, AG-UI interrupt는 실행을 끝내는 모델이라
 // 맞지 않는다(§3.3 "AG-UI 1.0 스펙과 이 문서의 차이" 1). 그래서 이벤트는 CUSTOM으로 넘기고 대기는 힌트로 알린다.
 // 힌트는 CUSTOM·ACTIVITY_SNAPSHOT에만 붙인다(agent.Adapter 계약 6). 다른 이벤트에 붙은 힌트는 무시한다: 이벤트의 의미가 우선이다.
+// ACTIVITY_SNAPSHOT(진행 표시)에는 KindWorking 힌트만 받는다. 사람 개입 대기(blocked)는 원본을 실은 CUSTOM에서만 온다.
 type Hint struct {
 	// Kind는 protocol.KindPermission·KindQuestion(→ blocked) 또는 KindWorking(→ working)이다.
 	Kind string
@@ -37,11 +38,10 @@ const KindWorking = protocol.StateWorking
 func Normalize(ev protocol.Event, h *Hint) (rec protocol.StatusRecord, ok bool) {
 	_, custom := ev.(protocol.Custom) // 타입 단언: ev에 담긴 값이 protocol.Custom인지만 본다
 	_, activity := ev.(protocol.ActivitySnapshot)
-	hinted := h != nil && (custom || activity)
 	switch {
-	case hinted && h.Kind == KindWorking:
+	case h != nil && (custom || activity) && h.Kind == KindWorking:
 		rec = protocol.StatusRecord{State: protocol.StateWorking, Msg: h.Msg}
-	case hinted:
+	case h != nil && custom:
 		rec = protocol.StatusRecord{State: protocol.StateBlocked, Kind: h.Kind, Msg: h.Msg, ApprovalID: h.ApprovalID}
 	default:
 		// 타입 스위치: ev에 실제로 담긴 구조체 타입에 따라 갈라진다(TS의 discriminated union 분기와 비슷).
