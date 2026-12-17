@@ -79,6 +79,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.file(w, "models-noauth.json", http.StatusUnauthorized)
 		return
 	}
+	if r.Method == http.MethodGet && r.URL.Path == "/v1/toolsets" {
+		s.file(w, "toolsets.json", http.StatusOK)
+		return
+	}
 	if r.Method == http.MethodPost && r.URL.Path == "/v1/runs" {
 		s.file(w, s.scenario+".create.json", http.StatusAccepted)
 		return

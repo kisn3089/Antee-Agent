@@ -103,6 +103,26 @@ func (c *Client) Stop(ctx context.Context, runID string) error {
 	return c.do(ctx, http.MethodPost, "/v1/runs/"+url.PathEscape(runID)+"/stop", nil, nil)
 }
 
+// Tools는 GET /v1/toolsets의 모든 도구 이름을 돌려준다(꺼진 도구 포함). 문구 표 점검용이며 이벤트 경로에서는 부르지 않는다.
+func (c *Client) Tools(ctx context.Context) ([]string, error) {
+	var res struct {
+		Data []struct {
+			Tools []string `json:"tools"`
+		} `json:"data"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/v1/toolsets", nil, &res); err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, ts := range res.Data {
+		names = append(names, ts.Tools...)
+	}
+	if len(names) == 0 { // 응답 형식이 바뀌었을 때 "빠진 도구 없음"으로 잘못 통과하지 않게
+		return nil, errors.New("hermes: 도구 목록이 비었음")
+	}
+	return names, nil
+}
+
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
