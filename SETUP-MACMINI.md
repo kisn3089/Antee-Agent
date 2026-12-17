@@ -69,8 +69,15 @@ ls -led /Users/Shared/antee-workspace    # "0: user:antee allow ..." 항목이 �
      ```
      이 프로필에서는 Chrome 동기화(구글 계정 로그인)를 켜지 않고, 결제수단을 저장하지 않는다.
    - Final Cut 등 조작할 앱 실행 확인(App Store 구매 앱이 이 계정에서 열리는지 확인).
-   - 시스템 설정 → 개인정보 보호 및 보안 → **화면 및 시스템 오디오 기록**, **손쉬운 사용**에 에이전트(또는 이를 실행하는 터미널·바이너리)를 추가.
-4. 모니터 없이 운용하면 해상도가 낮게 잡힐 수 있다. 화면 공유로 접속해 해상도를 확인하고, 필요하면 더미 HDMI를 꽂는다.
+   - 시스템 설정 → 개인정보 보호 및 보안 → **화면 및 시스템 오디오 기록**, **기기 제어 및 데이터 접근**(예전 이름 "손쉬운 사용")에 에이전트(또는 이를 실행하는 터미널·바이너리)를 추가. 기기 제어 목록은 계정별이 아니라 맥 전체 설정이다. 표준 계정이라 추가할 때 관리자(`inseong`) 인증이 필요하다.
+   - **화면이 잠기지 않게 한다.** 잠기면 에이전트는 잠금 화면만 보게 된다. 시스템 설정 → 잠금 화면에서 "디스플레이 끄기: 안 함", 화면 보호기는 터미널로 끈다. "암호 요구: 안 함"은 설정 창이 맞는 비밀번호도 거부한 적이 있어(2026-12-17) 터미널로 바꾼다.
+     ```bash
+     defaults -currentHost write com.apple.screensaver idleTime -int 0
+     sysadminctl -screenLock off -password -     # antee 비밀번호 입력
+     sysadminctl -screenLock status              # screenLock is off
+     ```
+     대가: 맥미니 앞에 앉은 사람은 `antee` 화면을 조작할 수 있다. 자리를 비울 때는 `pmset displaysleepnow`로 화면만 끈다(잠금 아님). 원격에서 깨울 때는 `caffeinate -u -t 1`.
+4. 본인 계정에서 시스템 설정 → 일반 → 공유 → **화면 공유**를 켠다. 권한 허용 창처럼 클릭이 필요한 일을 tailnet으로 원격 처리할 수 있다. 모니터 없이 운용하면 해상도가 낮게 잡힐 수 있으니 화면 공유로 확인하고, 필요하면 더미 HDMI를 꽂는다. 화면은 `antee`에 둔다. 본인 계정으로 돌리면 `antee`가 백그라운드로 밀려 computer use가 멈춘다.
 5. 재부팅 후 순서: `inseong` 로그인 → 빠른 사용자 전환으로 `antee` 로그인(화면은 `antee`에 둔다).
 
 **확인:**
@@ -149,8 +156,8 @@ hermes --tui
 ## 4. 작업 위치와 격리
 
 ```bash
-# Hermes의 기본 작업 위치를 공유 작업 폴더로 (설정 키는 hermes config 도움말로 확인)
-hermes config --help
+# Hermes의 기본 작업 위치를 공유 작업 폴더로
+hermes config set terminal.cwd /Users/Shared/antee-workspace
 ```
 
 ```bash
@@ -186,45 +193,25 @@ hermes gateway
 
 - `API_SERVER_HOST`는 **바꾸지 않는다**(기본 127.0.0.1). 이 API는 터미널 명령을 포함한 Hermes의 모든 도구에 접근할 수 있으므로 외부에 열면 안 된다. 외부 접근은 나중에 커넥터(tsnet)가 맡는다.
 
-> **computer use에는 아래 LaunchDaemon 방식이 맞지 않는다.** LaunchDaemon은 `UserName=antee`여도 로그인한 `antee`의 화면(Aqua) 세션 밖에서 돈다. 그래서 여기서 띄운 브라우저·Final Cut은 화면 세션과 화면 기록·손쉬운 사용 권한을 보지 못한다. P0(텍스트 대화·캡처)는 이대로 쓰고, computer use를 붙일 때 `~/Library/LaunchAgents`의 LaunchAgent(`LimitLoadToSessionType=Aqua`)로 옮긴다. ADR-014상 `antee`는 어차피 GUI 로그인 상태여야 하므로 잃는 것은 "로그인 전 실행"뿐이다(DESIGN.md §14-11).
-
-**상시 실행 (LaunchDaemon, 본인 계정에서 sudo):** 부팅하면 로그인 없이 `antee` 계정으로 게이트웨이를 띄우고, 죽으면 다시 띄운다. PATH는 plist에서 고정하므로 본인 계정 경로가 섞이지 않는다.
+**상시 실행 (Hermes 내장 LaunchAgent, 에이전트 계정에서):** Hermes가 제공하는 서비스 설치 명령을 쓴다. `~/Library/LaunchAgents/ai.hermes.gateway.plist`를 만들고 `gui/<uid>` 도메인(`LimitLoadToSessionType=Aqua`)에 올린다. `antee`의 화면 세션 안에서 돌기 때문에 computer use(브라우저·Final Cut)가 화면과 권한을 쓸 수 있다. PATH(Hermes 도구·cua-driver·Homebrew)와 재시작 정책도 Hermes가 관리한다. 대가: `antee`가 로그인돼 있어야 뜬다(ADR-014상 어차피 로그인 상태).
 
 ```bash
-sudo tee /Library/LaunchDaemons/com.antee.hermes-gateway.plist >/dev/null <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>com.antee.hermes-gateway</string>
-  <key>UserName</key><string>antee</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/Users/antee/.local/bin/hermes</string>
-    <string>gateway</string>
-  </array>
-  <key>WorkingDirectory</key><string>/Users/Shared/antee-workspace</string>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>HOME</key><string>/Users/antee</string>
-    <key>PATH</key><string>/opt/homebrew/bin:/opt/homebrew/sbin:/Users/antee/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-  </dict>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>/Users/antee/.hermes/logs/launchd.out.log</string>
-  <key>StandardErrorPath</key><string>/Users/antee/.hermes/logs/launchd.err.log</string>
-</dict>
-</plist>
-PLIST
-sudo launchctl bootstrap system /Library/LaunchDaemons/com.antee.hermes-gateway.plist
+hermes gateway install --start-now --start-on-login
+# plist의 WorkingDirectory는 ~/.hermes이므로 에이전트 터미널 시작 위치를 공유 작업 폴더로 고정한다.
+# 그대로 두면(terminal.cwd: ".") 에이전트가 .env가 있는 ~/.hermes에서 시작한다.
+hermes config set terminal.cwd /Users/Shared/antee-workspace
+hermes gateway restart
 ```
 
-| 하려는 일 | 명령 (본인 계정) |
+| 하려는 일 | 명령 (에이전트 계정) |
 |---|---|
-| 상태 | `curl -s localhost:8642/health` 또는 `sudo launchctl print system/com.antee.hermes-gateway` |
-| 재시작 (설정 변경 후) | `sudo launchctl kickstart -k system/com.antee.hermes-gateway` |
-| 중지 (등록 해제) | `sudo launchctl bootout system/com.antee.hermes-gateway` |
-| 로그 | `sudo tail -f /Users/antee/.hermes/logs/launchd.err.log` |
+| 상태 | `curl -s localhost:8642/health`, `hermes gateway status`, `hermes gateway service-status` |
+| 재시작 (설정 변경 후) | `hermes gateway restart` |
+| 중지 / 시작 | `hermes gateway stop` / `hermes gateway start` |
+| 제거 | `hermes gateway uninstall` |
+| 로그 | `tail -f ~/.hermes/logs/gateway.log` (`gateway.error.log`) |
+
+- 예전 런북의 LaunchDaemon(`/Library/LaunchDaemons/com.antee.hermes-gateway.plist`)으로 띄웠다면 먼저 내리고 지운다(본인 계정): `sudo launchctl bootout system/com.antee.hermes-gateway && sudo rm /Library/LaunchDaemons/com.antee.hermes-gateway.plist`. LaunchDaemon은 `UserName=antee`여도 화면(Aqua) 세션 밖에서 돌아 computer use가 안 된다(2026-12-17 전환).
 
 - 터미널에서 직접 `hermes gateway`를 띄워 시험할 때는 데몬을 먼저 중지한다(포트 8642 충돌).
 
@@ -234,7 +221,7 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/com.antee.hermes-gateway.
 hermes tools enable clarify --platform api_server
 hermes config set agent.clarify_timeout 300
 hermes tools list --platform api_server | grep clarify   # ✓ enabled
-# 이어서 본인 계정에서 게이트웨이 재시작: sudo launchctl kickstart -k system/com.antee.hermes-gateway
+hermes gateway restart
 ```
 
 **5-2. 구축 단계 도구 줄이기 (에이전트 계정에서):** 켜진 도구 설명이 요청마다 입력 토큰으로 나간다. 2026-12-16 측정: 한 단어 답변 run 1회 입력 토큰이 도구 16종일 때 14,490 → 3종일 때 4,238(약 71% 감소). 구축 단계에는 `terminal`·`file`·`clarify`만 남긴다. `memory`를 끄면 세션을 넘어 기억이 남지 않아 테스트 결과가 이전 실행에 영향받지 않는다.
@@ -243,7 +230,7 @@ hermes tools list --platform api_server | grep clarify   # ✓ enabled
 for t in browser code_execution connections cronjob delegation image_gen memory mobile_device session_search skills todo vision web; do
   hermes tools disable "$t" --platform api_server
 done
-# 다시 켜기: hermes tools enable <이름> --platform api_server  → 게이트웨이 재시작
+# 다시 켜기: hermes tools enable <이름> --platform api_server  → hermes gateway restart
 ```
 
 ## 6. 응답 캡처 (가장 중요)
@@ -304,10 +291,10 @@ rm -f "$H"   # 끝나면 헤더 파일 삭제
 
 - [ ] `antee` 계정, 공유 작업 폴더 + `user:antee` ACL
 - [ ] 에이전트 계정에서 본인 홈 폴더 접근이 거부됨
-- [ ] `antee` 화면 세션 + 화면 기록·손쉬운 사용 권한, 본인 계정은 백그라운드 로그인 유지 (1-1)
+- [ ] `antee` 화면 세션 + 화면 기록·기기 제어 권한, 화면 잠금 끔, 화면 공유 켬, 본인 계정은 백그라운드 로그인 유지 (1-1)
 - [ ] 에이전트 전용 Chrome 데이터 폴더 (1-1). 1Password 공급자는 선택 (1-2, P3.7 ② 이후)
 - [ ] `hermes --tui`에서 ChatGPT 구독 모델로 도구 사용 대화 성공
-- [ ] `hermes gateway`가 127.0.0.1:8642에서 대기 (LaunchDaemon `com.antee.hermes-gateway`)
+- [ ] `hermes gateway`가 127.0.0.1:8642에서 대기 (Hermes LaunchAgent `ai.hermes.gateway`, `terminal.cwd` = 공유 작업 폴더)
 - [ ] antee 셸 PATH에 `/Users/inseong` 경로 없음, `approvals.mode: manual`, clarify 켜짐(300초)
 - [ ] 기기 코드 인증 다시 끔
 - [x] 캡처: status, chat, run, approval, clarify(텍스트), stop, session, responses (2026-12-15)
