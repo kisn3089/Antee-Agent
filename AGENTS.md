@@ -62,7 +62,7 @@ Slack·Telegram으로 받던 알림/지시를 아바타·파일 뷰어·푸시·
 - **색은 시맨틱 색(`label`, `systemBackground`, `systemRed` 등)이나 에셋 카탈로그 Color Set(라이트·다크 값)만 쓴다.** 코드에 hex 색을 하드코딩하지 않는다. 테마(시스템 따름·화이트·블랙)는 루트의 `.preferredColorScheme` 한 곳에서만 바꾼다. 상세: `docs/DESIGN.md` §8.9
 - OSC 7501 파서는 스펙의 보안 규칙(크기 제한, base64 검증, 제어 문자 거부, 마크업 해석 금지)을 반드시 지키고 퍼징 테스트를 포함한다.
 - Swift: Swift 6 strict concurrency, SwiftUI + `@Observable`, 서드파티 UI 라이브러리 지양(예외: Rive 런타임). 공용 로직은 `AgentKit`에 두고 타깃별 코드에는 UI만.
-- Go: 표준 라이브러리 우선. 외부 의존성은 tsnet, YAML 파서 정도로 최소화(전송은 `net/http`만, ADR-016).
+- Go: 표준 라이브러리 우선. 외부 의존성은 tsnet 정도로 최소화(설정 파일은 JSON, DESIGN.md §5.1. 전송은 `net/http`만, ADR-016).
 - 테스트: 프로토콜 인코딩/디코딩, 경로 탐색 방지(path traversal), 오프라인 큐 재전송은 반드시 테스트를 함께 작성.
 - **에이전트를 실제로 돌리는 캡처·테스트는 작은 모델(기본 `gpt-6-luna`)로 한다.** 작은 모델에서도 통과해야 결과가 모델 성능에 기대지 않고 일관된다. 모델은 요청 본문 `model`로 지정하고 하드코딩하지 않는다(`HERMES_TEST_MODEL`, 추후 로컬 모델 대비).
 - 보안 민감 코드(인증, 파일 경로 처리, 암호화)는 변경 이유를 PR 설명에 적는다.

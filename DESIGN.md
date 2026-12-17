@@ -132,38 +132,46 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 
 하지 않는 것: 에이전트 자체의 추론·도구 실행 (그건 Hermes 등의 몫).
 
-설정 예시 (`connector.yaml`):
+설정 파일: 설정 폴더(`ANTEE_HOME`, 없으면 `~/.antee`)의 `connector.json`. 진입점은 `connector/cmd/connector`.
 
-```yaml
-node:
-  hostname: agent-macmini
-  state_dir: ~/.antee/tsnet
-auth:
-  allow_users: ["stems@github"]      # tailnet 사용자 또는 tag:...
-agents:
-  - id: hermes
-    kind: hermes
-    base_url: http://127.0.0.1:8642
-    api_key_file: ~/.antee/secrets/hermes.key   # 0600, antee setup이 복사 (ADR-017)
-files:
-  roots:
-    - path: /Users/Shared/antee-workspace
-      mode: read
-  max_file_bytes: 20000000
-bridge:
-  socket: /Users/Shared/antee-workspace/.bridge.sock   # 브리지(inseong)가 만들고 0600 + user:antee ACL로 커넥터만 연결 허용 (P3.5에서 실측)
-sources:                       # 권한 단계 (SENSORS.md §4)
-  messages: { level: read, realtime: true, history_days: 30 }
-  reminders: { level: read }
-  calendar: { level: read }
-  photos: { level: metadata }
-  shortcuts: { level: antee_folder }
-  user_files: { level: approve_each }
-push:
-  gateway_url: https://push.{{domain}}
-storage:
-  sqlite_path: ~/.antee/connector.db
+- **형식은 JSON (2026-12-17 결정).** 표준 라이브러리만으로 읽는다(`encoding/json`, YAML 파서 의존성 없음). `antee setup`이 만들고 고치는 파일이라 다시 써도 잃을 주석이 없고, 문구 표·권한 매니페스트·`proto/` JSON Schema와 형식이 같다. YAML의 장점(주석)은 이 문서와 스키마 설명으로 대신한다. 비교한 근거: 사람이 매일 고치는 파일이 아니고, YAML은 다시 쓸 때 주석·순서가 깨지기 쉬우며 따옴표 없는 값의 타입 추측(`on`, `0755`)이 위험하다.
+- **철자가 다른 키·값 뒤 데이터는 거절**(시작 실패). `encoding/json` 특성상 키 대소문자 차이와 중복 키는 잡지 않는다(오타 방지 장치이지 보안 경계가 아님). 그래서 키는 그 기능이 구현될 때 받는다. 지금 받는 키는 `agents`뿐이다(아래 예시의 나머지는 계획).
+- 상대 경로는 설정 폴더 기준(`~`는 펼치지 않고 거절). API 키 파일은 그룹·다른 사용자 권한이 있으면 시작 실패(0600, ADR-017).
+- 시작 순서: 설정 → 문구 표(`summary.Load`, 설정 폴더의 `tool-phrases.json`) → 키 파일 → 클라이언트. 하나라도 틀리면 아무것도 띄우지 않고 실패. 그 뒤 에이전트마다 백그라운드로 도구 목록을 받아 문구 표와 대조한다(PROTOCOL.md §3.3 "도구 진행 문구"). Hermes가 꺼져 있어도 시작은 막지 않는다.
+- 폴더 나눔: 설정·상태·비밀(`connector.json`, `tool-phrases.json`, `secrets/`, `tsnet/`, `connector.db`, `backup/`)은 `~/.antee`, 큰 데이터(아바타 소품, 에이전트 Chrome 프로필)는 `~/Library/Application Support/antee`.
+
+```json
+{
+  "agents": [
+    {
+      "id": "hermes",
+      "kind": "hermes",
+      "base_url": "http://127.0.0.1:8642",
+      "api_key_file": "secrets/hermes.key"
+    }
+  ],
+
+  "node": { "hostname": "agent-macmini", "state_dir": "tsnet" },
+  "auth": { "allow_users": ["stems@github"] },
+  "files": {
+    "roots": [{ "path": "/Users/Shared/antee-workspace", "mode": "read" }],
+    "max_file_bytes": 20000000
+  },
+  "bridge": { "socket": "/Users/Shared/antee-workspace/.bridge.sock" },
+  "sources": {
+    "messages": { "level": "read", "realtime": true, "history_days": 30 },
+    "reminders": { "level": "read" },
+    "calendar": { "level": "read" },
+    "photos": { "level": "metadata" },
+    "shortcuts": { "level": "antee_folder" },
+    "user_files": { "level": "approve_each" }
+  },
+  "push": { "gateway_url": "https://push.{{domain}}" },
+  "storage": { "sqlite_path": "connector.db" }
+}
 ```
+
+- `agents` 외 키는 계획이다(아직 넣으면 시작 실패). `auth.allow_users`는 tailnet 사용자 또는 `tag:...`. `bridge.socket`은 브리지(inseong)가 만들고 0600 + `user:antee` ACL로 커넥터만 연결 허용(P3.5에서 실측). `sources`는 권한 단계(SENSORS.md §4).
 
 ### 5.2 Apple 앱 (Swift)
 

@@ -502,24 +502,13 @@ func TestConverterWithSummarizer(t *testing.T) {
 	}
 }
 
-// 캡처한 Hermes 도구 목록(GET /v1/toolsets, 꺼진 도구 포함)의 이름마다 문구 표에 정확한 줄이 있고, 표에는 목록에 없는 도구가 없다.
+// 캡처한 Hermes 도구 목록(GET /v1/toolsets → Client.Tools, 꺼진 도구 포함)의 이름마다 문구 표에 정확한 줄이 있고, 표에는 목록에 없는 도구가 없다.
 // Hermes 업데이트로 도구가 늘거나 줄면 재캡처 후 이 테스트가 실패한다 → tool-phrases.json을 고친다.
 func TestPhraseTableCoversToolsets(t *testing.T) {
-	b, err := os.ReadFile("testdata/toolsets.json")
+	_, c := newClient(t, "run-basic") // 목 서버가 testdata/toolsets.json을 그대로 돌려준다
+	names, err := c.Tools(ctx(t))
 	if err != nil {
 		t.Fatal(err)
-	}
-	var v struct {
-		Data []struct {
-			Tools []string `json:"tools"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(b, &v); err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, ts := range v.Data {
-		names = append(names, ts.Tools...)
 	}
 	if len(names) == 0 {
 		t.Fatal("도구 목록이 비었음")
