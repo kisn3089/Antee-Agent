@@ -136,9 +136,9 @@ AG-UI 1.0은 안정화된 스펙과 JSON Schema를 제공한다. Antee가 쓰는
 어댑터는 바꿔 끼울 수 있게 계약 뒤에 둔다. 새 에이전트를 붙일 때는 계약을 구현하고 자기 `NewRun` 하나만 추가한다.
 
 - `agent.Adapter[In]`: 실행 하나의 원본(`In`)을 **AG-UI 이벤트만** 만든다(`Convert(In)`, 스트림 밖 실패는 `Fail(message)`). 봉투·상태 레코드는 만들지 않는다. 계약 조항(첫 이벤트, 열고 닫기, 끝난 뒤 `ErrRunClosed`, 원본을 버리지 않고 `CUSTOM`으로, 원본 상한, 시각은 주입된 시계)은 `agent.go` 주석.
-- AG-UI로 표현 못 하는 대기(실행 도중 승인·되묻기)와 도구 진행 문구는 **`CUSTOM`·`ACTIVITY_SNAPSHOT`에만** `status.Hint{kind, msg, approvalId}`를 붙여 알린다. kind는 `permission`·`question`(→ `blocked`) 또는 `status.KindWorking`(대기 해제·도구 진행 문구 → `working`). 다른 이벤트에 붙은 힌트는 정규화가 무시한다(이벤트 의미가 우선). 승인 힌트는 승인 id와 사람이 볼 명령이 모두 있을 때만 낸다.
+- AG-UI로 표현 못 하는 대기(실행 도중 승인·되묻기)와 도구 진행 문구는 **`CUSTOM`·`ACTIVITY_SNAPSHOT`에만** `status.Hint{kind, msg, approvalId}`를 붙여 알린다. kind는 `permission`·`question`(→ `blocked`) 또는 `status.KindWorking`(대기 해제·도구 진행 문구 → `working`). 다른 이벤트에 붙은 힌트는 정규화가 무시한다(이벤트 의미가 우선). `ACTIVITY_SNAPSHOT`에는 `working` 힌트만 받는다: `blocked` 힌트는 원본을 실은 `CUSTOM`에서만 오고, `ACTIVITY_SNAPSHOT`에 붙은 `blocked` 힌트는 무시한다. 승인 힌트는 승인 id와 사람이 볼 명령이 모두 있을 때만 낸다.
 - `agent.Run`이 봉투를 조립하고, 상태 레코드는 **`status.Normalize` 한 곳**에서 §4.5 표대로 만든다. 어댑터와 무관하다.
-- 계약 테스트 `agenttest.Suite.Check`: 모든 어댑터가 자기 캡처와 "모르는 원본" 견본(`Unknown(runID)`)을 넣어 같은 스위트를 돌린다. 순서 규칙, 끝난 뒤 `ErrRunClosed`, 모르는 원본 → `CUSTOM`, 다른 실행 원본 → 에러, 힌트는 `CUSTOM`·`ACTIVITY_SNAPSHOT`에만, 진행 문구(계약 7), 원본 상한, `proto/schema`·AG-UI 스키마 재귀 대조.
+- 계약 테스트 `agenttest.Suite.Check`: 모든 어댑터가 자기 캡처와 "모르는 원본" 견본(`Unknown(runID)`)을 넣어 같은 스위트를 돌린다. 순서 규칙, 끝난 뒤 `ErrRunClosed`, 모르는 원본 → `CUSTOM`, 다른 실행 원본 → 에러, 힌트는 `CUSTOM`·`ACTIVITY_SNAPSHOT`에만(`ACTIVITY_SNAPSHOT`은 `working`만), 진행 문구(계약 7, 형식은 `summary.CheckProgress`), 원본 상한, `proto/schema`·AG-UI 스키마 재귀 대조.
 - 원본 상한: `rawEvent`·`CUSTOM value`는 64 KiB(`protocol.MaxRaw`). 넘으면 `{"truncated":true,"bytes":N}`로 바꾼다(중간을 자르면 JSON이 깨짐). **예외: 사람 개입 요청(`blocked` 힌트를 붙인 `CUSTOM`, 예: `hermes.approval.request`·`hermes.clarify.request`)의 value는 64 KiB 대신 1 MiB(`protocol.MaxBlockingRaw`, macOS 명령줄 상한 ARG_MAX와 같음)까지 허용한다.** 앱 승인 시트가 명령 전체를 보여야 하기 때문이다(잘린 명령을 승인하게 하지 않음). 1 MiB를 넘으면 어댑터는 힌트를 떼고(승인 요청으로 띄우지 않음) 64 KiB 상한을 적용한다 — 볼 수 없는 명령을 승인하게 하지 않는다. 공용 계약 스위트(`agenttest`)가 같은 상수로 모든 어댑터를 검사한다.
 - 종료 원본은 항상 실행을 닫는다: 부속 필드(`usage` 등)를 못 풀면 그 필드만 버리고 `RUN_FINISHED`를 낸다("못 옮기면 `CUSTOM`" 규칙의 예외).
 - **도구 진행 문구(계약 7):** 도구 호출을 열면(`TOOL_CALL_START`) 바로 뒤에 표준 `ACTIVITY_SNAPSHOT` {messageId=`<toolCallId>.summary`, activityType=`antee.tool.summary`, content=`{toolCallId, summary}`}(`proto/schema/tool-summary.schema.json`)를 `Hint{kind: working, msg: summary}`와 함께 낸다. 아래 "도구 진행 문구" 참고.
@@ -148,13 +148,14 @@ AG-UI 1.0은 안정화된 스펙과 JSON Schema를 제공한다. Antee가 쓰는
 
 명령 원문은 모바일에서 길고 경로·인자가 드러나므로 **기본 표시는 짧은 요약 문구**다. 커넥터에는 LLM이 없어 기본 요약기는 **문구 표**다(`connector/summary/tool-phrases.json`, 바이너리에 내장).
 
-- **원칙:** 문구는 도구 이름으로만 고른다(명령 원문은 보지 않음). 표의 한 줄은 `{"tool" 또는 "contains", "progress", "approval"}`이고 진행 문구(`"… 중..."`)와 승인 명사구 두 형태를 함께 갖는다. 정확한 `tool` 일치가 먼저, 없으면 `contains`(소문자 이름 조각)를 표 순서대로, 그래도 없으면 `fallback`("도구 실행 중..."). **터미널은 명령이 하나든 여럿이든 항상 "명령어 실행 중..."**이라 요약이 명령을 잘못 말할 수 없다(예전의 셸 파서·확신 여부·`antee_show_command`는 없앴다).
+- **원칙:** 문구는 도구 이름으로만 고른다(명령 원문은 보지 않음). 표의 한 줄은 `{"tool", "progress", "approval"}`이고 진행 문구(`"… 중..."`)와 승인 명사구 두 형태를 함께 갖는다. 도구 이름이 정확히 같은 줄만 쓰고, 없으면 `fallback`("도구 실행 중..."). 이름 조각으로 짐작하는 규칙은 두지 않는다(`"code"`가 엉뚱한 도구에 걸리는 식의 오표시 방지). 대신 표는 Hermes 도구 목록 캡처(`adapters/hermes/testdata/toolsets.json`, 꺼진 도구 포함 68개)의 이름을 전부 적고, `TestPhraseTableCoversToolsets`가 양방향(빠진 도구·사라진 도구)을 검사한다. **터미널은 명령이 하나든 여럿이든 항상 "명령어 실행 중..."**이라 요약이 명령을 잘못 말할 수 없다(예전의 셸 파서·확신 여부·`antee_show_command`는 없앴다).
 - **예:** `read_file` → "파일 읽는 중..." / 승인 "파일 읽기" · `terminal`(`rm -rf /…/x`, `ls && rm -rf /` 모두) → "명령어 실행 중..." / 승인 "명령어 실행 승인 필요 · delete in root path" · `image_generate` → "이미지 만드는 중..." · 모르는 도구 → "도구 실행 중...".
-- **표 검증·교체:** 커넥터는 시작할 때 표를 읽고 검증한다(`summary.Parse`): 문구마다 비지 않음·앞뒤 공백 없음·제어 문자(줄바꿈 포함) 없음·24글자 이하, 진행 문구는 `" 중..."`으로 끝남, `tool`·`contains` 중 하나만, 같은 키 중복 금지, 모르는 키 금지. 커넥터 설정 폴더에 `tool-phrases.json`이 있으면 내장 표 대신 쓴다(`summary.Load`, 틀리면 시작 실패). Hermes 도구·스킬이 바뀔 때 훅이 이 파일만 고치게 하려는 자리다(훅은 아직 없음).
+- **표 검증·교체:** 커넥터는 시작할 때 표를 읽고 검증한다(`summary.Parse`): 문구마다 비지 않음·앞뒤 공백 없음·제어 문자(줄바꿈 포함) 없음·24글자 이하, 진행 문구는 `" 중..."`으로 끝남, 승인 문구는 `" 중..."`으로 끝나지 않음(명사구), `tool` 필수·중복 금지, 모르는 키 금지, JSON 값 뒤 데이터 금지. 커넥터 설정 폴더에 `tool-phrases.json`이 있으면 내장 표 대신 쓴다(`summary.Load`, 틀리면 시작 실패). `summary.Load`는 커넥터 진입점(P0에서 생김)이 시작할 때 한 번 부를 자리다: 지금은 진입점이 없어 어댑터는 내장 표(`summary.Default()`)를 쓴다. Hermes 도구·스킬이 바뀔 때 훅이 이 파일만 고치게 하려는 자리다(훅은 아직 없음).
+- **도구 목록 동기화(설계, 진입점과 함께 구현):** 커넥터 시작 시(그리고 게이트웨이 재시작을 감지했을 때) 백그라운드 고루틴이 `GET /v1/toolsets`를 한 번 받아 `summary.Missing(표, 도구 이름들)`로 표에 없는 도구를 찾아 로그·설정 화면에 알린다. **이벤트 경로에서는 절대 부르지 않는다**: 문구 조회는 메모리의 표만 보므로 도구 호출마다 지연이 없다. 동기화가 실패하거나 늦어도 표시는 그대로다(빠진 도구는 `fallback` 문구). 지금 있는 것은 순수 함수 `summary.Missing`과 테스트뿐이다.
 - **어디에 실리나:**
   - 타임라인 도구 행: `ACTIVITY_SNAPSHOT antee.tool.summary`의 `summary`(`toolCallId`로 짝). 원문은 `TOOL_CALL_START.rawEvent.preview`("자세히 보기").
-  - 상태 `msg`(Live Activity·위젯·워치): `working`이면 요약 문구. 승인·되묻기가 풀리면 마지막 요약 문구로 돌아간다.
-  - 승인(`blocked(permission)`) `msg`(푸시·잠금 화면): `"<approval> 승인 필요 · <위험 규칙>"`. Hermes 승인은 터미널 명령에서만 나오므로 지금은 항상 `"명령어 실행 승인 필요 · <위험 규칙>"`.
+  - 상태 `msg`(Live Activity·위젯·워치): `working`이면 요약 문구. 승인·되묻기가 풀리면 아직 열린 도구의 요약 문구로 돌아간다(끝난 도구의 문구는 되살리지 않는다: 열린 도구가 없으면 빈 msg).
+  - 승인(`blocked(permission)`) `msg`(푸시·잠금 화면): `"<approval> 승인 필요 · <위험 규칙>"`. `approval.request`에는 도구 이름이 없어 **지금 열린(가장 나중에 연) 도구 호출의 문구**를 쓴다. 캡처에서는 `terminal`이 열린 채 오므로 `"명령어 실행 승인 필요 · <위험 규칙>"`. 열린 도구가 없으면 `fallback`("도구 실행 승인 필요 · …")이다(짐작하지 않음).
   - 앱 승인 시트: 승인 원본 `CUSTOM` value의 `command`(전체, 에이전트 원본 그대로)를 접힌 "자세히 보기"로 보여 준다.
 - **왜 `ACTIVITY_SNAPSHOT`인가:** AG-UI `TOOL_CALL_START`는 `unevaluatedProperties: false`라 필드를 더할 수 없고, `rawEvent`는 에이전트 원본 자리다. 진행 정보는 AG-UI의 활동 이벤트가 맞는 자리라 새 이벤트를 만들지 않는다.
 - **교체:** 요약기는 `summary.Summarizer` 계약 뒤에 있고 기본은 `summary.Default()`, 어댑터 주입은 `hermes.WithSummarizer`. 모든 구현은 `summarytest.Check`(결과가 문구 표 안의 항목·결정적)를 통과해야 한다.
@@ -171,7 +172,7 @@ AG-UI 사실은 고정한 스키마 `proto/vendor/ag-ui/1.0/schema.json`과 스�
 | `tool.completed` | `TOOL_CALL_END`. 열려 있지 않은 id면 `CUSTOM` | 변화 없음 |
 | `approval.request` | `CUSTOM` name=`hermes.approval.request`, value=원본(상한 예외) | `blocked(permission)`, msg=`"<승인 명사구> 승인 필요 · <description>"`(명령 원문 없음), approvalId=prompt_id (§4.8). `prompt_id`나 `command`가 비었으면 변화 없음(CUSTOM만, value는 상한 적용) |
 | `clarify.request` | `CUSTOM` name=`hermes.clarify.request`, value=원본(상한 예외) | `blocked(question)`, msg=질문(끝의 `Reply "skip"…` 안내 제거). `prompt_id`가 비었으면 변화 없음 |
-| `approval.settled` / `clarify.settled` | `CUSTOM` name=`hermes.<이벤트>` | `working`, msg=마지막 도구 진행 문구 |
+| `approval.settled` / `clarify.settled` | `CUSTOM` name=`hermes.<이벤트>` | `working`, msg=열린 도구의 진행 문구(없으면 빈 msg) |
 | `run.completed` | 열린 메시지·도구 호출 닫기 → `RUN_FINISHED` {usage: [{inputTokens, outputTokens, totalTokens}]}. usage를 못 풀면 usage만 빼고 닫는다 | `done` |
 | `run.cancelled` | 열린 것 닫기 → `RUN_FINISHED` {outcome: {type: "cancelled"}} | `idle` |
 | 실패 (`GET /v1/runs/{id}` status `failed`) | `RUN_ERROR` {message=output} | `error`, msg=output |

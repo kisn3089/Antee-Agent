@@ -31,14 +31,13 @@ type Converter struct {
 	threadID, runID string
 	now             func() time.Time
 	sum             summary.Summarizer
-	lastSummary     string // 마지막 도구 진행 문구: 승인·되묻기가 풀린 뒤 잠금 화면이 비지 않게 다시 쓴다
 
 	started   bool // RUN_STARTED를 보냈는가
 	closed    bool // RUN_FINISHED·RUN_ERROR를 보냈는가 (스펙: 그 뒤엔 아무것도 보내지 않음)
 	msgID     string
 	msgs      int
-	openTools []string        // 열려 있는 toolCallId, 연 순서대로
-	seenTools map[string]bool // 한 번이라도 연 toolCallId (같은 id로 두 번 열지 않음)
+	openTools []string                  // 열려 있는 toolCallId, 연 순서대로
+	tools     map[string]summary.Phrase // 한 번이라도 연 toolCallId → 그 도구의 문구 (같은 id로 두 번 열지 않음)
 	out       []agent.Event
 }
 
@@ -52,7 +51,7 @@ type Option func(*Converter)
 func WithSummarizer(s summary.Summarizer) Option { return func(c *Converter) { c.sum = s } }
 
 func NewConverter(threadID, runID string, now func() time.Time, opts ...Option) *Converter {
-	c := &Converter{threadID: threadID, runID: runID, now: now, sum: summary.Default(), seenTools: map[string]bool{}}
+	c := &Converter{threadID: threadID, runID: runID, now: now, sum: summary.Default(), tools: map[string]summary.Phrase{}}
 	for _, o := range opts {
 		o(c)
 	}
@@ -108,17 +107,17 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 			ToolCallID string `json:"tool_call_id"`
 			Preview    string `json:"preview"`
 		}
-		if e.Decode(&d) != nil || d.Tool == "" || d.ToolCallID == "" || c.seenTools[d.ToolCallID] {
+		if e.Decode(&d) != nil || d.Tool == "" || d.ToolCallID == "" || c.seen(d.ToolCallID) {
 			return false
 		}
 		// 스펙은 메시지와 도구 호출이 겹쳐도 허용하지만, Hermes는 도구 앞뒤 텍스트가 서로 다른 응답이라 여기서 끊는다.
 		c.endText(ms)
-		c.seenTools[d.ToolCallID] = true
+		p := c.sum.Summarize(d.Tool, d.Preview)
+		c.tools[d.ToolCallID] = p
 		c.openTools = append(c.openTools, d.ToolCallID)
 		// preview(명령 원문일 수 있음)는 rawEvent 원본에만 있다. 타임라인 기본 표시·상태 msg에는 요약 문구만 간다(계약 7).
 		c.emit(protocol.ToolCallStart{Type: protocol.TypeToolCallStart, ToolCallID: d.ToolCallID, ToolCallName: d.Tool, Base: protocol.Base{Timestamp: ms, RawEvent: protocol.CapRaw(e.Raw)}}, nil)
-		s := c.sum.Summarize(d.Tool, d.Preview).Progress
-		c.lastSummary = s
+		s := p.Progress
 		v, _ := json.Marshal(protocol.ToolSummary{ToolCallID: d.ToolCallID, Summary: s}) // 문자열 두 개짜리 구조체라 실패하지 않는다
 		c.emit(protocol.ActivitySnapshot{Type: protocol.TypeActivitySnapshot, MessageID: d.ToolCallID + ".summary", ActivityType: protocol.ActivityToolSummary,
 			Content: v, Base: protocol.Base{Timestamp: ms}}, &status.Hint{Kind: status.KindWorking, Msg: s})
@@ -143,8 +142,12 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 		}
 		// 상태 msg(=푸시·잠금 화면·워치, §4.8)는 "명령어 실행 승인 필요 · <걸린 위험 규칙>". 명령 원문은 CUSTOM 원본으로
 		// 앱 승인 시트의 접힌 "자세히 보기"에만 간다. 요약이 명령 종류를 말하지 않으니 "ls && rm -rf /"를 "폴더 확인"으로 잘못 말할 일이 없다.
-		// Hermes 승인은 위험한 터미널 명령 검사에서만 나오므로(approval.request에 tool 필드 없음) terminal로 요약한다.
-		phrase := c.sum.Summarize("terminal", d.Command)
+		// approval.request에는 tool 필드가 없어 지금 열려 있는 도구 호출의 문구를 쓴다(캡처에서는 terminal이 열린 채 온다).
+		// 열린 도구가 없으면 요약기의 Fallback("도구 실행")이다: 모르는 것을 "명령어"라고 짐작하지 않는다.
+		phrase, ok := c.current()
+		if !ok {
+			phrase = c.sum.Summarize("", d.Command)
+		}
 		c.custom(ms, e, &status.Hint{Kind: protocol.KindPermission, Msg: approvalMsg(phrase.Approval, d.Description), ApprovalID: d.PromptID})
 
 	case EventClarifyRequest:
@@ -155,8 +158,10 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 		c.custom(ms, e, &status.Hint{Kind: protocol.KindQuestion, Msg: strings.TrimSuffix(d.Question, clarifySuffix)})
 
 	case EventApprovalSettled, EventClarifySettled:
-		// 도구는 아직 돌고 있으니 마지막 진행 문구를 다시 쓴다(잠금 화면이 도구 도중 빈 문구가 되지 않게).
-		c.custom(ms, e, &status.Hint{Kind: status.KindWorking, Msg: c.lastSummary})
+		// 도구는 아직 돌고 있으니 그 진행 문구를 다시 쓴다(잠금 화면이 도구 도중 빈 문구가 되지 않게).
+		// 열린 도구가 없으면 빈 msg: 이미 끝난 도구의 문구를 되살리지 않는다.
+		p, _ := c.current()
+		c.custom(ms, e, &status.Hint{Kind: status.KindWorking, Msg: p.Progress})
 
 	case EventRunCompleted:
 		var d struct {
@@ -205,6 +210,20 @@ func (c *Converter) Fail(message string) []agent.Event {
 	c.emit(protocol.RunError{Type: protocol.TypeRunError, Message: message, Base: protocol.Base{Timestamp: c.now().UnixMilli()}}, nil)
 	c.closed = true
 	return c.flush()
+}
+
+func (c *Converter) seen(id string) bool {
+	_, ok := c.tools[id] // map 조회의 두 번째 값: 키가 있는가
+	return ok
+}
+
+// current는 가장 나중에 열어 아직 열려 있는 도구 호출의 문구다. 도구가 끝나면(TOOL_CALL_END) 목록에서 빠지므로
+// 끝난 도구의 문구는 나오지 않는다.
+func (c *Converter) current() (summary.Phrase, bool) {
+	if len(c.openTools) == 0 {
+		return summary.Phrase{}, false
+	}
+	return c.tools[c.openTools[len(c.openTools)-1]], true
 }
 
 func (c *Converter) endText(ms int64) {

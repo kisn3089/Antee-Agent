@@ -37,6 +37,7 @@ func TestNormalizeTable(t *testing.T) {
 		{"도구 요약 힌트(ACTIVITY_SNAPSHOT) → working, msg=요약", protocol.ActivitySnapshot{ActivityType: protocol.ActivityToolSummary}, &Hint{Kind: KindWorking, Msg: "명령어 실행 중..."},
 			&protocol.StatusRecord{State: "working", Msg: "명령어 실행 중..."}},
 		{"ACTIVITY_SNAPSHOT 힌트 없음 → 변화 없음", protocol.ActivitySnapshot{}, nil, nil},
+		{"ACTIVITY_SNAPSHOT의 blocked 힌트는 무시(사람 개입은 CUSTOM에서만)", protocol.ActivitySnapshot{}, &Hint{Kind: protocol.KindPermission, ApprovalID: "p1"}, nil},
 		{"CUSTOM 아닌 이벤트의 힌트는 무시(RUN_FINISHED → done)", protocol.RunFinished{}, &Hint{Kind: protocol.KindPermission}, &protocol.StatusRecord{State: "done"}},
 	}
 	for _, c := range cases {

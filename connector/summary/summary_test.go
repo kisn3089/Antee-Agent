@@ -3,6 +3,7 @@ package summary
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -19,8 +20,9 @@ func TestTable(t *testing.T) {
 		{"clarify", "", "질문하는 중...", "질문하기"},
 		{"image_generate", "cat", "이미지 만드는 중...", "이미지 만들기"},
 		{"skill_view", "x", "스킬 호출 중...", "스킬 호출"},
-		{"web_search", "x", "검색하는 중...", "검색"}, // search가 web보다 앞 줄이라 먼저
-		{"Browser_Navigate", "x", "웹 살펴보는 중...", "웹 살펴보기"},
+		{"web_search", "x", "웹 검색하는 중...", "웹 검색"},
+		{"mobile_reminder_create", "x", "미리 알림 만드는 중...", "미리 알림 만들기"},
+		{"Read_File", "x", "도구 실행 중...", "도구 실행"}, // 이름은 정확히 같아야 한다(짐작하지 않음)
 		{"mystery", "x", "도구 실행 중...", "도구 실행"},
 	} {
 		if got := Default().Summarize(c.tool, c.input); got != (Phrase{c.progress, c.approval}) {
@@ -40,10 +42,10 @@ func TestParseRejects(t *testing.T) {
 		{`{` + fb + `,"rules":[{"tool":"a","progress":"` + strings.Repeat("가", 22) + ` 중...","approval":"x"}]}`, "글자"},
 		{`{` + fb + `,"rules":[{"tool":"a","progress":"읽기","approval":"x"}]}`, "끝나야"},
 		{`{` + fb + `,"rules":[{"tool":"a","progress":"가 중...","approval":"x"},{"tool":"a","progress":"나 중...","approval":"y"}]}`, "중복"},
-		{`{` + fb + `,"rules":[{"contains":"a","progress":"가 중...","approval":"x"},{"contains":"a","progress":"나 중...","approval":"y"}]}`, "중복"},
-		{`{` + fb + `,"rules":[{"progress":"가 중...","approval":"x"}]}`, "하나만"},
-		{`{` + fb + `,"rules":[{"tool":"a","contains":"a","progress":"가 중...","approval":"x"}]}`, "하나만"},
-		{`{` + fb + `,"rules":[{"contains":"Web","progress":"가 중...","approval":"x"}]}`, "소문자"},
+		{`{` + fb + `,"rules":[{"progress":"가 중...","approval":"x"}]}`, "tool 없음"},
+		{`{` + fb + `,"rules":[{"contains":"a","progress":"가 중...","approval":"x"}]}`, "unknown field"},
+		{`{` + fb + `,"rules":[{"tool":"a","progress":"가 중...","approval":"가 중..."}]}`, "명사구"},
+		{`{` + fb + `,"rules":[]} {"fallback":{}}`, "뒤에 데이터"},
 		{`{` + fb + `,"rules":[{"tool":"a","progres":"가 중...","approval":"x"}]}`, "unknown field"},
 		{`{"rules":[]}`, "fallback"},
 	} {
@@ -70,5 +72,11 @@ func TestLoad(t *testing.T) {
 	}
 	if _, err := Load(dir); err == nil {
 		t.Error("틀린 표를 받아들임")
+	}
+}
+
+func TestMissing(t *testing.T) {
+	if got := Missing(Default(), []string{"terminal", "new_tool", "read_file", "Terminal"}); !slices.Equal(got, []string{"new_tool", "Terminal"}) {
+		t.Errorf("Missing = %v", got)
 	}
 }

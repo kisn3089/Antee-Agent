@@ -3,6 +3,7 @@
 맥미니 `antee` 계정에서 `capture-hermes.sh`(`/Users/Shared/antee-workspace/`)로 받은 실제 응답이다. 파서·인코딩 테스트의 기준이며, 형식을 추측해서 고치지 않는다. 바뀌면 다시 캡처해서 교체한다.
 
 - 출처: 2026-12-16 15:01 전체 재캡처(`fixtures/20261216-150102`, 전 시나리오 한 번에). 확정 내용은 `PROTOCOL.md` §3.3.
+- 도구 목록: `toolsets.*`(`GET /v1/toolsets`, 24개 toolset·도구 68개, 꺼진 것 포함)·`skills.*`(`GET /v1/skills`, 42개)는 2026-12-17 09:55 캡처(`fixtures/20261217-095506`, 시나리오 `tools`, `capture-hermes.sh tools`). 문구 표(`connector/summary/tool-phrases.json`)가 모든 도구 이름을 덮는지 `TestPhraseTableCoversToolsets`가 본다. Hermes를 업데이트하면 다시 캡처한다.
 - 모델: 전부 `gpt-6-luna`(run 본문 `model`), 도구 3종(terminal·file·clarify). 이벤트 형식은 모델과 무관하다.
 - `chat-with-tool.sse`: 첫 본문 delta가 `"\n\n…"`로 시작하고, 모델이 `read_file`을 디렉터리 `.`에 호출한다. 두 번 캡처해도 같아서 Hermes·모델 동작으로 본다(캡처 오류 아님). 도구 결과는 Chat Completions 스트림에 오지 않고 `hermes.tool.progress`만 온다.
 - 비밀값 없음: API 키는 요청 헤더로만 보내고 파일에 남기지 않는다. 추가 전 `grep -rE '[0-9a-f]{64}'`로 확인한다.
@@ -15,4 +16,5 @@
 | `run-clarify-skip.answer-N.requests.jsonl` | 건너뛰기 후보(null → 400, `""` → 200) |
 | `approval-invalid.*`, `clarify-invalid.*`, `model-bogus.*`, `models-noauth.*` | 에러 응답 |
 | `*.sse` (chat-*), `responses-*` | Chat Completions·Responses API (대비책) |
+| `toolsets.json` / `skills.json` | 도구·스킬 목록 `{data:[{name,label,description,enabled,configured,tools}]}` / `{data:[{name,description,category}]}` (`*.headers.txt`·`*.status-code.txt`는 응답 헤더·상태 코드) |
 | `golden/<시나리오>.jsonl` | 위 캡처를 `Converter`로 바꾼 봉투 기대값(AG-UI·상태 레코드). 캡처가 아니라 테스트 기대값이다. `go test ./adapters/hermes -run Golden -update`로 재생성 후 눈으로 확인 |

@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -41,14 +43,15 @@ type Summarizer interface {
 	Summarize(tool, input string) Phrase
 }
 
-// rule은 표의 한 줄이다. Tool(정확히 일치)과 Contains(이름 조각, 소문자) 중 하나만 쓴다.
+// rule은 표의 한 줄이다. 도구 이름이 정확히 같을 때만 쓴다.
+// 이름 조각(contains) 규칙은 두지 않는다: "code"가 "unicode_x"에 걸리듯 짐작이 틀린 문구를 낼 수 있어서,
+// 표는 실제 도구 목록(GET /v1/toolsets 캡처)의 이름을 전부 적고 모르는 도구는 Fallback으로 둔다(Missing으로 빠진 이름을 찾음).
 type rule struct {
-	Tool     string `json:"tool,omitempty"`
-	Contains string `json:"contains,omitempty"`
+	Tool string `json:"tool"`
 	Phrase
 }
 
-// Table은 문구 표 기반 요약기다. 정확한 도구 이름이 먼저, 없으면 Contains를 표 순서대로, 그래도 없으면 Fallback.
+// Table은 문구 표 기반 요약기다. 도구 이름이 정확히 같은 줄, 없으면 Fallback.
 // 명령 원문(input)은 보지 않는다: terminal은 명령이 하나든 여럿이든 "명령어 실행 중..."이라 요약이 명령을 잘못 말할 일이 없다.
 type Table struct {
 	Fallback Phrase `json:"fallback"`
@@ -93,63 +96,84 @@ func Parse(b []byte) (*Table, error) {
 	if err := d.Decode(&t); err != nil {
 		return nil, err
 	}
+	if err := d.Decode(new(json.RawMessage)); err != io.EOF { // 값 뒤에 무엇이든 더 있으면 거절(Decode는 첫 값만 읽는다)
+		return nil, errors.New("JSON 값 뒤에 데이터가 더 있음")
+	}
 	if err := checkPhrase(t.Fallback); err != nil {
 		return nil, fmt.Errorf("fallback: %w", err)
 	}
 	seen := map[string]bool{}
 	for i, r := range t.Rules {
-		key := "tool:" + r.Tool
-		switch {
-		case (r.Tool == "") == (r.Contains == ""):
-			return nil, fmt.Errorf("rules[%d]: tool과 contains 중 하나만 써야 함", i)
-		case r.Contains != "":
-			if r.Contains != strings.ToLower(r.Contains) {
-				return nil, fmt.Errorf("rules[%d]: contains %q는 소문자여야 함", i, r.Contains)
-			}
-			key = "contains:" + r.Contains
+		if r.Tool == "" {
+			return nil, fmt.Errorf("rules[%d]: tool 없음", i)
 		}
-		if seen[key] {
-			return nil, fmt.Errorf("rules[%d]: %s 중복", i, key)
+		if seen[r.Tool] {
+			return nil, fmt.Errorf("rules[%d]: tool %q 중복", i, r.Tool)
 		}
-		seen[key] = true
+		seen[r.Tool] = true
 		if err := checkPhrase(r.Phrase); err != nil {
-			return nil, fmt.Errorf("rules[%d] %s: %w", i, key, err)
+			return nil, fmt.Errorf("rules[%d] %s: %w", i, r.Tool, err)
 		}
 	}
 	return &t, nil
 }
 
-func checkPhrase(p Phrase) error {
-	for _, s := range []string{p.Progress, p.Approval} {
-		if s == "" || strings.TrimSpace(s) != s {
-			return fmt.Errorf("문구 %q: 비었거나 앞뒤 공백", s)
-		}
-		if n := utf8.RuneCountInString(s); n > MaxRunes {
-			return fmt.Errorf("문구 %q: %d글자 > %d", s, n, MaxRunes)
-		}
-		if strings.ContainsFunc(s, unicode.IsControl) { // 줄바꿈도 제어 문자라 한 줄이 보장된다
-			return fmt.Errorf("문구 %q: 제어 문자", s)
-		}
+// CheckProgress는 진행 문구 하나의 형식(한 줄·길이·" 중..." 끝)을 검사한다. 문구 표 밖의 요약기 결과를 볼 때도 쓴다(agenttest).
+func CheckProgress(s string) error {
+	if err := checkText(s); err != nil {
+		return err
 	}
-	if !strings.HasSuffix(p.Progress, Suffix) {
-		return fmt.Errorf("진행 문구 %q: %q로 끝나야 함", p.Progress, Suffix)
+	if !strings.HasSuffix(s, Suffix) {
+		return fmt.Errorf("진행 문구 %q: %q로 끝나야 함", s, Suffix)
+	}
+	return nil
+}
+
+func checkPhrase(p Phrase) error {
+	if err := CheckProgress(p.Progress); err != nil {
+		return err
+	}
+	if err := checkText(p.Approval); err != nil {
+		return err
+	}
+	if strings.HasSuffix(p.Approval, Suffix) { // 승인 문구는 "<명사구> 승인 필요"로 이어 붙는다
+		return fmt.Errorf("승인 문구 %q: 명사구여야 함(%q로 끝나면 안 됨)", p.Approval, Suffix)
+	}
+	return nil
+}
+
+func checkText(s string) error {
+	if s == "" || strings.TrimSpace(s) != s {
+		return fmt.Errorf("문구 %q: 비었거나 앞뒤 공백", s)
+	}
+	if n := utf8.RuneCountInString(s); n > MaxRunes {
+		return fmt.Errorf("문구 %q: %d글자 > %d", s, n, MaxRunes)
+	}
+	if strings.ContainsFunc(s, unicode.IsControl) { // 줄바꿈도 제어 문자라 한 줄이 보장된다
+		return fmt.Errorf("문구 %q: 제어 문자", s)
 	}
 	return nil
 }
 
 func (t *Table) Summarize(tool, _ string) Phrase {
 	for _, r := range t.Rules {
-		if r.Tool != "" && r.Tool == tool {
-			return r.Phrase
-		}
-	}
-	lower := strings.ToLower(tool)
-	for _, r := range t.Rules {
-		if r.Contains != "" && strings.Contains(lower, r.Contains) {
+		if r.Tool == tool {
 			return r.Phrase
 		}
 	}
 	return t.Fallback
+}
+
+// Missing은 tools 중 표에 줄이 없는(Fallback으로 떨어지는) 이름을 돌려준다.
+// 에이전트 도구 목록(Hermes GET /v1/toolsets)과 표를 맞춰 볼 때 쓴다. 이벤트 경로에서는 부르지 않는다.
+func Missing(t *Table, tools []string) []string {
+	var out []string
+	for _, name := range tools {
+		if !slices.ContainsFunc(t.Rules, func(r rule) bool { return r.Tool == name }) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // Vocabulary는 이 표가 낼 수 있는 문구 전체(공개 어휘)다.
