@@ -18,6 +18,7 @@ import (
 	"antee/connector/agent"
 	"antee/connector/protocol"
 	"antee/connector/status"
+	"antee/connector/summary"
 )
 
 // Suite는 어댑터 구현 하나를 계약 스위트에 넣는 값이다. 구현마다 한 번 만들어 Check를 부른다.
@@ -117,8 +118,9 @@ func checkEvents(t testing.TB, evs []agent.Event) {
 			t.Errorf("#%d rawEvent %d바이트 > MaxRaw", i, len(b.RawEvent))
 		}
 		_, custom := ev.AGUI.(protocol.Custom)
-		if ev.Hint != nil && !custom {
-			t.Errorf("#%d %T에 힌트: 힌트는 CUSTOM에만", i, ev.AGUI)
+		_, activity := ev.AGUI.(protocol.ActivitySnapshot)
+		if ev.Hint != nil && !custom && !activity {
+			t.Errorf("#%d %T에 힌트: 힌트는 CUSTOM·ACTIVITY_SNAPSHOT에만", i, ev.AGUI)
 		}
 		if closed {
 			t.Fatalf("#%d 실행 종료 뒤 %T", i, ev.AGUI)
@@ -147,6 +149,7 @@ func checkEvents(t testing.TB, evs []agent.Event) {
 				t.Errorf("#%d 빈 또는 중복 toolCallId %q", i, e.ToolCallID)
 			}
 			open["t:"+e.ToolCallID] = true
+			checkSummary(t, i, e.ToolCallID, evs[i+1:])
 		case protocol.ToolCallEnd:
 			if !open["t:"+e.ToolCallID] {
 				t.Errorf("#%d 열리지 않은 도구 호출 %s END", i, e.ToolCallID)
@@ -154,7 +157,7 @@ func checkEvents(t testing.TB, evs []agent.Event) {
 			delete(open, "t:"+e.ToolCallID)
 		case protocol.Custom:
 			// 사람 개입 요청(blocked 힌트)의 value는 MaxBlockingRaw까지 예외(protocol.MaxRaw 주석).
-			if blocking := ev.Hint != nil && ev.Hint.Kind != status.KindRelease; blocking && len(e.Value) > protocol.MaxBlockingRaw {
+			if blocking := ev.Hint != nil && ev.Hint.Kind != status.KindWorking; blocking && len(e.Value) > protocol.MaxBlockingRaw {
 				t.Errorf("#%d 사람 개입 CUSTOM value %d바이트 > MaxBlockingRaw", i, len(e.Value))
 			} else if !blocking && len(e.Value) > protocol.MaxRaw {
 				t.Errorf("#%d CUSTOM value %d바이트 > MaxRaw", i, len(e.Value))
@@ -173,6 +176,28 @@ func checkEvents(t testing.TB, evs []agent.Event) {
 	}
 }
 
+// checkSummary는 계약 7: TOOL_CALL_START 바로 뒤에 같은 toolCallId의 ACTIVITY_SNAPSHOT(antee.tool.summary)과
+// working 힌트(Msg=요약)가 오는지, 요약이 기본 문구 표(summary.Default)의 진행 문구인지 본다.
+func checkSummary(t testing.TB, i int, id string, rest []agent.Event) {
+	t.Helper()
+	if len(rest) == 0 {
+		t.Errorf("#%d TOOL_CALL_START 뒤에 %s 없음", i, protocol.ActivityToolSummary)
+		return
+	}
+	a, ok := rest[0].AGUI.(protocol.ActivitySnapshot)
+	var v protocol.ToolSummary
+	if !ok || a.ActivityType != protocol.ActivityToolSummary || a.MessageID != id+".summary" || json.Unmarshal(a.Content, &v) != nil || v.ToolCallID != id {
+		t.Errorf("#%d TOOL_CALL_START(%s) 바로 뒤가 %s 활동이 아님: %T", i, id, protocol.ActivityToolSummary, rest[0].AGUI)
+		return
+	}
+	if !slices.ContainsFunc(summary.Default().Vocabulary(), func(p summary.Phrase) bool { return p.Progress == v.Summary }) {
+		t.Errorf("#%d 요약 %q가 문구 표에 없음", i+1, v.Summary)
+	}
+	if h := rest[0].Hint; h == nil || h.Kind != status.KindWorking || h.Msg != v.Summary {
+		t.Errorf("#%d %s 힌트 %+v; want working, Msg=%q", i+1, protocol.ActivityToolSummary, h, v.Summary)
+	}
+}
+
 // CheckSchema는 봉투마다 proto/schema(봉투·상태)와 AG-UI 1.0 스키마 전체(중첩 필드의 type·enum·범위까지)를 대조한다.
 // 스키마가 단일 원천이므로 값 목록을 여기 다시 적지 않는다.
 func CheckSchema(t testing.TB, envs []protocol.Envelope) {
@@ -187,15 +212,16 @@ func CheckSchema(t testing.TB, envs []protocol.Envelope) {
 }
 
 func schemaErrors(envs []protocol.Envelope) ([]string, error) {
-	var vs [3]validator
-	for i, rel := range []string{"schema/envelope.schema.json", "schema/status.schema.json", "vendor/ag-ui/1.0/schema.json"} {
+	var vs [4]validator
+	for i, rel := range []string{"schema/envelope.schema.json", "schema/status.schema.json", "vendor/ag-ui/1.0/schema.json",
+		"schema/tool-summary.schema.json"} {
 		root, err := load(rel)
 		if err != nil {
 			return nil, err
 		}
 		vs[i] = validator{root}
 	}
-	envV, stV, agV := vs[0], vs[1], vs[2]
+	envV, stV, agV, sumV := vs[0], vs[1], vs[2], vs[3]
 	var errs []string
 	for i, env := range envs {
 		b, err := json.Marshal(env)
@@ -223,6 +249,11 @@ func schemaErrors(envs []protocol.Envelope) ([]string, error) {
 		case protocol.ChAGUI:
 			for _, p := range agV.validateAGUI(body) {
 				errs = append(errs, pre+p)
+			}
+			if body["type"] == protocol.TypeActivitySnapshot && body["activityType"] == protocol.ActivityToolSummary {
+				for _, p := range sumV.validate(sumV.root, body["content"], "body.content") {
+					errs = append(errs, pre+p)
+				}
 			}
 		}
 	}

@@ -112,6 +112,7 @@ func TestFieldsMatchAGUISchema(t *testing.T) {
 		{"ToolCallStartEvent", ToolCallStart{}},
 		{"ToolCallEndEvent", ToolCallEnd{}},
 		{"CustomEvent", Custom{}},
+		{"ActivitySnapshotEvent", ActivitySnapshot{}},
 	} {
 		checkFields(t, c.def, c.v, def(t, ag, c.def), false)
 	}

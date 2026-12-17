@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antee.local/proto/schema/tool-summary.schema.json",
+  "title": "Antee 도구 진행 문구 (ACTIVITY_SNAPSHOT activityType=antee.tool.summary의 content)",
+  "description": "TOOL_CALL_START 바로 뒤에 오는 도구 호출 요약 (PROTOCOL.md §3.3). 앱 타임라인 기본 표시에 쓴다. 명령 원문은 TOOL_CALL_START의 rawEvent에만 있다.",
+  "type": "object",
+  "properties": {
+    "toolCallId": { "type": "string", "minLength": 1, "description": "요약하는 TOOL_CALL_START의 toolCallId" },
+    "summary": { "type": "string", "minLength": 1, "description": "짧은 한국어 진행 문구(예: \"파일 읽는 중...\"). 문구 표(connector/summary/tool-phrases.json) 안의 값만 온다. 길이·형식은 summary.Parse, 어휘는 summarytest가 강제한다" }
+  },
+  "required": ["toolCallId", "summary"],
+  "additionalProperties": false
+}

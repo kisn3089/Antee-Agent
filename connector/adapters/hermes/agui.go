@@ -11,6 +11,7 @@ import (
 	"antee/connector/agent"
 	"antee/connector/protocol"
 	"antee/connector/status"
+	"antee/connector/summary"
 )
 
 // Name은 Hermes 어댑터의 agentId·상태 레코드 app 값이다.
@@ -18,8 +19,8 @@ const Name = "hermes"
 
 // NewRun은 Hermes 실행 하나의 파이프라인(Runs API 이벤트 → 봉투)을 만든다. 커넥터가 Hermes를 붙이는 지점은 여기 하나다.
 // threadID는 Hermes session_id, runID는 POST /v1/runs가 돌려준 run_id. now는 시계(테스트에서 고정값을 넣는다).
-func NewRun(threadID, runID string, now func() time.Time) *agent.Run[RunEvent] {
-	return agent.NewRun[RunEvent](NewConverter(threadID, runID, now),
+func NewRun(threadID, runID string, now func() time.Time, opts ...Option) *agent.Run[RunEvent] {
+	return agent.NewRun[RunEvent](NewConverter(threadID, runID, now, opts...),
 		agent.Meta{AgentID: Name, ThreadID: threadID, RunID: runID, App: Name, Source: protocol.SourceHermes})
 }
 
@@ -29,6 +30,8 @@ func NewRun(threadID, runID string, now func() time.Time) *agent.Run[RunEvent] {
 type Converter struct {
 	threadID, runID string
 	now             func() time.Time
+	sum             summary.Summarizer
+	lastSummary     string // 마지막 도구 진행 문구: 승인·되묻기가 풀린 뒤 잠금 화면이 비지 않게 다시 쓴다
 
 	started   bool // RUN_STARTED를 보냈는가
 	closed    bool // RUN_FINISHED·RUN_ERROR를 보냈는가 (스펙: 그 뒤엔 아무것도 보내지 않음)
@@ -42,8 +45,18 @@ type Converter struct {
 // 컴파일러가 Converter가 agent.Adapter 계약을 만족하는지 확인하게 한다(값은 버림).
 var _ agent.Adapter[RunEvent] = (*Converter)(nil)
 
-func NewConverter(threadID, runID string, now func() time.Time) *Converter {
-	return &Converter{threadID: threadID, runID: runID, now: now, seenTools: map[string]bool{}}
+// Option은 NewConverter·NewRun의 선택 설정이다(Go의 "함수형 옵션" 관용구: TS의 옵션 객체 대신 설정 함수를 받는다).
+type Option func(*Converter)
+
+// WithSummarizer는 도구 진행 문구 요약기를 바꾼다(기본 summary.Default()). 로컬 모델 요약기 등을 끼우는 지점.
+func WithSummarizer(s summary.Summarizer) Option { return func(c *Converter) { c.sum = s } }
+
+func NewConverter(threadID, runID string, now func() time.Time, opts ...Option) *Converter {
+	c := &Converter{threadID: threadID, runID: runID, now: now, sum: summary.Default(), seenTools: map[string]bool{}}
+	for _, o := range opts {
+		o(c)
+	}
+	return c
 }
 
 // clarifySuffix는 Hermes가 되묻기 질문 끝에 붙이는 채팅용 안내다(§3.3 [캡처]). API 경로에서는 의미가 없어 상태 msg에서만 뗀다.
@@ -93,6 +106,7 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 		var d struct {
 			Tool       string `json:"tool"`
 			ToolCallID string `json:"tool_call_id"`
+			Preview    string `json:"preview"`
 		}
 		if e.Decode(&d) != nil || d.Tool == "" || d.ToolCallID == "" || c.seenTools[d.ToolCallID] {
 			return false
@@ -101,8 +115,13 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 		c.endText(ms)
 		c.seenTools[d.ToolCallID] = true
 		c.openTools = append(c.openTools, d.ToolCallID)
-		// preview(명령 원문일 수 있음)는 rawEvent 원본에만 있다. 상태 msg에는 도구 이름만 간다(connector/status).
+		// preview(명령 원문일 수 있음)는 rawEvent 원본에만 있다. 타임라인 기본 표시·상태 msg에는 요약 문구만 간다(계약 7).
 		c.emit(protocol.ToolCallStart{Type: protocol.TypeToolCallStart, ToolCallID: d.ToolCallID, ToolCallName: d.Tool, Base: protocol.Base{Timestamp: ms, RawEvent: protocol.CapRaw(e.Raw)}}, nil)
+		s := c.sum.Summarize(d.Tool, d.Preview).Progress
+		c.lastSummary = s
+		v, _ := json.Marshal(protocol.ToolSummary{ToolCallID: d.ToolCallID, Summary: s}) // 문자열 두 개짜리 구조체라 실패하지 않는다
+		c.emit(protocol.ActivitySnapshot{Type: protocol.TypeActivitySnapshot, MessageID: d.ToolCallID + ".summary", ActivityType: protocol.ActivityToolSummary,
+			Content: v, Base: protocol.Base{Timestamp: ms}}, &status.Hint{Kind: status.KindWorking, Msg: s})
 
 	case EventToolCompleted:
 		var d struct {
@@ -122,8 +141,11 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 		if e.Decode(&d) != nil || d.PromptID == "" || d.Command == "" {
 			return false
 		}
-		// 상태 msg(=푸시·잠금 화면·워치, §4.8)에는 걸린 위험 규칙만. 명령 원문은 CUSTOM 원본으로 앱 승인 시트에만 간다.
-		c.custom(ms, e, &status.Hint{Kind: protocol.KindPermission, Msg: d.Description, ApprovalID: d.PromptID})
+		// 상태 msg(=푸시·잠금 화면·워치, §4.8)는 "명령어 실행 승인 필요 · <걸린 위험 규칙>". 명령 원문은 CUSTOM 원본으로
+		// 앱 승인 시트의 접힌 "자세히 보기"에만 간다. 요약이 명령 종류를 말하지 않으니 "ls && rm -rf /"를 "폴더 확인"으로 잘못 말할 일이 없다.
+		// Hermes 승인은 위험한 터미널 명령 검사에서만 나오므로(approval.request에 tool 필드 없음) terminal로 요약한다.
+		phrase := c.sum.Summarize("terminal", d.Command)
+		c.custom(ms, e, &status.Hint{Kind: protocol.KindPermission, Msg: approvalMsg(phrase.Approval, d.Description), ApprovalID: d.PromptID})
 
 	case EventClarifyRequest:
 		var d ClarifyRequest
@@ -133,7 +155,8 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 		c.custom(ms, e, &status.Hint{Kind: protocol.KindQuestion, Msg: strings.TrimSuffix(d.Question, clarifySuffix)})
 
 	case EventApprovalSettled, EventClarifySettled:
-		c.custom(ms, e, &status.Hint{Kind: status.KindRelease})
+		// 도구는 아직 돌고 있으니 마지막 진행 문구를 다시 쓴다(잠금 화면이 도구 도중 빈 문구가 되지 않게).
+		c.custom(ms, e, &status.Hint{Kind: status.KindWorking, Msg: c.lastSummary})
 
 	case EventRunCompleted:
 		var d struct {
@@ -207,7 +230,7 @@ func (c *Converter) closeAll(ms int64) {
 
 func (c *Converter) custom(ms int64, e RunEvent, h *status.Hint) {
 	v := protocol.CapRaw(e.Raw)
-	if h != nil && h.Kind != status.KindRelease {
+	if h != nil && h.Kind != status.KindWorking {
 		if len(e.Raw) <= protocol.MaxBlockingRaw {
 			v = e.Raw // 사람 개입 요청은 MaxBlockingRaw까지 통째로: 앱 승인 시트가 명령 전체를 보여야 한다
 		} else {
@@ -215,6 +238,15 @@ func (c *Converter) custom(ms int64, e RunEvent, h *status.Hint) {
 		}
 	}
 	c.emit(protocol.Custom{Type: protocol.TypeCustom, Name: "hermes." + e.Event, Value: v, Base: protocol.Base{Timestamp: ms}}, h)
+}
+
+// approvalMsg는 승인 대기 상태 msg다. 예: "명령어 실행 승인 필요 · delete in root path".
+func approvalMsg(approval, rule string) string {
+	msg := approval + " 승인 필요"
+	if rule != "" {
+		msg += " · " + rule
+	}
+	return msg
 }
 
 func (c *Converter) emit(ev protocol.Event, h *status.Hint) {

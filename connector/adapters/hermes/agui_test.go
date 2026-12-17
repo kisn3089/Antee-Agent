@@ -18,6 +18,7 @@ import (
 	"antee/connector/agent/agenttest"
 	"antee/connector/protocol"
 	"antee/connector/status"
+	"antee/connector/summary"
 )
 
 // go test ./adapters/hermes -run Golden -update 로 testdata/golden/*.jsonl을 다시 만든다. 바뀐 부분은 눈으로 확인하고 커밋한다.
@@ -170,11 +171,11 @@ func TestConverterEdges(t *testing.T) {
 		{"빈 tool_call_id → CUSTOM", []string{toolStart(""), ev("run.completed", "")},
 			"RUN_STARTED CUSTOM:hermes.tool.started RUN_FINISHED"},
 		{"중복 tool_call_id → CUSTOM", []string{toolStart("a"), toolStart("a"), ev("run.completed", "")},
-			"RUN_STARTED TOOL_CALL_START CUSTOM:hermes.tool.started TOOL_CALL_END RUN_FINISHED"},
+			"RUN_STARTED TOOL_CALL_START ACTIVITY_SNAPSHOT CUSTOM:hermes.tool.started TOOL_CALL_END RUN_FINISHED"},
 		{"모르는 id의 tool.completed → CUSTOM", []string{ev("tool.completed", `,"tool_call_id":"zz"`), ev("run.completed", "")},
 			"RUN_STARTED CUSTOM:hermes.tool.completed RUN_FINISHED"},
 		{"열린 메시지·도구는 끝에서 닫힘", []string{ev("message.delta", `,"delta":"hi"`), toolStart("a"), ev("message.delta", `,"delta":"x"`), ev("run.completed", "")},
-			"RUN_STARTED TEXT_MESSAGE_START TEXT_MESSAGE_CONTENT TEXT_MESSAGE_END TOOL_CALL_START TEXT_MESSAGE_START TEXT_MESSAGE_CONTENT TEXT_MESSAGE_END TOOL_CALL_END RUN_FINISHED"},
+			"RUN_STARTED TEXT_MESSAGE_START TEXT_MESSAGE_CONTENT TEXT_MESSAGE_END TOOL_CALL_START ACTIVITY_SNAPSHOT TEXT_MESSAGE_START TEXT_MESSAGE_CONTENT TEXT_MESSAGE_END TOOL_CALL_END RUN_FINISHED"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -254,7 +255,7 @@ func TestConverterRawCaps(t *testing.T) {
 			t.Errorf("큰 원본이 그대로 나감: %s…", leak[:10])
 		}
 	}
-	for _, want := range []string{`"value":{"truncated":true`, `"msg":"delete in root path"`, `"approvalId":"p"`, `"rawEvent":{"event":"run.completed"`} {
+	for _, want := range []string{`"value":{"truncated":true`, `"msg":"명령어 실행 승인 필요 · delete in root path"`, `"approvalId":"p"`, `"rawEvent":{"event":"run.completed"`} {
 		if !strings.Contains(all, want) {
 			t.Errorf("%s 없음", want)
 		}
@@ -292,8 +293,8 @@ func TestConverterApprovalEndToEnd(t *testing.T) {
 			if st.Record.ApprovalID != req.PromptID {
 				t.Errorf("approvalId %q != prompt_id %q", st.Record.ApprovalID, req.PromptID)
 			}
-			if strings.Contains(st.Record.Msg, req.Command) {
-				t.Errorf("상태 msg(푸시 본문)에 명령 원문이 있음: %q", st.Record.Msg)
+			if want := "명령어 실행 승인 필요 · delete in root path"; st.Record.Msg != want {
+				t.Errorf("상태 msg(푸시 본문) %q; want %q (명령 원문 없이 요약 + 위험 규칙)", st.Record.Msg, want)
 			}
 			if err := c.Approve(ctx(t), srv.RunID, hermes.ApprovalResponse{RequestID: st.Record.ApprovalID, ExecutionGeneration: req.ExecutionGeneration, Choice: "once"}); err != nil {
 				return err
@@ -310,6 +311,17 @@ func TestConverterApprovalEndToEnd(t *testing.T) {
 	}
 	if got := encode(t, all); !bytes.Equal(got, want) {
 		t.Errorf("목 서버 경유 결과가 골든과 다름\n%s", got)
+	}
+	// 골든 자체의 상태 흐름: 승인이 풀린 뒤 잠금 화면 문구가 비지 않고 진행 문구로 돌아간다.
+	var msgs []string
+	for _, env := range all {
+		var st protocol.StatusBody
+		if env.Ch == protocol.ChStatus && json.Unmarshal(env.Body, &st) == nil {
+			msgs = append(msgs, st.Record.State+":"+st.Record.Msg)
+		}
+	}
+	if g, w := strings.Join(msgs, "|"), "working:|working:명령어 실행 중...|blocked:명령어 실행 승인 필요 · delete in root path|working:명령어 실행 중...|done:"; g != w {
+		t.Errorf("상태 흐름\n got  %s\n want %s", g, w)
 	}
 }
 
@@ -368,5 +380,78 @@ func TestSuiteCatchesBlockingRawBypass(t *testing.T) {
 	<-done
 	if !strings.Contains(strings.Join(rec.msgs, "\n"), "MaxBlockingRaw") {
 		t.Errorf("상한 우회를 못 잡음: %v", rec.msgs)
+	}
+}
+
+// 승인 문구는 명령이 하나든 여럿이든 "명령어 실행 승인 필요 · <규칙>"이고, 명령 원문은 value에 그대로 남는다(앱 "자세히 보기").
+// 승인이 풀리면 마지막 진행 문구로 돌아간다.
+func TestConverterApprovalSummary(t *testing.T) {
+	for _, cmd := range []string{"rm -rf /Users/Shared/antee-workspace/scratch/x", "ls && rm -rf /", "echo hi > x; rm -rf y"} {
+		t.Run(cmd, func(t *testing.T) {
+			q, _ := json.Marshal(cmd)
+			var in []hermes.RunEvent
+			for _, s := range []string{
+				`{"event":"tool.started","run_id":"r1","timestamp":1,"tool":"terminal","tool_call_id":"t1","preview":` + string(q) + `}`,
+				`{"event":"approval.request","run_id":"r1","timestamp":2,"prompt_id":"p","description":"r","command":` + string(q) + `}`,
+				`{"event":"approval.settled","run_id":"r1","timestamp":3,"prompt_id":"p"}`,
+				`{"event":"run.completed","run_id":"r1","timestamp":4}`,
+			} {
+				e, err := hermes.ParseRunEvent([]byte(s))
+				if err != nil {
+					t.Fatal(err)
+				}
+				in = append(in, e)
+			}
+			envs := suite("s", "r1", fixedNow).Check(t, in, "")
+			var msgs []string
+			for _, env := range envs {
+				switch env.Ch {
+				case protocol.ChStatus:
+					var st protocol.StatusBody
+					if err := json.Unmarshal(env.Body, &st); err != nil {
+						t.Fatal(err)
+					}
+					msgs = append(msgs, st.Record.State+":"+st.Record.Msg)
+				case protocol.ChAGUI:
+					var b struct {
+						Name  string
+						Value map[string]any
+					}
+					if err := json.Unmarshal(env.Body, &b); err != nil {
+						t.Fatal(err)
+					}
+					if b.Name == "hermes.approval.request" && b.Value["command"] != cmd {
+						t.Errorf("승인 value command=%v; want 원문 그대로", b.Value["command"])
+					}
+				}
+			}
+			// working(실행 시작) → working(요약) → blocked → working(요약 복귀) → done
+			want := []string{"working:", "working:명령어 실행 중...", "blocked:명령어 실행 승인 필요 · r", "working:명령어 실행 중...", "done:"}
+			if strings.Join(msgs, "|") != strings.Join(want, "|") {
+				t.Errorf("\n got  %v\n want %v", msgs, want)
+			}
+		})
+	}
+}
+
+// fixedSum은 주입 확인용 요약기다.
+type fixedSum struct{}
+
+func (fixedSum) Summarize(string, string) summary.Phrase {
+	return summary.Phrase{Progress: "단축어 실행 중...", Approval: "단축어 실행"}
+}
+
+// WithSummarizer로 끼운 요약기가 실제로 쓰인다(죽은 필드가 아님).
+func TestConverterWithSummarizer(t *testing.T) {
+	e, err := hermes.ParseRunEvent([]byte(`{"event":"tool.started","run_id":"r1","timestamp":1,"tool":"terminal","tool_call_id":"t1","preview":"rm x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	envs, err := hermes.NewRun("s", "r1", fixedNow, hermes.WithSummarizer(fixedSum{})).Convert(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := string(envs[len(envs)-1].Body); !strings.Contains(last, `"msg":"단축어 실행 중..."`) {
+		t.Errorf("주입한 요약기가 안 쓰임: %s", last)
 	}
 }

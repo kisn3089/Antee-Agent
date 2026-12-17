@@ -22,7 +22,7 @@ func TestNormalizeTable(t *testing.T) {
 		{"TEXT_MESSAGE_START → working 유지", protocol.TextMessageStart{}, nil, nil},
 		{"TEXT_MESSAGE_CONTENT → working 유지", protocol.TextMessageContent{Delta: "x"}, nil, nil},
 		{"TEXT_MESSAGE_END → working 유지", protocol.TextMessageEnd{}, nil, nil},
-		{"TOOL_CALL_START → working, msg=도구 요약(이름만)", protocol.ToolCallStart{ToolCallName: "terminal"}, nil, &protocol.StatusRecord{State: "working", Msg: "terminal"}},
+		{"TOOL_CALL_START → 변화 없음(문구는 antee.tool.summary 힌트)", protocol.ToolCallStart{ToolCallName: "terminal"}, nil, nil},
 		{"TOOL_CALL_END → 변화 없음", protocol.ToolCallEnd{}, nil, nil},
 		{"RUN_FINISHED 정상 → done", protocol.RunFinished{}, nil, &protocol.StatusRecord{State: "done"}},
 		{"사용자 중단(RUN_FINISHED cancelled) → idle", protocol.RunFinished{Outcome: &protocol.RunOutcome{Type: protocol.OutcomeCancelled}}, nil, &protocol.StatusRecord{State: "idle"}},
@@ -33,7 +33,10 @@ func TestNormalizeTable(t *testing.T) {
 		{"힌트 permission → blocked(permission)", protocol.Custom{}, &Hint{Kind: protocol.KindPermission, Msg: "delete in root path", ApprovalID: "p1"},
 			&protocol.StatusRecord{State: "blocked", Kind: "permission", Msg: "delete in root path", ApprovalID: "p1"}},
 		{"힌트 question → blocked(question)", protocol.Custom{}, &Hint{Kind: protocol.KindQuestion, Msg: "어느 파일?"}, &protocol.StatusRecord{State: "blocked", Kind: "question", Msg: "어느 파일?"}},
-		{"힌트 대기 해제 → working", protocol.Custom{}, &Hint{Kind: KindRelease}, &protocol.StatusRecord{State: "working"}},
+		{"힌트 대기 해제 → working", protocol.Custom{}, &Hint{Kind: KindWorking}, &protocol.StatusRecord{State: "working"}},
+		{"도구 요약 힌트(ACTIVITY_SNAPSHOT) → working, msg=요약", protocol.ActivitySnapshot{ActivityType: protocol.ActivityToolSummary}, &Hint{Kind: KindWorking, Msg: "명령어 실행 중..."},
+			&protocol.StatusRecord{State: "working", Msg: "명령어 실행 중..."}},
+		{"ACTIVITY_SNAPSHOT 힌트 없음 → 변화 없음", protocol.ActivitySnapshot{}, nil, nil},
 		{"CUSTOM 아닌 이벤트의 힌트는 무시(RUN_FINISHED → done)", protocol.RunFinished{}, &Hint{Kind: protocol.KindPermission}, &protocol.StatusRecord{State: "done"}},
 	}
 	for _, c := range cases {

@@ -1,0 +1,21 @@
+{
+  "fallback": { "progress": "도구 실행 중...", "approval": "도구 실행" },
+  "rules": [
+    { "tool": "terminal", "progress": "명령어 실행 중...", "approval": "명령어 실행" },
+    { "tool": "read_file", "progress": "파일 읽는 중...", "approval": "파일 읽기" },
+    { "tool": "write_file", "progress": "파일 쓰는 중...", "approval": "파일 쓰기" },
+    { "tool": "patch", "progress": "파일 고치는 중...", "approval": "파일 고치기" },
+    { "tool": "clarify", "progress": "질문하는 중...", "approval": "질문하기" },
+    { "contains": "image", "progress": "이미지 만드는 중...", "approval": "이미지 만들기" },
+    { "contains": "skill", "progress": "스킬 호출 중...", "approval": "스킬 호출" },
+    { "contains": "search", "progress": "검색하는 중...", "approval": "검색" },
+    { "contains": "browser", "progress": "웹 살펴보는 중...", "approval": "웹 살펴보기" },
+    { "contains": "web", "progress": "웹 살펴보는 중...", "approval": "웹 살펴보기" },
+    { "contains": "memory", "progress": "기억 정리하는 중...", "approval": "기억 정리" },
+    { "contains": "speech", "progress": "음성 만드는 중...", "approval": "음성 만들기" },
+    { "contains": "vision", "progress": "이미지 분석하는 중...", "approval": "이미지 분석" },
+    { "contains": "code", "progress": "코드 실행 중...", "approval": "코드 실행" },
+    { "contains": "delegate", "progress": "작업 맡기는 중...", "approval": "작업 맡기기" },
+    { "contains": "message", "progress": "메시지 쓰는 중...", "approval": "메시지 쓰기" }
+  ]
+}
