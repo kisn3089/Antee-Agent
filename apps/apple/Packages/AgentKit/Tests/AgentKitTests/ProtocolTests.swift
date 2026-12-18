@@ -78,3 +78,47 @@ private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
     let a = try decode(AGUI.ToolCallResultEventContent.self, #"[{"type":"text","text":"hi"}]"#)
     #expect(a == .array([.text(AGUI.TextPart(text: "hi"))]))
 }
+
+/// 키가 없으면 실패해야 한다: required + null 허용 필드는 "null(루트)"과 "없음"이 다르다.
+@Test func nullableRequiredRejectsMissingKey() throws {
+    #expect(try decode(StatusRecord.self, #"{"id":null,"state":"idle"}"#).id == nil)
+    #expect(throws: DecodingError.self) { try decode(StatusRecord.self, #"{"state":"idle"}"#) }
+}
+
+/// 앱이 커넥터로 보내는 메시지의 인코딩 골든. 기대 JSON은 커넥터가 받는 모양(server_test.go·session_test.go,
+/// protocol_gen.go의 json 태그)과 키·값이 같다. 선택 필드는 nil이면 키를 뺀다(Go omitempty와 같음).
+@Test func encodesAppMessages() throws {
+    let cases: [(Antee.Message, String)] = [
+        (.hello(.init(appVersion: "0.1", deviceId: "d")), #"{"type":"hello","appVersion":"0.1","deviceId":"d"}"#),
+        (.runStart(.init(agentId: "mini", threadId: "t", input: "x")), #"{"type":"run.start","agentId":"mini","threadId":"t","input":"x"}"#),
+        (.runStart(.init(agentId: "mini", input: "x")), #"{"type":"run.start","agentId":"mini","input":"x"}"#),
+        (.runCancel(.init(runId: "r")), #"{"type":"run.cancel","runId":"r"}"#),
+        (.approvalRespond(.init(approvalId: "p", decision: "once")), #"{"type":"approval.respond","approvalId":"p","decision":"once"}"#),
+        (.clarifyRespond(.init(approvalId: "p", answer: "a")), #"{"type":"clarify.respond","approvalId":"p","answer":"a"}"#),
+    ]
+    for (msg, want) in cases {
+        let got = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(msg))
+        #expect(got == (try decode(JSONValue.self, want)), "\(msg)")
+        #expect(try decode(Antee.Message.self, want) == msg) // 왕복
+    }
+}
+
+/// 판별 값은 상수라 다른 type으로 인코딩할 수 없고(init 인자 없음, let), 갈래 타입에 다른 type을 넣어 디코딩하면 실패한다.
+@Test func discriminatorIsFixed() throws {
+    #expect(Antee.ApprovalRespond(approvalId: "p", decision: "once").type == "approval.respond")
+    #expect(throws: DecodingError.self) {
+        try decode(Antee.ApprovalRespond.self, #"{"type":"run.cancel","approvalId":"p","decision":"once"}"#)
+    }
+    #expect(throws: DecodingError.self) { try decode(Envelope.self, #"{"v":2,"id":"","ch":"antee","ts":"","body":{}}"#) }
+}
+
+/// 2^53을 넘는 정수가 JSONValue·decodeBody 왕복에서 깎이지 않는다.
+@Test func largeIntegersKeepPrecision() throws {
+    let big: Int64 = 9_007_199_254_740_993
+    #expect(try decode(JSONValue.self, "\(big)") == .integer(big))
+    #expect(try decode(JSONValue.self, "1.5") == .number(1.5))
+    #expect(try decode(JSONValue.self, "1.0") == .integer(1)) // 정수로 읽히는 실수는 .integer (같은 JSON 숫자)
+    let env = try decode(Envelope.self, #"{"v":1,"id":"","ch":"agui","ts":"","body":{"type":"RUN_STARTED","threadId":"t","runId":"r","timestamp":9007199254740993}}"#)
+    guard case .runStarted(let e) = try env.decodeBody(AGUI.Event.self) else { Issue.record("runStarted 아님"); return }
+    #expect(e.timestamp == big)
+}

@@ -4,13 +4,14 @@
 // 읽는 법 (TypeScript에 빗대어):
 // - struct: Codable(JSON 인코딩·디코딩), Sendable(스레드·actor 사이로 넘겨도 안전, Swift 6 엄격 동시성), Equatable(==).
 // - 연관값 enum (case foo(Foo)): TS의 판별 유니언 { type: "foo", ... } | ... 와 같다.
-//   init(from:)을 직접 써서 판별 키를 먼저 읽고 갈래를 고른다. 모르는 값은 .unknown으로 받아 원본을 보존한다
-//   (AG-UI 등 새 버전 이벤트가 와도 디코딩이 실패해 앱이 멈추지 않게).
+//   init(from:)을 직접 써서 판별 키를 먼저 읽고 갈래를 고른다. 모르는 판별 값만 .unknown으로 받아 원본 JSON을 보존한다
+//   (AG-UI 등 새 버전 이벤트가 와도 디코딩이 실패해 앱이 멈추지 않게). 아는 갈래는 타입에 없는 키를 버린다.
+// - 판별 값(type 등 스키마 const)은 let 상수다. init 인자가 아니며, 디코딩 때 값이 다르면 오류다.
 // - 문자열 enum 값(state, role 등)은 String으로 둔다. 모르는 값이 와도 디코딩이 깨지지 않게 하기 위해서다.
 
 /// proto/schema/envelope.schema.json
 public struct Envelope: Codable, Sendable, Equatable {
-    public var v: Int
+    public let v: Int = 1
     public var id: String
     public var ch: String
     public var ts: String
@@ -19,8 +20,7 @@ public struct Envelope: Codable, Sendable, Equatable {
     public var runId: String?
     public var body: [String: JSONValue]
 
-    public init(v: Int, id: String, ch: String, ts: String, agentId: String? = nil, threadId: String? = nil, runId: String? = nil, body: [String: JSONValue]) {
-        self.v = v
+    public init(id: String, ch: String, ts: String, agentId: String? = nil, threadId: String? = nil, runId: String? = nil, body: [String: JSONValue]) {
         self.id = id
         self.ch = ch
         self.ts = ts
@@ -28,5 +28,21 @@ public struct Envelope: Codable, Sendable, Equatable {
         self.threadId = threadId
         self.runId = runId
         self.body = body
+    }
+
+    private enum CodingKeys: String, CodingKey { case v, id, ch, ts, agentId, threadId, runId, body }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard try c.decode(Int.self, forKey: .v) == 1 else {
+            throw DecodingError.dataCorruptedError(forKey: .v, in: c, debugDescription: "v: 1 값만 허용")
+        }
+        self.id = try c.decode(String.self, forKey: .id)
+        self.ch = try c.decode(String.self, forKey: .ch)
+        self.ts = try c.decode(String.self, forKey: .ts)
+        self.agentId = try c.decodeIfPresent(String.self, forKey: .agentId)
+        self.threadId = try c.decodeIfPresent(String.self, forKey: .threadId)
+        self.runId = try c.decodeIfPresent(String.self, forKey: .runId)
+        self.body = try c.decode([String: JSONValue].self, forKey: .body)
     }
 }
