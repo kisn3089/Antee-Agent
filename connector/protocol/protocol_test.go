@@ -13,114 +13,21 @@ import (
 	"testing"
 )
 
-// jsonFields는 구조체의 JSON 키 → omitempty 여부다. 이름 없이 넣은(embedded) Base의 필드도 펼쳐 센다.
-func jsonFields(t reflect.Type) map[string]bool {
-	out := map[string]bool{}
-	for f := range t.Fields() {
-		if f.Anonymous {
-			for k, v := range jsonFields(f.Type) {
-				out[k] = v
-			}
-			continue
-		}
-		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
-		out[name] = strings.Contains(opts, "omitempty")
-	}
-	return out
-}
-
-type schemaDef struct {
-	Properties map[string]json.RawMessage `json:"properties"`
-	Required   []string                   `json:"required"`
-	AllOf      []struct {
-		Ref string `json:"$ref"`
-	} `json:"allOf"`
-	Defs map[string]json.RawMessage `json:"$defs"`
-}
-
-func loadSchema(t *testing.T, path string) schemaDef {
-	t.Helper()
-	b, err := os.ReadFile(path)
+// 구조체 필드는 proto/ 스키마에서 생성하므로(protocol_gen.go) 필드 대조는 cmd/protogen의 TestUpToDate가 맡는다.
+// 여기서는 손으로 쓴 Type* 상수가 스키마 EventType enum에 있는지만 본다. 상수 목록은 소스에서 읽는다(여기 다시 적지 않음).
+func TestTypeConstsInAGUISchema(t *testing.T) {
+	b, err := os.ReadFile("../../proto/vendor/ag-ui/1.0/schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var s schemaDef
+	var s struct {
+		Defs struct {
+			EventType struct {
+				Enum []string `json:"enum"`
+			} `json:"EventType"`
+		} `json:"$defs"`
+	}
 	if err := json.Unmarshal(b, &s); err != nil {
-		t.Fatal(err)
-	}
-	return s
-}
-
-// def는 root의 $defs/name을 읽고, allOf로 합쳐지는 정의(BaseEvent·Attributable)의 properties도 모은다.
-func def(t *testing.T, root schemaDef, name string) schemaDef {
-	t.Helper()
-	raw, ok := root.Defs[name]
-	if !ok {
-		t.Fatalf("$defs/%s 없음", name)
-	}
-	var d schemaDef
-	if err := json.Unmarshal(raw, &d); err != nil {
-		t.Fatalf("$defs/%s: %v", name, err)
-	}
-	for _, a := range d.AllOf {
-		for k, v := range def(t, root, strings.TrimPrefix(a.Ref, "#/$defs/")).Properties {
-			d.Properties[k] = v
-		}
-	}
-	return d
-}
-
-// Go 구조체의 JSON 키가 스키마와 맞는지 대조한다:
-// Go 키는 모두 스키마 properties에 있어야 하고, 스키마 required는 Go에서 omitempty 없이 항상 나가야 한다.
-// exact면 스키마 properties도 전부 Go에 있어야 한다(Antee 스키마는 전체를 손으로 옮겼으므로).
-func checkFields(t *testing.T, name string, v any, d schemaDef, exact bool) {
-	t.Helper()
-	got := jsonFields(reflect.TypeOf(v))
-	for k := range got {
-		if _, ok := d.Properties[k]; !ok {
-			t.Errorf("%s: Go 필드 %q가 스키마에 없음", name, k)
-		}
-	}
-	for _, k := range d.Required {
-		if omit, ok := got[k]; !ok || omit {
-			t.Errorf("%s: 스키마 required %q가 Go에 없거나 omitempty", name, k)
-		}
-	}
-	if exact {
-		for k := range d.Properties {
-			if _, ok := got[k]; !ok {
-				t.Errorf("%s: 스키마 필드 %q가 Go에 없음", name, k)
-			}
-		}
-	}
-}
-
-func TestFieldsMatchAGUISchema(t *testing.T) {
-	ag := loadSchema(t, "../../proto/vendor/ag-ui/1.0/schema.json")
-	for _, c := range []struct {
-		def string
-		v   any
-	}{
-		{"RunStartedEvent", RunStarted{}},
-		{"RunFinishedEvent", RunFinished{}},
-		{"RunFinishedCancelledOutcome", RunOutcome{}},
-		{"TokenUsage", TokenUsage{}},
-		{"RunErrorEvent", RunError{}},
-		{"TextMessageStartEvent", TextMessageStart{}},
-		{"TextMessageContentEvent", TextMessageContent{}},
-		{"TextMessageEndEvent", TextMessageEnd{}},
-		{"ToolCallStartEvent", ToolCallStart{}},
-		{"ToolCallEndEvent", ToolCallEnd{}},
-		{"CustomEvent", Custom{}},
-		{"ActivitySnapshotEvent", ActivitySnapshot{}},
-	} {
-		checkFields(t, c.def, c.v, def(t, ag, c.def), false)
-	}
-	// protocol.go의 Type* 상수가 전부 스키마 EventType enum에 있는지. 상수 목록은 소스에서 읽는다(여기 다시 적지 않음).
-	var et struct {
-		Enum []string `json:"enum"`
-	}
-	if err := json.Unmarshal(ag.Defs["EventType"], &et); err != nil {
 		t.Fatal(err)
 	}
 	types := constsWithPrefix(t, "Type")
@@ -128,7 +35,7 @@ func TestFieldsMatchAGUISchema(t *testing.T) {
 		t.Fatal("Type* 상수를 못 찾음")
 	}
 	for name, ty := range types {
-		if !slices.Contains(et.Enum, ty) {
+		if !slices.Contains(s.Defs.EventType.Enum, ty) {
 			t.Errorf("%s = %q가 EventType에 없음", name, ty)
 		}
 	}
@@ -155,18 +62,6 @@ func constsWithPrefix(t *testing.T, prefix string) map[string]string {
 		return true
 	})
 	return out
-}
-
-func TestFieldsMatchAnteeSchema(t *testing.T) {
-	checkFields(t, "envelope", Envelope{}, loadSchema(t, "../../proto/schema/envelope.schema.json"), true)
-	st := loadSchema(t, "../../proto/schema/status.schema.json")
-	checkFields(t, "status body", StatusBody{}, st, true)
-	checkFields(t, "StatusRecord", StatusRecord{}, def(t, st, "StatusRecord"), true)
-	an := loadSchema(t, "../../proto/schema/antee.schema.json")
-	for name, v := range map[string]any{"Hello": Hello{}, "Welcome": Welcome{}, "Agent": Agent{}, "Error": Error{},
-		"RunStart": RunStart{}, "RunCancel": RunCancel{}, "ApprovalRespond": ApprovalRespond{}, "ClarifyRespond": ClarifyRespond{}} {
-		checkFields(t, name, v, def(t, an, name), true)
-	}
 }
 
 // PROTOCOL.md §2·§4.7 예시가 Go 타입을 거쳐도 같은 JSON으로 돌아오는지.

@@ -181,7 +181,7 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 		c.closeAll(ms)
 		fin := protocol.RunFinished{Type: protocol.TypeRunFinished, ThreadID: c.threadID, RunID: c.runID, Base: protocol.Base{Timestamp: ms, RawEvent: protocol.CapRaw(raw)}}
 		if u := d.Usage; u != nil {
-			fin.Usage = []protocol.TokenUsage{{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, TotalTokens: u.TotalTokens}}
+			fin.Usage = []protocol.TokenUsage{{InputTokens: new(u.InputTokens), OutputTokens: new(u.OutputTokens), TotalTokens: new(u.TotalTokens)}} // new(값): 그 값을 가리키는 포인터 (Go 1.26+)
 		}
 		c.emit(fin, nil)
 		c.closed = true
