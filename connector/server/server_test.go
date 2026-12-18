@@ -73,7 +73,8 @@ func publish(t *testing.T, h *Hub, envs ...protocol.Envelope) {
 // connect는 스트림을 열고 받은 SSE 프레임을 채널로 넘긴다. stop은 기기가 끊는 것과 같다.
 func connect(t *testing.T, url, lastID string) (next func() (hermes.Frame, protocol.Envelope), stop func()) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	// 멈춤 방지용 상한이다. 연결 전체 수명에 걸리므로 느린 CI에서 -race로 수백 개 이벤트를 스키마 검사하는 테스트(TestStreamConcurrent)도 넘지 않게 넉넉히 둔다.
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	t.Cleanup(cancel)
 	req, _ := http.NewRequestWithContext(ctx, "GET", url+"/v1/stream", nil)
 	if lastID != "" {
