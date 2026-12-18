@@ -1,7 +1,7 @@
 # Antee 설계 문서
 
 - 작성: 2026-12-11
-- 상태: 초안 v0.16 (P0 착수 전) — v0.2: 앱 이름 Antee 확정 / v0.3: 센서·데이터 소스 문서(SENSORS.md) 분리, 접근 로그 추가 / v0.4: 두 계정 구조, 센서 브리지(Swift, ADR-008), 공유 작업 폴더, 권한 단계, P3.5 추가 / v0.5: 프로토콜 문서(PROTOCOL.md) 분리, AG-UI 채택(ADR-009), 상태 레코드 = OSC 7501 의미 체계(ADR-010), 아바타 상태 재정의 / v0.6: 권한 문서(PERMISSIONS.md), JSON 매니페스트 기반 설정(ADR-011), 메일 Mail 앱 경유(ADR-012), 에이전트 네트워크 권한 / v0.7: 생성형 UI 문서(GENERATIVE-UI.md), A2UI v1.0 채택(ADR-013), Apple 카탈로그 / v0.8: computer use를 위해 에이전트 계정을 화면 세션(콘솔) 계정으로, 본인 계정은 백그라운드 세션으로(ADR-014) / v0.9: 에이전트 전용 Chrome 데이터 폴더, 계정 공유는 전용 보관함 + 커넥터 입력(ADR-015) / v0.10: ADR-015를 자격 증명 브로커로 재작성 — 보안 입력 카드 기본, 1Password 선택, origin 대조, OTP 불투명 참조, P3.7 추가 / v0.11: 기존 Hermes 사용자 설치(ADR-017) — Homebrew tap + `antee setup`, 단일 계정 모드, P1.5 추가 / v0.12: 아바타 착용(소품 슬롯, `antee_avatar` 도구, 이미지로 소품 만들기, ADR-018) / v0.13: 화면 테마(시스템 따름·화이트·블랙)와 다크 모드 규칙(§8.9) / v0.14: 브로커 구현 방향(Go, 공급자 분리, 숨김 계정 LaunchDaemon, CDP pipe), 인증 코드 본인 기기 알림(Face ID·Touch ID로 열람), 채우기+제출 한 동작·쿠키 재사용 우선·DevTools 금지 정책·확장 입력 경로, 에이전트 무GUI 분리안 기각(Skydive식 실시간 화면 대비) / v0.15: Hermes `browser_vault`에서 차용/배제(ADR-015), `antee setup`의 `browser_vault` 경고(ADR-017), 공식 Hermes Mobile 앱과의 관계(ADR-019) / v0.16: 아바타를 Rive + 소품 슬롯에서 상태별 루프 영상으로 변경, 착용은 보류(ADR-018 개정)
+- 상태: 초안 v0.17 (P0 착수 전) — v0.2: 앱 이름 Antee 확정 / v0.3: 센서·데이터 소스 문서(SENSORS.md) 분리, 접근 로그 추가 / v0.4: 두 계정 구조, 센서 브리지(Swift, ADR-008), 공유 작업 폴더, 권한 단계, P3.5 추가 / v0.5: 프로토콜 문서(PROTOCOL.md) 분리, AG-UI 채택(ADR-009), 상태 레코드 = OSC 7501 의미 체계(ADR-010), 아바타 상태 재정의 / v0.6: 권한 문서(PERMISSIONS.md), JSON 매니페스트 기반 설정(ADR-011), 메일 Mail 앱 경유(ADR-012), 에이전트 네트워크 권한 / v0.7: 생성형 UI 문서(GENERATIVE-UI.md), A2UI v1.0 채택(ADR-013), Apple 카탈로그 / v0.8: computer use를 위해 에이전트 계정을 화면 세션(콘솔) 계정으로, 본인 계정은 백그라운드 세션으로(ADR-014) / v0.9: 에이전트 전용 Chrome 데이터 폴더, 계정 공유는 전용 보관함 + 커넥터 입력(ADR-015) / v0.10: ADR-015를 자격 증명 브로커로 재작성 — 보안 입력 카드 기본, 1Password 선택, origin 대조, OTP 불투명 참조, P3.7 추가 / v0.11: 기존 Hermes 사용자 설치(ADR-017) — Homebrew tap + `antee setup`, 단일 계정 모드, P1.5 추가 / v0.12: 아바타 착용(소품 슬롯, `antee_avatar` 도구, 이미지로 소품 만들기, ADR-018) / v0.13: 화면 테마(시스템 따름·화이트·블랙)와 다크 모드 규칙(§8.9) / v0.14: 브로커 구현 방향(Go, 공급자 분리, 숨김 계정 LaunchDaemon, CDP pipe), 인증 코드 본인 기기 알림(Face ID·Touch ID로 열람), 채우기+제출 한 동작·쿠키 재사용 우선·DevTools 금지 정책·확장 입력 경로, 에이전트 무GUI 분리안 기각(Skydive식 실시간 화면 대비) / v0.15: Hermes `browser_vault`에서 차용/배제(ADR-015), `antee setup`의 `browser_vault` 경고(ADR-017), 공식 Hermes Mobile 앱과의 관계(ADR-019) / v0.16: 아바타를 Rive + 소품 슬롯에서 상태별 루프 영상으로 변경, 착용은 보류(ADR-018 개정) / v0.17: 앱 오프라인 큐는 App Group의 프레임당 파일 하나, 워치는 아이폰 중계(ADR-021), 터미널 에이전트 OSC 7501 수집 보류(ADR-022)
 - 독자: 개발자 본인 + Claude Code. 기능을 추가하거나 구조를 바꿀 때 이 문서의 원칙(§2)과 결정 기록(§12)을 먼저 확인한다.
 
 ---
@@ -189,7 +189,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 공용 패키지 `AgentKit`:
 - `Protocol/` — `proto/`에서 생성된 모델
 - `Client/` — 커넥터 연결, 재연결, 스트림 처리
-- `Queue/` — 오프라인 이벤트 큐 (SwiftData 또는 SQLite), 재전송
+- `Queue/` — 오프라인 이벤트 큐. App Group 컨테이너의 `outbox/`에 프레임당 파일 하나, 2xx 후 삭제. 앱·위젯·NSE·App Intents가 공유하고 워치는 아이폰이 중계(ADR-021)
 - `Crypto/` — 기기 키 쌍 생성, 키체인(App Group 공유) 저장, 복호화
 - `State/` — 에이전트 상태 → 아바타 상태 매핑
 
@@ -225,7 +225,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - **`status` 채널:** "에이전트가 지금 어떤 상태인가"는 **OSC 7501(Program Status Protocol) 의미 체계**의 상태 레코드로 통일한다. 상태: `idle / working / blocked(kind: permission·question·auth) / done / error`, 진행률, 계층 id, 수명 규칙(ADR-010). 아바타·알림·위젯·워치는 이 레코드만 본다.
 - **`a2ui` 채널:** 에이전트가 대화 중에 내려주는 생성형 UI. **A2UI v1.0 메시지를 수정 없이** 싣는다(ADR-013). 상세: `docs/GENERATIVE-UI.md`.
 - **`antee` 채널:** 기기 등록, 실행 시작·재개·취소, 센서 이벤트, 파일, 루틴, 접근 로그, 레지스트리 등 AG-UI 범위 밖의 것.
-- **입력 정규화:** Hermes(OpenAI SSE + tool progress), Claude Agent SDK(AG-UI 네이티브), 터미널 에이전트(PTY 래퍼가 OSC 7501 파싱, 선택적으로 Rex 연동)를 모두 위 두 채널로 변환한다.
+- **입력 정규화:** Hermes(OpenAI SSE + tool progress), Claude Agent SDK(AG-UI 네이티브), 터미널 에이전트(OSC 7501 수집, 보류 중 ADR-022)를 모두 위 두 채널로 변환한다.
 - **승인:** 별도 메시지 대신 상태 레코드 `blocked(kind=permission)` + `approvalId`로 표현하고, AG-UI interrupt 재개(`run.resume`) 또는 커넥터 정책 승인(`approval.respond`)으로 응답한다.
 - **스키마:** Antee 스키마는 `proto/schema/`, AG-UI JSON Schema는 `proto/vendor/ag-ui/`에 고정 버전으로 포함해 Go·Swift 타입을 생성한다.
 
@@ -402,8 +402,8 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 │   │   ├── approvals/
 │   │   ├── genui/         # antee_ui MCP 도구, A2UI 검증기, surface 저장
 │   │   ├── status/        # 상태 레코드 저장소·정규화 (OSC 7501 의미 체계)
-│   │   ├── osc7501/       # OSC 7501 파서 (+ 퍼징 테스트)
-│   │   ├── ptywrap/       # `antee run --` PTY 래퍼
+│   │   ├── osc7501/       # OSC 7501 파서 (+ 퍼징 테스트) — 보류(ADR-022)
+│   │   ├── ptywrap/       # `antee run --` PTY 래퍼 — 보류(ADR-022)
 │   │   ├── push/
 │   │   └── store/         # SQLite
 │   └── protocol/          # 생성 코드
@@ -517,7 +517,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - 상세: `docs/PROTOCOL.md` §3.
 
 ### ADR-010 에이전트 상태는 OSC 7501 의미 체계로 통일
-- 결정: 아바타·알림·위젯·워치가 보는 "에이전트 상태"는 OSC 7501(Program Status Protocol, rev 0.4)의 상태·kind·progress·계층 id·수명 규칙을 따르는 상태 레코드로 통일한다. 자체 `agent.status` 열거형은 폐기한다. 터미널 에이전트의 OSC 7501 보고는 PTY 래퍼(또는 Rex 연동)로 직접 수집한다.
+- 결정: 아바타·알림·위젯·워치가 보는 "에이전트 상태"는 OSC 7501(Program Status Protocol, rev 0.4)의 상태·kind·progress·계층 id·수명 규칙을 따르는 상태 레코드로 통일한다. 자체 `agent.status` 열거형은 폐기한다. 터미널 에이전트의 OSC 7501 보고는 PTY 래퍼(또는 Rex 연동)로 직접 수집한다(수집 구현은 보류, ADR-022).
 - 근거:
   - 사용자에게 보여줄 상태 구분(대기 / 작업 중 / 사용자 대기(권한·질문·인증) / 완료(미확인) / 실패)이 이미 정의돼 있고, "결과를 사용자가 아직 안 봤다"(`done`) 같은 UX 핵심이 표준에 들어 있다.
   - "프로토콜은 상태만, 표현은 받는 쪽이"라는 원칙이 Antee 철학(앱 = 표현 단말)과 같다.
@@ -748,6 +748,26 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
   - **Gatekeeper:** macOS 보안 기능 이름과 같다. 기각.
   - **구성 요소별 다중 레포:** 위 프로토콜 원자성 규칙과 충돌. 푸시 게이트웨이 별도 공개, 제3자 구현용 `proto/` 공개가 필요해지면 다시 검토.
 - 대가: "커넥터"는 업계 용어와 겹친다. 용어집(§13)의 어댑터·소스 정의로 구분한다.
+
+### ADR-021 앱 오프라인 큐: App Group의 프레임당 파일 하나, 워치는 아이폰 중계
+- 맥락: 앱 → 커넥터 이벤트는 유실 금지다. 승인·지시는 앱 본체뿐 아니라 인터랙티브 위젯, App Intents(단축어), 알림 확장, 워치에서도 생긴다. 이들이 같은 큐를 봐야 한다(2026-12-18 사용자 결정).
+- 결정:
+  - **아이폰 안(앱·위젯·NSE·App Intents):** App Group 컨테이너의 `outbox/<시각>-<봉투 id>.json`에 **프레임당 파일 하나**를 쓴다. 임시 파일에 쓴 뒤 rename해 원자적으로 저장한다. 보내는 쪽은 이름순으로 POST하고 2xx(커넥터 영속 저장, PROTOCOL.md §2)를 받으면 그 파일을 지운다.
+  - 프로세스마다 서로 다른 파일만 만들므로 잠금이 없다. 두 프로세스가 같은 파일을 동시에 보내도 커넥터가 봉투 `id`로 멱등 처리한다.
+  - **워치:** App Group은 기기를 넘지 못하고 watchOS에서 tailnet 직결을 전제할 수 없으므로(Tailscale 미지원으로 알고 있음, 실측 필요) 워치는 `WCSession.transferUserInfo`(OS가 전달을 보장하는 큐)로 아이폰에 넘기고, 아이폰이 받아 `outbox/`에 넣는다. 워치에 별도 큐를 만들지 않는다.
+- 대안:
+  - **JSON 줄 파일 하나**(커넥터 inbox 방식): 여러 프로세스가 동시에 append하면 파일 잠금이 필요하다. 기각.
+  - **SwiftData(`groupContainer`):** 다른 프로세스의 변경을 알아채기 어렵고 Swift 6 strict concurrency와 마찰(`ModelContext` 비 Sendable)이 있다. 화면용 캐시(대화 기록)가 생기면 그때 검토.
+  - **SQLite(WAL):** 다중 프로세스에 안전하지만 C API가 장황하고, App Group 파일 잠금을 쥔 채 일시정지되면 iOS가 프로세스를 종료하는 문제(`0xdead10cc`)를 다뤄야 한다. 쿼리가 필요한 데이터가 생기면 검토.
+- 대가: 파일 수가 많아지면 디렉터리 나열 비용이 든다. 큐는 오프라인 동안만 쌓이므로 수백 개 수준을 넘지 않는다고 본다.
+
+### ADR-022 터미널 에이전트 OSC 7501 수집은 보류
+- 맥락: PTY 래퍼(`antee run --`, PROTOCOL.md §5.2)와 OSC 7501 파서는 Claude Code·Codex 같은 터미널 에이전트를 아바타로 보이게 하려는 것이다. 사용 경로를 따져 봤다(2026-12-18).
+  - Hermes가 스킬·터미널 도구로 `claude -p`·`codex exec`를 부르면 비대화형 하위 프로세스라 결과가 Hermes 도구 결과로 돌아오고, 앱에는 이미 Hermes 상태 레코드로 보인다. TTY가 없어 OSC 7501이 나올 이유도 없다.
+  - Hermes 자체 하위 에이전트는 Hermes에 등록한 모델이 수행하고 AG-UI 자식 레코드로 표현된다.
+  - 대화형 Claude Code·Codex는 사용자가 Rex 같은 터미널에서 직접 쓰고, Rex가 OSC 7501을 이미 표시한다. Antee를 통해 터미널을 직접 실행할 일은 없다.
+- 결정: `connector/osc7501`·`ptywrap` 구현을 보류한다. 로드맵(§10)에 넣지 않는다. 상태 레코드의 OSC 7501 의미 체계(ADR-010)는 그대로다.
+- 다시 검토할 조건: "Rex에서 도는 터미널 에이전트의 상태를 폰·워치로 보고 싶다"는 필요가 생기면. 그때는 PTY 래퍼보다 **Rex 연동(PROTOCOL.md §5.3)**을 먼저 검토한다(파서는 Rex에 이미 있음). 착수 전에 대상 CLI가 실제로 OSC 7501을 내보내는지 출력 캡처로 확인한다.
 
 ## 13. 용어집
 
