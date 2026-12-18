@@ -1,7 +1,7 @@
 # Antee 설계 문서
 
 - 작성: 2026-12-11
-- 상태: 초안 v0.19 (P0 착수 전) — v0.2: 앱 이름 Antee 확정 / v0.3: 센서·데이터 소스 문서(SENSORS.md) 분리, 접근 로그 추가 / v0.4: 두 계정 구조, 센서 브리지(Swift, ADR-008), 공유 작업 폴더, 권한 단계, P3.5 추가 / v0.5: 프로토콜 문서(PROTOCOL.md) 분리, AG-UI 채택(ADR-009), 상태 레코드 = OSC 7501 의미 체계(ADR-010), 아바타 상태 재정의 / v0.6: 권한 문서(PERMISSIONS.md), JSON 매니페스트 기반 설정(ADR-011), 메일 Mail 앱 경유(ADR-012), 에이전트 네트워크 권한 / v0.7: 생성형 UI 문서(GENERATIVE-UI.md), A2UI v1.0 채택(ADR-013), Apple 카탈로그 / v0.8: computer use를 위해 에이전트 계정을 화면 세션(콘솔) 계정으로, 본인 계정은 백그라운드 세션으로(ADR-014) / v0.9: 에이전트 전용 Chrome 데이터 폴더, 계정 공유는 전용 보관함 + 커넥터 입력(ADR-015) / v0.10: ADR-015를 자격 증명 브로커로 재작성 — 보안 입력 카드 기본, 1Password 선택, origin 대조, OTP 불투명 참조, P3.7 추가 / v0.11: 기존 Hermes 사용자 설치(ADR-017) — Homebrew tap + `antee setup`, 단일 계정 모드, P1.5 추가 / v0.12: 아바타 착용(소품 슬롯, `antee_avatar` 도구, 이미지로 소품 만들기, ADR-018) / v0.13: 화면 테마(시스템 따름·화이트·블랙)와 다크 모드 규칙(§8.9) / v0.14: 브로커 구현 방향(Go, 공급자 분리, 숨김 계정 LaunchDaemon, CDP pipe), 인증 코드 본인 기기 알림(Face ID·Touch ID로 열람), 채우기+제출 한 동작·쿠키 재사용 우선·DevTools 금지 정책·확장 입력 경로, 에이전트 무GUI 분리안 기각(Skydive식 실시간 화면 대비) / v0.15: Hermes `browser_vault`에서 차용/배제(ADR-015), `antee setup`의 `browser_vault` 경고(ADR-017), 공식 Hermes Mobile 앱과의 관계(ADR-019) / v0.16: 아바타를 Rive + 소품 슬롯에서 상태별 루프 영상으로 변경, 착용은 보류(ADR-018 개정) / v0.17: 앱 오프라인 큐는 App Group의 프레임당 파일 하나, 워치는 아이폰 중계(ADR-021), 터미널 에이전트 OSC 7501 수집 보류(ADR-022) / v0.18: 킬 스위치 — 앱 밖 승인 감지 시 게이트웨이 정지, 앱의 정지·재개, 메타 뮤즈 안전 장치 비교(ADR-023) / v0.19: iOS 앱 뼈대 — XcodeGen 프로젝트, 서명 보류, 페어링 저장(ADR-024)
+- 상태: 초안 v0.21 (P0 착수 전) — v0.2: 앱 이름 Antee 확정 / v0.3: 센서·데이터 소스 문서(SENSORS.md) 분리, 접근 로그 추가 / v0.4: 두 계정 구조, 센서 브리지(Swift, ADR-008), 공유 작업 폴더, 권한 단계, P3.5 추가 / v0.5: 프로토콜 문서(PROTOCOL.md) 분리, AG-UI 채택(ADR-009), 상태 레코드 = OSC 7501 의미 체계(ADR-010), 아바타 상태 재정의 / v0.6: 권한 문서(PERMISSIONS.md), JSON 매니페스트 기반 설정(ADR-011), 메일 Mail 앱 경유(ADR-012), 에이전트 네트워크 권한 / v0.7: 생성형 UI 문서(GENERATIVE-UI.md), A2UI v1.0 채택(ADR-013), Apple 카탈로그 / v0.8: computer use를 위해 에이전트 계정을 화면 세션(콘솔) 계정으로, 본인 계정은 백그라운드 세션으로(ADR-014) / v0.9: 에이전트 전용 Chrome 데이터 폴더, 계정 공유는 전용 보관함 + 커넥터 입력(ADR-015) / v0.10: ADR-015를 자격 증명 브로커로 재작성 — 보안 입력 카드 기본, 1Password 선택, origin 대조, OTP 불투명 참조, P3.7 추가 / v0.11: 기존 Hermes 사용자 설치(ADR-017) — Homebrew tap + `antee setup`, 단일 계정 모드, P1.5 추가 / v0.12: 아바타 착용(소품 슬롯, `antee_avatar` 도구, 이미지로 소품 만들기, ADR-018) / v0.13: 화면 테마(시스템 따름·화이트·블랙)와 다크 모드 규칙(§8.9) / v0.14: 브로커 구현 방향(Go, 공급자 분리, 숨김 계정 LaunchDaemon, CDP pipe), 인증 코드 본인 기기 알림(Face ID·Touch ID로 열람), 채우기+제출 한 동작·쿠키 재사용 우선·DevTools 금지 정책·확장 입력 경로, 에이전트 무GUI 분리안 기각(Skydive식 실시간 화면 대비) / v0.15: Hermes `browser_vault`에서 차용/배제(ADR-015), `antee setup`의 `browser_vault` 경고(ADR-017), 공식 Hermes Mobile 앱과의 관계(ADR-019) / v0.16: 아바타를 Rive + 소품 슬롯에서 상태별 루프 영상으로 변경, 착용은 보류(ADR-018 개정) / v0.17: 앱 오프라인 큐는 App Group의 프레임당 파일 하나, 워치는 아이폰 중계(ADR-021), 터미널 에이전트 OSC 7501 수집 보류(ADR-022) / v0.18: 킬 스위치 — 앱 밖 승인 감지 시 게이트웨이 정지, 앱의 정지·재개, 메타 뮤즈 안전 장치 비교(ADR-023) / v0.19: iOS 앱 뼈대 — XcodeGen 프로젝트, 서명 보류, 페어링 저장(ADR-024) / v0.20: 에이전트 셸 명령은 deny-default Seatbelt로 감싸고 계정 분리는 유지(ADR-025, 맥미니 탈출 실험) / v0.21: 도구 호출 가드 — Hermes `pre_tool_call` 플러그인 + root 점검기, `manual` + 허용 목록, 다른 에이전트 직접 실행 금지(ADR-026), ADR-025 셸 쓰기 범위 개정
 - 독자: 개발자 본인 + Claude Code. 기능을 추가하거나 구조를 바꿀 때 이 문서의 원칙(§2)과 결정 기록(§12)을 먼저 확인한다.
 
 ---
@@ -253,6 +253,8 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 | 기기 분실 | 커넥터에서 기기 등록 해제 → 토큰·공개키 폐기 |
 | 에이전트의 임의 외부 연결 (SSH·DB·SMTP 등) | Antee macOS 앱의 Network Extension 콘텐츠 필터가 에이전트 계정 프로세스의 연결만 판정. 프로토콜별 차단/연결마다 승인, 접근 로그. 상세: `docs/PERMISSIONS.md` §5.2 |
 | computer use 중 되돌릴 수 없는 클릭 (결제·발송·삭제) | 에이전트 계정 브라우저·앱에 결제수단을 저장하지 않는다. 본인 계정 로그인은 ADR-015 경로로 공유한 사이트만. 최종 확정 클릭 전 승인 요청(`blocked(kind=permission)`). 클릭 단위 강제 방식은 §14 |
+| 에이전트 셸 명령의 파일 파괴·반출 (`rm -rf`, `curl \| sh` 등) | Hermes terminal 명령을 `(deny default)` Seatbelt 프로필로 감싼다. 쓰기는 공유 작업 폴더만, 네트워크는 허용 도메인 프록시만. GUI 우회는 계정 경계·네트워크 필터 몫. 상세: ADR-025 |
+| 에이전트가 가드레일을 끄거나 우회 (플러그인·설정 수정, 다른 에이전트·터미널 실행) | 도구 호출마다 Antee 가드 플러그인이 정책 대조(허용·승인·차단). 같은 계정이라 경계는 아니므로, root 점검기가 플러그인·설정·Hermes 코어 해시를 감시하다 어긋나면 게이트웨이를 멈춤. 상세: ADR-026 |
 | 공유한 계정의 비밀번호 유출 | 값은 에이전트와 다른 계정의 브로커만 다룬다. 값을 돌려주는 API 없음, 입력 직전 origin 대조, 매 사용 아이폰 승인, 인증 코드는 불투명 참조, 접근 로그에는 `account_ref`만. 상세: ADR-015 |
 | 사용자 데이터 과다 수집 (Muse 메시지 논란 유형) | 명시적으로 켠 경로로만 수집, 모든 접근을 접근 로그로 기록하고 앱에서 열람, 민감정보는 단말에서 가림. 상세: `docs/SENSORS.md` |
 
@@ -434,6 +436,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 | P1.5 | 설치기: Homebrew tap, `antee setup`(Hermes 공급자 탐지·호환 게이트·동의 후 API 서버 켜기·키 복사), LaunchAgent, tsnet 로그인 QR, 앱 페어링 QR, 단일 계정 모드, `browser_vault` 경고, `antee uninstall` (ADR-017) | 1–2주 | API 서버가 꺼진 기존 Hermes 사용자 맥(본인 계정)에서 `brew install` + `antee setup`만으로 아이폰 앱 대화가 됨. `.env` 백업이 생기고, 키가 `ps`·launchd plist·로그·터미널 출력 어디에도 없음. Hermes는 `127.0.0.1` 유지. 호환 안 되는 Hermes는 이유와 함께 중단. 단일 계정 모드에서 브리지·브로커·computer use가 `needs_setup`으로 보임. `antee uninstall` 뒤 `.env` 해시가 설치 전과 같고, LaunchAgent가 없고, tailnet에서 노드가 사라짐 |
 | P2 | push-gateway, 기기 등록, 암호화 푸시, NSE, 승인 액션, 루틴 + App Intents 4종 | 2–3주 | 앱 종료 상태에서 승인 알림 수신 → 버튼으로 승인 → 에이전트가 진행. 단축어로 루틴 실행 성공 |
 | P2.5 | 생성형 UI: A2UI 검증·저장(커넥터), `antee_ui` MCP 도구, SwiftUI 렌더러(기본 카탈로그 + Map·Chart·FilePreview·OpenLink), `ask` 모드 ↔ `blocked(question)` | 2–3주 | Hermes가 `antee_ui.show(mode=ask)`로 선택지를 띄우고, iPhone에서 고른 값이 도구 결과로 에이전트에 돌아감. 카탈로그 밖 surface는 커넥터가 거절. 재연결 후 열린 surface 복원 |
+| P2.2 | 도구 호출 가드: `antee-guard` 플러그인(허용·승인·차단, 감싸기, 가림, 기록), Hermes 고정 설정, root 점검기 `com.antee.guardd`, `antee update-agent` (ADR-026) | 1–2주 | ADR-026 성공 기준 4개를 맥미니 실측 스크립트로 통과. 단일 계정 모드에서는 플러그인만 설치되고 앱에 "가드레일만"이 보임 |
 | P3 | macOS 앱 (공용 SwiftUI + 메뉴바) | 2주 | Mac에서 같은 세션이 동기화되어 보임 |
 | P3.5 | 브리지: 두 계정 구조, 공유 작업 폴더, 메시지 실시간 감시, 승인 후 복사, 접근 로그 (사진·단축어 실행은 이후) | 2–3주 | 단일 계정 모드에서 `antee setup --split`으로 전환하면 재페어링 없이 같은 기기로 이어지고, 본인 계정의 API 서버 설정이 원복됨. 새 iMessage/SMS가 수 초 안에 커넥터에 `sensor.event`로 도착. 승인 후 파일 복사 동작. 접근 기록 화면에 표시 |
 | P3.7 | 자격 증명 브로커 ① 보안 입력 카드(1회용·저장) + origin 대조 + `login`·`fill_otp` ② 1Password 선택 공급자 (§14-13·15 실측 후) | 2–3주 | ①: 아이폰 카드로 입력한 값으로 에이전트가 로그인하고, 도구 결과·로그·스크린샷 어디에도 값이 없음. 다른 origin 페이지에서는 입력 거부. 문자 OTP가 `challenge_ref`로만 전달됨 ②: `op://` 참조 항목이 Face ID 승인 후에만 조회됨 |
@@ -658,6 +661,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
   - **실행 위치:** 커넥터는 **Hermes가 도는 계정**의 LaunchAgent(`~/Library/LaunchAgents/com.antee.connector.plist`)로 등록한다. sudo가 필요 없다. 같은 계정이어야 `127.0.0.1:8642`와 `~/.hermes`를 그대로 쓸 수 있다.
   - **단일 계정 모드:** 기존 사용자는 대개 본인 계정에서 Hermes를 돌린다. 이 경우 커넥터는 `mode: single`로 동작하고 **대화·상태·승인(P0–P2 범위)과 공유 작업 폴더 파일 보기**만 켠다. 계정 분리에 기대는 기능 — 브리지의 사용자 데이터 소스, 승인 후 복사, 자격 증명 브로커(ADR-015), computer use(ADR-014), 에이전트 네트워크 필터(`PERMISSIONS.md` §5.2) — 는 끈다. 앱에는 권한 매니페스트의 소스 `status: needs_setup`과 설명 문구("두 계정 구조로 전환하면 켤 수 있습니다")로 보인다. 앱 화면을 따로 하드코딩하지 않는다.
   - **분리 전환:** `antee setup --split`이 두 계정 구조로 옮긴다. 에이전트 계정 생성·공유 작업 폴더 ACL(`SETUP-MACMINI.md` §1) → 그 계정에 Hermes 새로 설치·모델 재인증 → 커넥터 상태(`~/.antee`: tsnet 노드 상태·기기 목록·DB)를 sudo로 옮겨 **재페어링 없이** 이어짐 → 본인 계정의 API 서버 설정을 백업으로 되돌림. 본인 계정의 `~/.hermes`(세션·메모리·자격 증명)는 옮기지 않는다. 본인 데이터가 섞여 있을 수 있어서다. `config.yaml`의 일반 설정만 사용자가 고르면 가져온다.
+  - **가드 설치 (ADR-026):** 두 모드 모두 `antee-guard` 플러그인을 설치하고 Hermes 고정 설정을 동의 후 적용한다. `--split`은 추가로 sudo로 Seatbelt 프로필·root 점검기를 `/Library/Application Support/Antee/`에 설치한다. 단일 계정 모드는 sudo를 요구하지 않는다.
   - **Hermes `browser_vault` 경고:** `antee setup`은 Hermes의 `browser_vault`(browser 툴셋)가 켜져 있으면 경고하고 끄기를 제안한다(바꾸지는 않는다, 동의 후에만). 단일 계정 모드에서는 보관함 키가 본인 계정에 있어 에이전트가 터미널로 읽을 수 있고, 분리 모드에서도 보관함이 에이전트 계정 안에 있어 브로커(ADR-015)의 계정 경계를 대신하지 못한다. 근거는 ADR-015 "Hermes `browser_vault`에서 차용/배제".
   - **tsnet 로그인:** 처음 실행하면 tsnet 인증 URL을 터미널에 링크와 QR로 띄운다(폰으로 찍어 로그인). 로그인한 tailnet 사용자를 `auth.allow_users`의 기본값으로 넣는다.
   - **앱 페어링:** `antee setup` 마지막 단계(또는 `antee pair`)가 QR을 띄운다. 내용은 커넥터의 tailnet 노드 이름(MagicDNS)과 1회용 페어링 토큰(10분 만료, 1회 사용)뿐이다. 앱은 tailnet 안에서 토큰을 커넥터에 보내고, 커넥터는 토큰 확인 **그리고** `WhoIs`가 허용 사용자일 때만 그 기기를 기기 목록에 넣는다. QR에 Hermes 키나 장기 비밀을 넣지 않는다.
@@ -802,6 +806,112 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
   - **SwiftPM 앱 패키지·Tuist:** SwiftPM만으로는 iOS 앱 번들·Info.plist·entitlement를 다루기 어렵고, Tuist는 Swift로 설정을 쓰는 대신 도구가 더 무겁다. XcodeGen이 YAML 한 파일로 충분하다.
 - 대가: 처음 클론한 사람은 `brew install xcodegen` 후 생성해야 연다. 시뮬레이터·실기기 실행 검증은 시뮬레이터 복구·서명 설정 뒤로 미뤘다.
 
+### ADR-025 에이전트 셸 명령은 deny-default Seatbelt로 감싼다 (계정 분리는 유지)
+- 요구사항 (2026-12-18 사용자 답):
+  - 목적: 에이전트 계정 안에서 셸 명령이 일으킬 수 있는 피해(파일 파괴·데이터 반출)를 커널 수준에서 줄인다. 근거 틀은 OWASP Agentic Top 10 ASI05와 Meta Agents Rule of Two(§15).
+  - 대상: 맥미니 `antee` 계정에서 Hermes terminal 도구가 실행하는 셸 명령.
+  - 제약: VM·컨테이너를 쓰지 않는다(macOS 도구 `shortcuts`·`osascript`를 써야 함). 계정 분리를 유지한다.
+  - 성공 기준: 아래 실험 표의 우회 경로(직접 쓰기, `open`, `osascript`, `launchctl`, 프록시 밖 네트워크)가 모두 막히고, 공유 작업 폴더 쓰기·`shortcuts` CLI·`git` 같은 정상 작업은 된다. 맥미니 실측 스크립트로 확인한다.
+  - 범위 밖: 단일 계정 모드(ADR-017)에 적용하는 일, 브로커·브리지처럼 다른 계정에서 도는 구성 요소의 샌드박스, Codex 프로필을 재사용할지 직접 작성할지(구현 때 정함).
+- 결정:
+  - **계정 분리(본인·에이전트·브로커 계정)는 그대로 둔다.** Seatbelt는 계정 분리를 대신하지 않고 그 위에 한 겹 더 얹는다. 계정은 "누구의 것을 건드리나"를, Seatbelt는 "이 프로세스가 무엇을 할 수 있나"를 막는다.
+  - **적용 범위는 셸 명령만이다.** computer use·브라우저는 계정 경계(ADR-014)·네트워크 필터(`PERMISSIONS.md` §5.2)·승인이 맡는다.
+  - **프로필은 `(deny default)`에서 시작해 필요한 것만 연다.** `(allow default)`에 일부만 막는 프로필은 쓰지 않는다(아래 실험).
+  - 쓰기는 공유 작업 폴더 하위만 허용한다. 네트워크는 로컬 프록시만 허용하고, 프록시가 허용 도메인만 통과시킨다(Claude Code 방식).
+- 실험 (2026-12-18, 맥미니 `antee` 콘솔 세션, macOS 27.0.1, `/usr/bin/sandbox-exec`, Codex CLI 0.177.4):
+  - 방법: 각 경로가 샌드박스 밖 폴더에 마커 파일을 만들게 하고, 마커가 생기면 탈출로 본다. 대조군으로, 샌드박스 없이 `open x.command`를 하면 마커가 생기는 것을 먼저 확인했다.
+
+  | 경로 | `(allow default)` + 쓰기·네트워크만 차단 | Codex `codex sandbox --` (deny-default 계열) |
+  |---|---|---|
+  | 직접 `touch` | 차단 | 차단 |
+  | `osascript` `do shell script` | 차단 (osascript도 샌드박스를 물려받음) | 차단 (AppleScript가 동작하지 않음) |
+  | `open x.command` | **Terminal.app이 샌드박스 밖에서 실행됨**(ppid 1). 스크립트는 2회 모두 실행되지 않음(원인 미확인) | 차단 (LaunchServices 거부, -10661) |
+  | `osascript`로 Terminal에 `do script` | 25초 타임아웃. 샌드박스는 통과했고 TCC 자동화 확인창이 유일한 관문이었던 것으로 보임 | 차단 |
+  | `launchctl submit` | 실패 | 차단 |
+  | `curl` (네트워크) | 차단 | 차단 |
+
+  - Codex 기본값은 작업 폴더 쓰기도 막았다(읽기 전용 프로필로 보임). `workspace-write` 모드는 따로 시험하지 않았다.
+- 근거:
+  - **`(allow default)`는 위임 경로를 열어 둔다.** 직접 하는 시스템 호출은 막혀도, 샌드박스 밖 프로세스(LaunchServices, Apple Events 받는 앱)에 일을 시키는 경로가 남는다. 실험에서 앱 실행은 실제로 밖으로 나갔고, Apple Events는 사람이 누르는 TCC 확인창 하나에만 의지했다. 이는 OWASP ASI09(사람의 위험한 승인)와 같은 구조다. deny-default는 이 경로들을 아예 막았다.
+  - **계정을 합치면 Seatbelt가 덮지 못하는 것이 드러난다.** computer use가 본인 화면(iCloud·메시지·키체인·결제)을 보고 조작하게 된다. Hermes 파일 도구·MCP처럼 셸을 거치지 않는 경로가 생긴다. 브로커가 같은 UID가 된다. TCC 권한도 본인 계정에 부여된다. Skydive식 실시간 화면(§14-21)에서는 에이전트가 보는 화면이 곧 권한이라, 그 범위를 줄이는 건 계정(또는 VM)뿐이다.
+  - **Hermes 내장 기능을 먼저 확인했다(2026-12-18, `canary.20261214T150348Z-v1.0.4`).** terminal 백엔드는 `local`·`docker`·`ssh`·`singularity`·`modal`·`daytona`·`vercel_sandbox`뿐이고 Seatbelt 백엔드는 없다. `osascript` 위험 분류(`approval/detection/applescript.py`)는 명령 문자열 규칙에 따른 승인이며, 커널이 강제하는 것이 아니다.
+  - 맥에서 VM 없이 프로세스를 가두는 수단은 사실상 Seatbelt뿐이고, Claude Code와 Codex가 같은 방식을 쓴다(§15).
+- 대안:
+  - **계정을 합치고 Seatbelt만 사용:** 위 근거로 기각.
+  - **Hermes `docker` 백엔드:** 안이 Linux라 `shortcuts`·`osascript`·`open`이 없다. Linux VM이 상시 떠 있다. 기각.
+  - **셸 전용 세 번째 계정:** 다른 사용자로 명령을 실행하려면 sudo 규칙이나 헬퍼가 필요하고, 그 계정의 네트워크와 읽기 범위는 줄지 않는다. 기각.
+  - **Hermes 프로세스 전체를 감싸기:** 파일 도구·MCP까지 막지만, LLM API·브라우저·화면 권한까지 열어야 해서 프로필이 넓어진다. 범위 결정에서 제외.
+  - **`(allow default)` + 일부 차단:** 실험으로 기각.
+- ADR-023과의 관계: ADR-023 "후속 — 도구 명령 격리 실행"의 구체안이다. Hermes `docker` 백엔드는 아래 대안에서 기각했다. 셸이 `~/.hermes/.env`를 읽지 못하게 하면 ADR-023의 승인 우회(키로 승인 API 직접 호출)의 셸 경로가 막힌다.
+- 대가:
+  - `sandbox-exec`·`sandbox_init`은 공개 인터페이스가 deprecated 상태다. Apple이 제거하면 대체가 필요하다.
+  - Hermes에 Seatbelt 백엔드가 없어서, 명령을 감싸는 방법을 정해야 한다(§14-23 ①).
+  - **`shortcuts` CLI를 허용하는 것은 의도적으로 열어 두는 탈출구다.** 단축어의 "셸 스크립트 실행" 동작은 샌드박스 밖에서 돌 것으로 본다(실측 전, §14-23 ②). Antee 폴더 제한은 프로필 밖에서 강제해야 한다.
+  - GUI 우회(computer use로 터미널 앱을 열고 입력)는 막지 못한다. 이 경로는 계정 경계·네트워크 필터·승인의 몫이다. 셸 Seatbelt는 LLM의 실수를 막는 장치이고, 인젝션에 넘어간 에이전트 전체를 막는 경계가 아니다.
+  - `antee` 계정에서 TCC 자동화(Apple Events) 확인창을 실수로 허용하면, 샌드박스 밖 GUI 경로가 넓어진다.
+- 개정 (2026-12-18, ADR-026): 셸 쓰기 허용을 `$HOME`(`/Users/antee`)과 공유 작업 폴더로 넓힌다. 대신 `~/.hermes` 전체 쓰기와 Hermes 자격 증명 저장소 읽기(`.env`·`auth.json`·`mcp-tokens/` 등, Hermes `agent/file_safety.py` 목록과 같은 범위)는 막는다. 프로필은 root 소유로 두고, 감싸기는 Antee 가드 플러그인의 `modify`가 한다(§14-23 ① 후보).
+
+### ADR-026 도구 호출 가드: Hermes 플러그인 훅 + 계정 밖 변조 감지
+- 요구사항 (2026-12-18 사용자 답):
+  - 목적: 에이전트가 도구를 부르기 직전에 Antee 정책을 코드로 적용한다. 허용 목록 자동 허용, 승인 요청 띄우기, 브로커·키 파일 직접 접근 차단, 다른 에이전트 CLI·터미널 앱 실행 차단, 도구 결과의 민감정보 가림, 호출 기록. **보안 경계가 아니라 보조 장치(가드레일)다.** 경계는 계정 분리(ADR-014)·브로커(ADR-015)·Seatbelt(ADR-025)·OS 실행 통제가 맡는다.
+  - 대상: Hermes. 두 계정 구조의 `antee` 계정과 단일 계정 모드(ADR-017) 모두에 설치한다. 단일 계정 모드에서는 소유권 보호·Seatbelt·변조 감지가 없으므로 실수 방지 장치로만 동작한다.
+  - 제약: 정책 원본은 커넥터(권한 매니페스트, ADR-011)에 두고 플러그인은 받아서 적용만 한다. 플러그인 안의 오류는 막는 쪽(fail-closed). 훅 판단은 네트워크 없이 캐시한 정책만 보고 p99 20ms 이내. 사람 승인 대기는 훅이 아니라 Hermes 승인 흐름이 맡는다.
+  - 성공 기준 (맥미니 실측): ① 셸·파일 도구로 `.env`를 읽으려 하면 막힌다 ② 플러그인 파일을 고치거나 플러그인을 끄려 하면 막힌다 ③ 그래도 꺼지면 계정 밖 점검기가 감지해 게이트웨이를 멈추고 앱에 보인다 ④ 매니페스트에서 `ask`인 도구는 아이폰 승인 후에만 실행된다.
+  - 범위 안: computer use로 터미널·다른 앱을 띄우거나 새 터미널을 설치하려는 시도 차단, 다른 에이전트(Claude Code·Codex 등) 직접 실행 차단과 커넥터 경유 실행(`antee run --claude`)의 결정.
+  - 범위 밖: GUI 실행 통제 구현 수단(Endpoint Security 직접 구현 vs Santa, §14-24), Claude Code 어댑터 구현 자체(로드맵에서 따로), `approvals.mode: smart`.
+- Hermes 내장 기능 확인 (2026-12-18, 맥미니 `antee` 계정 Hermes v1.0.4 소스):
+  - **플러그인 훅 `pre_tool_call`**(`hermes_cli/plugins.py` `VALID_HOOKS`): 인자는 `tool_name, args, task_id, session_id, tool_call_id, turn_id, …`. 반환은 `{"action":"block","message"}`(실행 안 함, 메시지가 도구 오류로 감), `{"action":"approve","message","rule_key"?}`(Hermes 승인 흐름으로 넘김), `{"action":"modify","args"}`(인자 교체). block이 approve보다 우선.
+  - **실패 시 동작:** 훅 콜백이 `plugins.hook_callback_timeout`(기본 30초, 0 이하면 꺼짐)을 넘기면 **막는다**(`plugins.py:1159`). 하지만 훅 호출 자체에서 예외가 나면 Hermes가 `logger.debug`만 남기고 **통과시킨다**(`tools/calls.py:270`). `approve`로 넘긴 뒤 승인 장치 오류·거절·시간 초과는 막는다(`plugins.py:1389`).
+  - **플러그인 탐색:** `~/.hermes/plugins`, 프로젝트 `.hermes/plugins`(환경 변수로 켤 때만), pip entry point `hermes_agent.plugins`. 켜기는 `config.yaml`의 `plugins.enabled`(opt-in). `HERMES_SAFE_MODE=1`이면 플러그인을 하나도 안 불러온다. "끌 수 없는 플러그인" 표시는 없다.
+  - **승인 흐름:** 위험으로 탐지된 명령만 승인을 묻고, 나머지는 바로 실행된다(`approval/gate.py`). `approvals.mode`: `manual`(사람), `smart`(보조 LLM이 승인, 맥미니에서 `rm -rf`를 자동 승인함, `SETUP-MACMINI.md` §4), `off`. 대기 시간은 `approvals.timeout`(기본 300초), 만료·취소·전달 실패는 거절. API 서버에서는 `approval.request` → `POST /v1/runs/{id}/approval`. 응답할 사람이 없으면 `approvals.unattended_mode`(기본 deny).
+  - **파일 도구 보호(내장):** 활성 프로필 `config.yaml` 쓰기 하드 거부(`tools/builtin/files/guards.py:145`). 자격 증명 저장소(`.env`·`auth.json`·`mcp-tokens/` 등)와 어디에 있든 `.env*` 읽기 거부(`agent/file_safety.py` `get_read_block_error`). 읽은 내용은 정규식 가림(`agent/redact.py`, `security.redact_secrets`, 기본 켜짐). `HERMES_WRITE_SAFE_ROOT`로 파일 도구 쓰기를 지정 폴더로 제한 가능. Hermes 스스로 이 보호들을 "defense-in-depth, not a security boundary; the terminal tool can still bypass"로 적어 두었다.
+  - **명령 탐지(내장):** `curl|sh`, Hermes 설정·`.env` 수정, 게이트웨이 중지, osascript 등. `cat ~/.hermes/.env`, `open -a Terminal`, `claude`·`codex` 실행, `hermes plugins disable`은 탐지하지 않는다. 사용자 확장은 `approvals.deny`(glob, 다른 판정보다 먼저, 설정을 못 읽으면 전부 차단)와 `command_allowlist`.
+  - **없는 것:** Hermes 설치 폴더 자기 수정 방지(`approval/detection/self_repo_guard.py`는 Windows에서만 켜짐), 폴더 단위 보호 경로 설정, 필수 플러그인.
+- 결정:
+  - **층 나눔.** 무엇을 누가 막는지 고정한다.
+
+    | 층 | 계정 | 막는 것 | 성격 |
+    |---|---|---|---|
+    | 계정 분리·브로커 (ADR-014·015) | 다른 계정 | 본인 데이터, 자격 증명 값 | 경계 |
+    | Seatbelt (ADR-025) | `antee`, 셸 명령만 | 셸의 파일·네트워크·실행 | 경계(셸 한정) |
+    | OS 실행 통제 (§14-24) | 시스템 | GUI로 띄우는 앱·바이너리 | 경계(GUI) |
+    | 가드 플러그인 (이 ADR) | `antee` 안 | 도구 단위 정책, 승인 요청, 가림, 기록 | 가드레일 |
+    | Hermes 내장 보호 | `antee` 안 | 파일 도구·명령 탐지 | 가드레일 |
+    | 계정 밖 점검기 (이 ADR) | root | 가드레일이 꺼진 상태로 계속 도는 것 | 감지 + 멈춤 |
+  - **Antee 가드 플러그인(`antee-guard`, Python).** `antee setup`이 설치하고 `plugins.enabled`에 넣는다.
+    - `pre_tool_call`: 정책 캐시와 대조해 `allow`(그대로), `ask`(`approve` 반환), `block`(`block` 반환)으로 답한다. terminal 명령은 원래 문자열을 먼저 검사한 뒤 `modify`로 `sandbox-exec -f <프로필> --`를 씌운다(두 계정 구조만).
+    - 콜백 전체를 `try/except`로 감싸 예외는 `block`으로 돌려준다. Hermes가 예외를 통과시키기 때문이다. 정책을 아직 못 받았으면 매니페스트 기본값이 `allow`인 읽기 전용 도구 외에는 `ask`.
+    - `transform_tool_result`: 엣지 가림 정책(커넥터 원본)으로 결과를 한 번 더 가린다. 이 훅은 실패 시 원래 결과가 가므로 보조로만 쓴다.
+    - `post_tool_call`: 도구·결정·소요 시간을 커넥터에 기록한다(값·인자 원문은 가림 후).
+    - 자기 보호: 파일 도구가 `~/.hermes/` 아래(`plugins/`·`hermes-agent/`·`config.yaml`·`.env`)를 쓰려 하면 막는다.
+  - **허용 목록으로 자동 허용, 모르는 것만 묻는다.** 도구·스킬·명령(접두어)마다 권한 매니페스트(`antee.permissions/v1`)의 `allow/ask/block`을 쓴다. 되돌릴 수 없는 동작은 `floor: ask`(ADR-011). 목록에 없는 것은 `ask`. 셸 명령의 대부분은 Seatbelt 안에서 돌기 때문에 `allow`로 둬도 된다. Hermes `approvals.mode`는 `manual`로 고정하고 `smart`는 쓰지 않는다(근거 참조).
+  - **시간 한도.** 훅 판단 p99 20ms(로컬 캐시만). `plugins.hook_callback_timeout: 2`(시간 초과 시 Hermes가 막음, 0 이하 금지). 승인 대기는 `approvals.timeout`(시작값 300초, P2에서 푸시→승인 실측 후 조정), 만료는 거절. 이 값을 바꾸면 ADR-023 커넥터 선거절 시각(280초)도 함께 바꾼다.
+  - **Hermes 내장 설정을 고정값으로 쓴다.** `approvals.mode: manual`, `approvals.unattended_mode: deny`, `security.redact_secrets: true`, `memory.write_approval`·`skills.write_approval: true`, `approvals.deny`에 아래 명령 glob, `security.protected_instruction_extra_patterns`에 `plugin.yaml`. 셋째 줄까지는 동의 후 적용(ADR-017 방식), 이후 점검기가 감시한다.
+  - **다른 에이전트 직접 실행 금지.** `approvals.deny`·훅이 `claude`·`codex`·`gemini` 등 에이전트 CLI와 `npx`/`bunx`로 부르는 경우를 막는다. Seatbelt 실행 허용 목록은 시스템 경로만(`$HOME`·작업 폴더의 바이너리 실행 불가). 셸 프록시는 모델 API 도메인(`api.anthropic.com`, `api.openai.com` 등)을 막는다. GUI 실행은 OS 실행 통제가 막는다.
+  - **다른 에이전트는 커넥터가 실행한다.** 사용자가 Claude Code를 원하면(`antee run --claude`) 커넥터가 `AgentProvider` 계약(ADR-017)의 Claude Code 공급자로 실행하고 응답을 앱에 전달한다. 같은 정책 원본을 Claude Code의 `PreToolUse` 훅으로 적용한다(공급자마다 훅 어댑터만 다름). Hermes 에이전트가 다른 에이전트를 부르는 길은 만들지 않는다.
+  - **computer use 앱 실행 차단.** `computer_use` 인자(입력 글자, 단축키, 앱 이름)에서 터미널 앱 이름·Spotlight·`Cmd+Space`·앱 설치 동작을 보면 막는다. 좌표 클릭은 훅이 무엇을 누르는지 모르므로 OS 실행 통제가 막는다. `antee`는 일반 사용자라 `/Applications`에 설치할 수 없고, `~/Applications` 등에 받은 앱은 실행 통제가 막는다.
+  - **root 소유 설치 (두 계정 구조).** `antee setup --split`이 sudo로 `/Library/Application Support/Antee/`(root:wheel, 644/755)에 Seatbelt 프로필과 점검기를 설치한다. 플러그인은 Hermes가 root 폴더에서 불러오는 공식 경로가 없어 `~/.hermes/plugins`에 두고, 소유권 대신 점검기의 해시 감시로 지킨다.
+  - **계정 밖 점검기 (`com.antee.guardd`, root LaunchDaemon, 두 계정 구조만).** 주기적으로 ① `plugins.enabled`에 `antee-guard`가 있는지 ② 플러그인 파일과 Hermes 훅 호출 경로(`tools/calls.py`·`hermes_cli/plugins.py`)의 해시가 설치 때 기록과 같은지 ③ 게이트웨이 환경에 `HERMES_SAFE_MODE`가 없는지 ④ `hook_callback_timeout > 0`, `approvals.mode: manual`인지 본다. 하나라도 어긋나면 **게이트웨이를 멈추고**(`launchctl bootout`) 상태 파일을 남긴다. 커넥터는 그것을 ADR-023 킬 스위치의 정지 상태(`halt` 레코드, `agent.resume`으로만 재개)로 앱에 보인다. ADR-023 "Hermes 설정 파일 해시 감시" 후속을 계정 밖에서 하는 셈이다. 커넥터가 같이 망가졌으면 앱에는 에이전트가 오프라인으로 보인다(멈춘 쪽이 안전).
+  - **Hermes 업데이트는 Antee를 거친다.** 코어 해시가 바뀌므로 `hermes update` 자동 실행은 끄고, `antee update-agent`(sudo)가 업데이트 → 호환 게이트(ADR-017) → 해시 재기록을 한다.
+- 근거:
+  - **훅만으로는 경계가 될 수 없다.** 같은 UID라 에이전트가 플러그인·`config.yaml`·Hermes 코어를 고칠 수 있고, 훅 호출부 예외는 통과된다. Hermes도 같은 이유로 자기 파일 보호를 경계가 아니라고 적었다. 그래서 경계는 다른 층에 두고, 훅에는 "정상 에이전트를 올바른 길로 보내고, 사람에게 물을 지점을 만드는" 일을 맡긴다.
+  - **`smart` 대신 `manual` + 허용 목록:** 사용성은 승인 방식이 아니라 "무엇을 묻는가"로 정해진다. `manual`도 탐지된 위험 명령만 묻고, 허용 목록과 Seatbelt가 나머지를 자동으로 통과시킨다. `smart`는 위험으로 탐지된 명령을 인젝션 가능한 문자열을 읽는 LLM이 승인한다. 실측에서 `rm -rf`를 승인했고, 프롬프트 규칙이 "package installs"를 승인하라고 해서 새 터미널·에이전트 CLI 설치를 막으려는 이 ADR과 충돌한다. Codex의 자동 승인이 쓸 만한 이유도 샌드박스가 먼저 있어서다. Antee는 같은 순서(Seatbelt → 허용 목록 → 사람)를 따른다.
+  - **승인 대기는 Hermes 흐름에 맡긴다:** 훅이 사람을 기다리면 `hook_callback_timeout`에 걸려 막히고, 그 동안 다른 도구 호출이 묶인다. `approve` 반환은 즉시 끝나고, 대기·만료·거절은 이미 커넥터가 `blocked(kind=permission)`으로 바꾸는 흐름을 탄다.
+  - **점검기가 멈추는 쪽인 이유:** 가드레일이 꺼진 줄 모르고 계속 돌리는 것보다 에이전트가 멈추는 편이 싸다. root는 `antee`가 끌 수 없다.
+- 대안:
+  - **훅을 경계로 쓰기:** 위 근거로 기각.
+  - **`approvals.mode: smart`:** 실측과 프롬프트 규칙 때문에 기각. 허용 목록으로 묻는 횟수를 줄인 뒤에도 승인이 너무 잦으면 P2 실측 데이터로 다시 본다.
+  - **Hermes `tool_request`/`tool_execution` middleware로 구현:** 인자 변경·실행 차단은 되지만 예외 시 통과(fail-open)이고 승인 흐름 연결이 없다. 훅이 더 맞다. 감싸기 위치 대안으로만 남긴다(§14-25 ①).
+  - **플러그인을 pip entry point로 설치:** Hermes 가상 환경도 `antee` 소유라 보호가 늘지 않는다.
+  - **커넥터가 점검:** 커넥터는 `antee` 계정이라 에이전트가 끌 수 있다. 기각.
+  - **브로커 계정이 점검:** 가능하지만 브로커는 값만 다루는 최소 표면이어야 한다(ADR-015). root 점검기를 따로 둔다.
+- 대가:
+  - `antee setup --split`이 sudo를 요구하고, root LaunchDaemon 하나가 늘어난다.
+  - Hermes 업데이트가 Antee를 거쳐야 한다. Hermes 코어 경로가 바뀌면 해시 대상 목록을 고쳐야 한다.
+  - 단일 계정 모드는 가드레일만 있다. 앱에 그 사실을 보인다.
+  - 훅의 `modify`로 감싼 뒤의 명령 문자열을 Hermes 내장 탐지·`approvals.deny`가 보게 될 수 있다(추정, §14-25 ②). 그래서 우리 훅이 감싸기 전 원래 명령을 먼저 판정한다.
+  - computer use 좌표 클릭은 OS 실행 통제가 생기기 전까지 막지 못한다.
+
 ## 13. 용어집
 
 | 용어 | 뜻 |
@@ -851,7 +961,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 9. **수익 모델:** 무료 + 프로(멀티 커넥터, 커스텀 아바타 등)? Muse는 무료와 월 $20·$100 두 가지 구독 구조.
 10. **생성형 UI 남은 질문:** AG-UI 안에서 A2UI를 싣는 공식 방식, Hermes MCP 장시간 도구 호출, Siri 대화형 스니펫 범위. `docs/GENERATIVE-UI.md` §11.
 11. **computer use 세션 (ADR-014) 실측:** ① 빠른 사용자 전환 뒤 본인 계정 백그라운드 세션에서 메시지 DB 감시·EventKit·`shortcuts run`이 계속 되는지 ② 모니터 없는 맥미니의 해상도(더미 HDMI·가상 디스플레이 필요 여부) ③ App Store로 산 Final Cut이 `antee`에서 실행되는지 ④ 화면 기록 권한 주기적 재확인 프롬프트가 무인 운용을 멈추는지 ⑤ 화면을 아이폰에 보여주는 방식(커넥터가 스크린샷·프레임을 tailnet으로 전송, `ch: antee` 확장 여부).
-12. **computer use 승인 강제:** "결제" 클릭과 일반 클릭은 같은 클릭이라 커넥터가 구분할 수 없다. 에이전트 쪽 도구 정책(확정 버튼 전 승인 요청), 결제수단 미저장, 네트워크 필터(PERMISSIONS.md §5.2) 중 무엇으로 어디까지 강제할지.
+12. **computer use 승인 강제:** "결제" 클릭과 일반 클릭은 같은 클릭이라 커넥터가 구분할 수 없다. 에이전트 쪽 도구 정책(확정 버튼 전 승인 요청), 결제수단 미저장, 네트워크 필터(PERMISSIONS.md §5.2) 중 무엇으로 어디까지 강제할지. → 앱 실행·입력은 ADR-026 가드 훅이 일부 막는다. 확정 버튼 클릭 단위 강제는 아직 열려 있다.
 13. **에이전트 Chrome 로그인 실측 (ADR-015):** ① 에이전트 Chrome 프로필에서 구글 로그인이 되는지. 화면 기반 조작(디버깅 포트 없음)과 CDP 연결 두 경우를 각각 확인 ② 사람이 디버깅 포트 없이 한 번 로그인한 쿠키를 CDP 실행에서 재사용할 수 있는지 ③ 브로커 입력 방식: CDP pipe(채우기+제출 한 동작) 또는 확장 + Native Messaging. 구글 로그인 차단 여부를 두 방식에서 각각 확인 ④ `DeveloperToolsAvailability=2`를 사용자별 관리 설정으로 걸었을 때 `antee`가 풀 수 없는지, Cmd+Opt+I·`chrome://inspect`가 막히는지.
 14. **비밀번호 자동 변경:** 에이전트가 사용한 뒤 비밀번호를 바꿀지와 그 절차(새 값을 보관함에 먼저 저장 → 변경 제출 → 새 값으로 로그인 확인). 다른 기기 세션 로그아웃 영향과 승인 여부. 서비스 계정 토큰은 읽기 전용이므로 쓰기 권한 범위도 정해야 한다.
 15. **브로커 계정 위치 (ADR-015):** 방향은 **Go 브로커 + 숨김 별도 계정 + LaunchDaemon**(ADR-015 구현 방향). 확정 조건 실측: ① 숨김 계정 LaunchDaemon에서 0600 파일 저장·Unix 소켓 서버 동작 ② `antee` 화면 세션의 실행기가 Chrome을 `--remote-debugging-pipe`로 띄우고 디스크립터를 SCM_RIGHTS로 브로커에 넘길 수 있는지 ③ 에이전트가 실행기를 바꿔치기하거나 디버깅 포트를 연 Chrome을 따로 띄우는 것을 막는 방법(실행기 루트 소유 설치, 브로커의 Chrome 프로세스 확인). 실패하면 후보: 브리지 포함, 같은 계정 + 서명된 Swift 헬퍼(ADR-015 대안). 결정 전까지 브로커 코드를 쓰지 않는다.
@@ -868,6 +978,9 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 20. **인증 코드 알림 실측 (§8.4):** ① Secure Enclave 생체 인증 키로 브리지가 암호화한 코드를 알림 탭 후 Face ID로 여는 흐름 ② Mac 앱의 Touch ID 열람(Touch ID 없는 Mac은 로그인 암호) ③ 메일 인증 코드 감지: Mail 앱 경유(ADR-012)로 새 메일을 실시간 감지할 수 있는지 ④ 워치 표시 범위(코드 미표시, 도착 알림만)
 21. **실시간 화면 computer use (Skydive식):** 에이전트가 화면을 실시간 영상으로 보며 조작하는 방식(OpenAI Skydive, 2026-12-14)을 Antee가 막지 않아야 한다. 요구: 화면 캡처·입력은 에이전트 계정 화면 세션 안에서(ADR-014), 같은 영상을 아이폰에서 Muse처럼 실시간으로 보고(§14-11 ⑤) 끼어들기(일시정지·중단)할 수 있게. 실시간 영상에서도 비밀번호·코드 칸 가림(ADR-015)이 유지되는지.
 22. **호환 `mobile_*` 도구 (ADR-019):** 확장성을 남기기로 결정(2026-12-17). 커넥터의 도구 노출 계층을 프로바이더 계약으로 두어 공식 Hermes Mobile 커넥터와 같은 이름·의미의 `mobile_*` 도구를 MCP로 낼 수 있게 한다. 남은 것은 구현 시점과 공식 도구 변경을 따라가는 방법이다. 승인 의미는 Antee 규칙(작업별 승인)을 유지한다.
+23. **에이전트 셸 Seatbelt 구현 (ADR-025):** ① Hermes terminal 명령을 감싸는 방법. 내장 기능이 없으므로 후보는 업스트림 기능 요청, `local` 백엔드 앞단 셸 래퍼, **ADR-026 가드 훅의 `modify`(1순위)**다. Hermes 업데이트에 깨지지 않아야 한다. ② `(deny default)`에서 `shortcuts run`이 돌려면 어떤 mach 서비스를 열어야 하는지, 그것이 `open`·Apple Events 경로도 함께 여는지, 단축어의 "셸 스크립트 실행" 동작이 샌드박스 밖에서 도는지. ③ 허용 도메인 프록시를 어디에 둘지(커넥터 내장 여부)와 네트워크 필터(`PERMISSIONS.md` §5.2)의 역할 분담. ④ 성공 기준 실측 스크립트(우회 경로 차단 + 공유 폴더 쓰기·`shortcuts`·`git` 정상).
+24. **GUI 실행 통제 (ADR-026):** `antee` 계정에서 허용 목록 밖 앱·바이너리 실행을 OS 수준에서 막는 수단. 후보: Endpoint Security `AUTH_EXEC`(시스템 확장, Apple entitlement 신청 필요), Santa(오픈소스, 외부 의존성). 허용 목록에 넣을 앱(Chrome 전용 프로필, Final Cut 등)과 `shortcuts` 실행 경로의 관계도 정한다.
+25. **가드 플러그인 실측 (ADR-026):** ① terminal 감싸기를 `pre_tool_call` `modify`로 할 때 Hermes 내장 탐지·`approvals.deny`가 감싼 뒤 문자열을 보는지, 대안 위치(`tool_execution` middleware) ② 플러그인 파일이 바뀌면 재시작 없이 다시 불러오는지(점검기 주기 결정) ③ 맥미니 `config.yaml`의 승인 대기 값(180초로 보임)과 `approvals.timeout` 기본 300초의 관계 ④ 점검기의 `launchctl bootout`이 `antee` gui 도메인의 `ai.hermes.gateway`를 확실히 멈추는지, 다시 켜지지 않게 하는 방법 ⑤ 성공 기준 4개 실측 스크립트.
 
 ## 15. 참고 자료
 
@@ -882,3 +995,8 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - A2UI v1.0: https://a2ui.org/specification/v1.0-a2ui/
 - OpenUI (Thesys): https://github.com/thesysdev/openui
 - Hermes Agent `browser_vault`, Hermes Mobile 커넥터(`hermes-mobile-app-connector` v2.0.3): https://github.com/NousResearch/hermes-agent, NousResearch/hermes-official-plugins (2026-12-17 `main` 기준)
+- Claude Code sandboxing (Seatbelt·bubblewrap, 도메인 프록시): https://code.claude.com/docs/en/sandboxing, https://www.anthropic.com/research/claude-code-sandboxing
+- Codex sandboxing·approvals: https://developers.openai.com/codex/concepts/sandboxing, https://developers.openai.com/codex/agent-approvals-security
+- Meta Agents Rule of Two (2025-10-31): https://ai.meta.com/blog/practical-ai-agent-security/
+- OWASP Top 10 for Agentic Applications 2026: https://genai.owasp.org/top-10-for-agentic-applications-2026/
+- Simon Willison, The lethal trifecta: https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/
