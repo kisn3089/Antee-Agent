@@ -4,7 +4,7 @@
 - 상태: 초안 v0.1
 - 관련: `docs/DESIGN.md` §6(요약), ADR-006(JSON Schema 단일 원천), ADR-009(AG-UI 채택), ADR-010(상태 모델 = OSC 7501 의미 체계)
 
-이 문서는 앱 ↔ 커넥터, 커넥터 ↔ 에이전트, 커넥터 ↔ 센서 브리지 사이에 오가는 메시지를 정의한다. 핵심 결정은 두 가지다.
+이 문서는 앱 ↔ 커넥터, 커넥터 ↔ 에이전트, 커넥터 ↔ 브리지 사이에 오가는 메시지를 정의한다. 핵심 결정은 두 가지다.
 
 1. **에이전트 대화·도구·사람 개입 이벤트는 AG-UI 표준을 그대로 쓴다.** 직접 이벤트 체계를 만들지 않는다.
 2. **"에이전트가 지금 어떤 상태인가"는 OSC 7501(Program Status Protocol)의 의미 체계로 통일한다.** 입력이 AG-UI든, 터미널 OSC 7501이든, Hermes 고유 이벤트든 하나의 상태 레코드 모델로 정규화하고, 아바타·알림·위젯·워치가 전부 이 모델만 본다.
@@ -22,7 +22,7 @@ Claude Agent SDK ───┤▶ (AG-UI 네이티브)        │                
 (Claude Code·Codex) │                  │        ▼                           │
                     │                  └──▶ 상태 레코드 저장소 ─────────────┼─▶ 아바타·알림·위젯·워치
                     │                       (OSC 7501 의미 체계)            │
-센서 브리지 ────────┤▶ sensor.event, 접근 로그 (Antee 확장)                  │
+브리지 ────────┤▶ sensor.event, 접근 로그 (Antee 확장)                  │
                    └──────────────────────────────────────────────────────┘
 ```
 
@@ -406,7 +406,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 - 스키마: A2UI JSON Schema는 `proto/vendor/a2ui/`(고정 버전), Antee 카탈로그는 `proto/catalogs/`.
 - AG-UI 이벤트 안에 A2UI를 싣는 공식 방식이 확인되면 이 채널을 유지할지 다시 판단한다(`docs/GENERATIVE-UI.md` §11).
 
-## 7. 커넥터 ↔ 센서 브리지
+## 7. 커넥터 ↔ 브리지
 
 - 전송: 브리지 전용 폴더 `/Users/Shared/antee-bridge/bridge.sock`의 Unix 도메인 소켓(공유 작업 폴더 밖, 폴더는 본인 계정 소유 0711, 소켓은 0600 + `user:antee allow write` ACL. 공유 작업 폴더 안에 두면 상속 ACL의 `delete_child`로 에이전트가 소켓을 지우고 같은 경로에 가짜 소켓을 만들 수 있다), 줄 단위 JSON(JSON Lines) 요청/응답 + 브리지 발신 이벤트.
 - 요청 종류: `messages.query`, `messages.watch`, `reminders.query`, `calendar.query`, `photos.query`, `shortcuts.list`, `shortcuts.run`, `files.copy`(승인 토큰 필수).

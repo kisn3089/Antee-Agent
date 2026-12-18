@@ -29,10 +29,10 @@ Slack·Telegram으로 받던 알림/지시를 아바타·파일 뷰어·푸시·
 - 앱 안에서 지오펜스(CoreLocation 상시 위치)를 구현하지 않는다. 위치 트리거는 단축어 "도착/출발" 자동화가 담당한다.
 - 결제·주문·메시지 발송·파일 삭제 등 되돌릴 수 없는 작업은 반드시 사용자 승인을 거친다(상태 레코드 `blocked(kind=permission)` → `run.resume` 또는 `approval.respond`, `docs/PROTOCOL.md` §3.2·§6). 이 단계를 우회하는 코드를 쓰지 않는다.
 - 파일 접근은 커넥터 설정의 허용 폴더(allowlist) 안에서만, 기본 읽기 전용. 기본 허용 폴더는 공유 작업 폴더 `/Users/Shared/antee-workspace` 하나다.
-- **두 계정 구조:** 커넥터·에이전트는 별도 macOS 계정, 센서 브리지는 본인 계정. 에이전트 쪽 코드에서 본인 계정의 파일·DB를 직접 읽는 코드를 쓰지 않는다. 반드시 브리지 요청을 거친다.
+- **두 계정 구조:** 커넥터·에이전트는 별도 macOS 계정, 브리지는 본인 계정. 에이전트 쪽 코드에서 본인 계정의 파일·DB를 직접 읽는 코드를 쓰지 않는다. 반드시 브리지 요청을 거친다.
 - **화면 세션은 에이전트 계정이 갖는다.** computer use(브라우저·Final Cut 등 GUI 조작)는 에이전트 계정의 콘솔 세션에서만 하고, 본인 계정은 백그라운드 세션에서 브리지만 돈다. 에이전트 계정 브라우저·앱에 결제수단을 저장하지 않는다. 상세: `docs/DESIGN.md` ADR-014
 - **에이전트 브라우저는 전용 Chrome 데이터 폴더만**(`--user-data-dir`, 동기화 꺼짐). 자격 증명 값은 에이전트와 **다른 계정의 브로커만** 다룬다. 브로커 API는 `login(site)`·`fill_otp(challenge_ref)`뿐이고 **값을 돌려주는 API를 만들지 않는다.** 입력 직전 origin 대조, 매 사용 아이폰 승인. 기본은 보안 입력 카드, 1Password는 선택 공급자. 값·인증 코드를 도구 결과·LLM 문맥·이벤트·로그·스크린샷에 넣는 코드를 쓰지 않는다. 상세: `docs/DESIGN.md` ADR-015
-- **단일 계정 모드**(기존 Hermes 사용자가 본인 계정에 `antee setup`으로 설치)에서는 대화·상태·승인·공유 폴더 보기만 켠다. 센서 브리지 사용자 데이터·자격 증명 브로커·computer use·네트워크 필터는 두 계정 구조(`antee setup --split`)에서만 켠다. 사용자의 Hermes 설정 파일은 동의 + 백업 후에만 고치고, Hermes API 키는 0600 키 파일로만 다룬다(인자·plist·로그·출력 금지). 상세: `docs/DESIGN.md` ADR-017
+- **단일 계정 모드**(기존 Hermes 사용자가 본인 계정에 `antee setup`으로 설치)에서는 대화·상태·승인·공유 폴더 보기만 켠다. 브리지 사용자 데이터·자격 증명 브로커·computer use·네트워크 필터는 두 계정 구조(`antee setup --split`)에서만 켠다. 사용자의 Hermes 설정 파일은 동의 + 백업 후에만 고치고, Hermes API 키는 0600 키 파일로만 다룬다(인자·plist·로그·출력 금지). 상세: `docs/DESIGN.md` ADR-017
 - 공유 폴더 밖의 사용자 파일은 **승인 후 복사**로만 가져온다(이동 금지, 차단 목록 적용). 상세: `docs/SENSORS.md` §3.3
 - 메시지 DB 등 사용자 데이터는 **읽기 전용 핸들**로만 연다. iCloud 동기화 때문에 맥에서의 삭제가 모든 기기에 반영되기 때문이다.
 - 사용자 데이터(메시지, 미리 알림, 캘린더 등)는 사용자가 명시적으로 켠 경로로만 수집하고, 모든 접근을 **접근 로그**에 남긴다. 접근 로그를 남기지 않는 데이터 읽기 코드는 쓰지 않는다. 상세: `docs/SENSORS.md`
@@ -43,9 +43,10 @@ Slack·Telegram으로 받던 알림/지시를 아바타·파일 뷰어·푸시·
 | 디렉터리 | 무엇 | 언어/스택 |
 |---|---|---|
 | `connector/` | 맥미니 **에이전트 계정**에 상주하는 데몬. LLM 없는 일반 프로그램(에이전트 아님). tsnet으로 tailnet에 노드로 참가, HTTP API(SSE + POST, ADR-016), 에이전트 어댑터, 권한 정책, 레지스트리, 푸시 발송 | Go, `tailscale.com/tsnet` |
-| `apps/apple/macOS/Bridge/` + `Packages/BridgeKit/` | **센서 브리지.** 본인 macOS 계정(iCloud 로그인)에서 도는 헬퍼. 메시지 실시간 감시, EventKit, 사진 조회, Antee 폴더 단축어 실행, 승인 후 파일 복사, 접근 로그. 사용자 데이터 접근의 유일한 관문 | Swift (ADR-008) |
+| `apps/apple/macOS/Bridge/` + `Packages/BridgeKit/` | **브리지.** 본인 macOS 계정(iCloud 로그인)에서 도는 헬퍼. 메시지 실시간 감시, EventKit, 사진 조회, Antee 폴더 단축어 실행, 승인 후 파일 복사, 접근 로그. 사용자 데이터 접근의 유일한 관문 | Swift (ADR-008) |
 | `apps/apple/` | iOS·iPadOS·macOS·watchOS 앱 (하나의 Xcode 프로젝트, 타깃 분리) | Swift 6, SwiftUI, Observation |
 | `apps/apple/Packages/AgentKit/` | 앱 공용 Swift 패키지: 프로토콜 모델, 연결 클라이언트, 오프라인 큐 | Swift Package |
+| `broker/` (P3.7에 생성) | **브로커.** 숨김 macOS 계정에서 LaunchDaemon으로 도는 자격 증명 프로그램. `login`·`fill_otp`만 제공, 값을 돌려주지 않음. 커넥터와 별도 Go 모듈이며 커넥터 코드를 import하지 않는다 | Go (ADR-015) |
 | `push-gateway/` | APNs 키를 보관하고 암호화된 알림을 APNs로 전달만 하는 서버 | TypeScript, Cloudflare Workers |
 | `proto/` | 앱·커넥터 간 메시지 스키마·A2UI 카탈로그의 단일 원천. 여기서 Go/Swift 타입을 생성 | JSON Schema |
 | `docs/` | 설계 문서 | Markdown |
@@ -86,5 +87,5 @@ Slack·Telegram으로 받던 알림/지시를 아바타·파일 뷰어·푸시·
 - 센서·데이터 소스(메시지 실시간 감시, 단축어 트리거, 단축어 스킬·센서 레지스트리, 접근 로그): `docs/SENSORS.md`
 - 원칙: 맥에서 얻을 수 있는 데이터(메시지·미리 알림·캘린더)는 맥이 우선, 폰에만 있는 맥락(위치·NFC·집중 모드 등)은 단축어.
 - 에이전트는 `shortcuts` CLI로 맥 단축어를 실행할 수 있다. 실행 대상은 단축어 앱의 "Antee" 폴더에 있는 것으로 제한한다.
-- 용어 정의: `docs/DESIGN.md` §13
+- 용어 정의: `docs/DESIGN.md` §13. 구성 요소 이름은 Connector·Bridge·Broker, 연동은 에이전트=어댑터·사용자 데이터=소스(브리지)·비밀 저장소=공급자(브로커). Gmail API 같은 사용자 데이터 연동은 커넥터가 아니라 브리지 소스로 둔다(ADR-020). 저장소는 모노레포 유지
 - 하지 않을 것(Non-goals): `docs/DESIGN.md` §11
