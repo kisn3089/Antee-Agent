@@ -30,30 +30,11 @@ public struct URLSessionTransport: ConnectorTransport {
         let (bytes, response) = try await call { try await session.bytes(for: req) }
         try Self.check(response, body: Data()) // 스트림 응답의 4xx 본문은 읽지 않는다(재연결 판단에는 코드만 필요)
 
-        // AsyncThrowingStream: 콜백·루프에서 값을 밀어 넣는 비동기 시퀀스(TS의 ReadableStream과 비슷).
-        // 바이트를 읽는 Task를 따로 두고, 소비자가 그만 읽으면(onTermination) 그 Task를 취소해 HTTP 연결을 닫는다.
-        return AsyncThrowingStream { continuation in
-            let reader = Task {
-                var parser = SSEParser()
-                var line = Data()
-                do {
-                    // URLSession.AsyncBytes.lines는 빈 줄(이벤트 경계)을 건너뛰어 SSE에 맞지 않아 바이트로 직접 나눈다.
-                    for try await byte in bytes {
-                        if byte == UInt8(ascii: "\n") {
-                            if let item = try parser.feed(line) { continuation.yield(item) }
-                            line.removeAll(keepingCapacity: true)
-                        } else {
-                            line.append(byte)
-                            if line.count > SSEParser.maxEventBytes { throw ConnectorError.unavailable(status: nil) }
-                        }
-                    }
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: Self.map(error))
-                }
-            }
-            continuation.onTermination = { _ in reader.cancel() }
-        }
+        // 당기는(pull) 방식: 소비자가 다음 이벤트를 달라고 할 때만 소켓에서 그 이벤트까지 읽는다.
+        // 소비자가 느리면 읽기가 멈춰 TCP 배압이 걸리고, 커넥터는 그 기기를 보관 범위 밖으로 밀어 스냅숏으로 복귀시킨다(server.stream).
+        // produce는 소비자 Task 안에서 돌아서, 그 Task가 취소되면 바이트 읽기가 취소되고 HTTP 요청도 닫힌다.
+        let reader = SSEReader(bytes.makeAsyncIterator())
+        return AsyncThrowingStream { try await reader.next() }
     }
 
     private func post(_ path: String, body: Data) async throws -> Data {
@@ -76,10 +57,40 @@ public struct URLSessionTransport: ConnectorTransport {
     }
 
     /// URLSession 에러를 계약 에러로. Task 취소로 끊긴 요청은 CancellationError로 돌려 호출한 쪽이 조용히 끝나게 한다.
-    private static func map(_ error: any Error) -> any Error {
+    fileprivate static func map(_ error: any Error) -> any Error {
         if error is ConnectorError || error is CancellationError { return error }
         if Task.isCancelled { return CancellationError() }
         return ConnectorError.unavailable(status: nil)
+    }
+}
+
+/// 바이트 iterator에서 SSE 이벤트를 하나씩 당긴다.
+/// @unchecked Sendable: iterator는 Sendable이 아니지만 AsyncThrowingStream(unfolding:)은 produce를 한 번에 하나씩만 부르므로
+/// (동시 소비자 없음) 이 상자 안의 상태를 두 곳에서 동시에 만지지 않는다.
+private final class SSEReader: @unchecked Sendable {
+    private var bytes: URLSession.AsyncBytes.Iterator
+    private var parser = SSEParser()
+    private var line = Data()
+
+    init(_ bytes: URLSession.AsyncBytes.Iterator) { self.bytes = bytes }
+
+    /// 다음 이벤트. 연결이 끝나면 nil.
+    func next() async throws -> StreamItem? {
+        do {
+            // URLSession.AsyncBytes.lines는 빈 줄(이벤트 경계)을 건너뛰어 SSE에 맞지 않아 바이트로 직접 나눈다.
+            while let byte = try await bytes.next() {
+                if byte == UInt8(ascii: "\n") {
+                    defer { line.removeAll(keepingCapacity: true) }
+                    if let item = try parser.feed(line) { return item }
+                } else {
+                    line.append(byte)
+                    if line.count > SSEParser.maxEventBytes { throw ConnectorError.unavailable(status: nil) }
+                }
+            }
+            return nil
+        } catch {
+            throw URLSessionTransport.map(error)
+        }
     }
 }
 

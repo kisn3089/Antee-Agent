@@ -19,7 +19,7 @@ public struct Outbox: Sendable {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    /// 봉투를 큐에 넣는다. 돌아오면 디스크에 있다(전원이 나가도 남는다).
+    /// 봉투를 큐에 넣는다. 돌아오면 디스크에 있다(프로세스가 죽어도 남는다).
     /// 봉투 id는 파일 이름이 되므로 영문·숫자·`-`·`_`·`.`만 받는다(`/`·`..`로 폴더 밖에 쓰지 못하게). UUID는 통과한다.
     public func enqueue(_ frame: Envelope) throws {
         guard Self.isSafeID(frame.id) else { throw CocoaError(.fileWriteInvalidFileName) }
@@ -31,7 +31,9 @@ public struct Outbox: Sendable {
             let handle = try FileHandle(forWritingTo: tmp)
             defer { try? handle.close() }
             try handle.write(contentsOf: data)
-            try handle.synchronize() // fsync: rename 뒤 전원이 나가도 빈 파일이 남지 않게
+            // fsync. 프로세스 크래시에는 안전하다. 전원 차단까지는 보장하지 않는다: Darwin fsync는 디스크 캐시를 비우지 않고(F_FULLFSYNC 아님)
+            // 폴더 fsync도 하지 않는다. shortcut: 전원 차단 내구성이 필요해지면 F_FULLFSYNC + 폴더 fsync를 넣는다.
+            try handle.synchronize()
             // 이름에 시각을 앞세워 이름순 = 넣은 순서. 같은 프로세스 안에서는 단조 증가, 프로세스 사이는 벽시계 기준(대략 순서).
             let name = String(format: "%020llu-%@.json", Self.nextStamp(), frame.id)
             try fm.moveItem(at: tmp, to: directory.appending(path: name)) // 같은 볼륨 안이라 rename(2)
@@ -42,7 +44,8 @@ public struct Outbox: Sendable {
         // shortcut: 쓰다가 프로세스가 죽으면 .tmp가 남는다. 수가 적고 비우기가 무시하므로 지우지 않는다. 쌓이는 게 보이면 오래된 .tmp 청소를 넣는다.
     }
 
-    /// 큐를 이름순으로 보낸다. 2xx·4xx(영구 실패)는 지우고, 403·5xx·연결 실패에서 멈춘다(남은 파일은 다음 비우기에).
+    /// 큐를 이름순으로 보낸다. 2xx와 프레임 4xx(`.rejected`: 400·413·422)는 지우고,
+    /// 403·그 밖의 4xx(`.misconfigured`: 421 등)·5xx·연결 실패에서 멈춘다(남은 파일은 다음 비우기에).
     /// 403(해제됨)도 파일을 남긴다: 다시 페어링하면 보낼 수 있고, 버리는 것은 사용자가 정한다.
     /// 재연결(`ConnectionState.connected`)·앱 활성화·새로 넣은 직후에 부른다. 겹쳐 불러도 된다.
     public func flush(via transport: some ConnectorTransport) async -> FlushResult {
@@ -108,7 +111,7 @@ public struct FlushResult: Sendable, Equatable {
     public var sent = 0
     /// 영구 실패라 지운 것들. 앱이 사용자에게 알린다(PROTOCOL.md §2: 4xx는 재시도하지 않고 알림).
     public var rejected: [Rejection] = []
-    /// 멈춘 이유: `.forbidden`(해제됨) 또는 `.unavailable`(나중에 다시). nil이면 끝까지 갔거나 취소됨.
+    /// 멈춘 이유: `.forbidden`(해제됨), `.misconfigured`(주소·버전 안 맞음), `.unavailable`(나중에 다시). nil이면 끝까지 갔거나 취소됨.
     public var stopped: ConnectorError?
 }
 

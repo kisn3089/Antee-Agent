@@ -51,7 +51,8 @@ private func expectError(_ want: ConnectorError, _ work: () async throws -> Void
     func sendStatusMapping(kind: TransportKind) async throws {
         let c = FakeConnector()
         c.replyFrames(.status(422, errorData("unsupported", requestId: "x")), .status(403, errorData("forbidden")),
-                      .status(503, errorData("identify_failed")), .status(500), .networkError)
+                      .status(503, errorData("identify_failed")), .status(500), .networkError,
+                      .status(421, errorData("wrong_host")), .status(404, errorData("not_found")), .status(413, errorData("too_large")))
         let t = kind.make(c)
         let f = try frame()
         await expectError(.rejected(status: 422, error: Antee.Error(code: "unsupported", message: "m", requestId: "x"))) { _ = try await t.send(f) }
@@ -59,6 +60,10 @@ private func expectError(_ want: ConnectorError, _ work: () async throws -> Void
         await expectError(.unavailable(status: 503)) { _ = try await t.send(f) }
         await expectError(.unavailable(status: 500)) { _ = try await t.send(f) }
         await expectError(.unavailable(status: nil)) { _ = try await t.send(f) }
+        // 프레임 탓이 아닌 4xx(server.go host 검사 421, 없는 경로 404)는 rejected가 아니라 misconfigured.
+        await expectError(.misconfigured(status: 421)) { _ = try await t.send(f) }
+        await expectError(.misconfigured(status: 404)) { _ = try await t.send(f) }
+        await expectError(.rejected(status: 413, error: Antee.Error(code: "too_large", message: "m"))) { _ = try await t.send(f) }
     }
 
     @Test(arguments: TransportKind.allCases)
@@ -87,22 +92,27 @@ private func expectError(_ want: ConnectorError, _ work: () async throws -> Void
     @Test(arguments: TransportKind.allCases)
     func streamOpenErrors(kind: TransportKind) async throws {
         let c = FakeConnector()
-        c.replyStream(.status(403), .status(503), .networkError)
+        c.replyStream(.status(403), .status(503), .networkError, .status(421))
         let t = kind.make(c)
         await expectError(.forbidden) { _ = try await t.openStream(lastEventID: nil) }
         await expectError(.unavailable(status: 503)) { _ = try await t.openStream(lastEventID: nil) }
         await expectError(.unavailable(status: nil)) { _ = try await t.openStream(lastEventID: nil) }
+        await expectError(.misconfigured(status: 421)) { _ = try await t.openStream(lastEventID: nil) }
     }
 
     /// 열린 채로 아무것도 오지 않는 스트림도, 읽던 Task를 취소하면 끝난다.
     @Test(arguments: TransportKind.allCases)
     func streamEndsOnCancel(kind: TransportKind) async throws {
-        let t = kind.make(FakeConnector())
+        let c = FakeConnector()
+        let t = kind.make(c)
         let reader = Task {
             for try await _ in try await t.openStream(lastEventID: nil) {}
         }
         try await Task.sleep(for: .milliseconds(50))
         reader.cancel()
         _ = await reader.result // 끝나지 않으면 테스트가 멈춘다
+        // 취소가 전송까지 전해져 연결이 닫힌다(URLSession이면 URLProtocol.stopLoading). 닫힘 알림은 비동기라 잠깐 기다린다.
+        for _ in 0..<100 where c.closedOpenStreams == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(c.closedOpenStreams == 1)
     }
 }

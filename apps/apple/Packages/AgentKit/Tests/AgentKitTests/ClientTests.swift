@@ -40,6 +40,9 @@ private func parse(_ text: String) throws -> [StreamItem] {
     #expect(link.token == "ABCDEFGH234567")
     #expect(link.connectorURL.absoluteString == "https://mac-mini.tail1234.ts.net/")
     #expect(!"\(link)".contains("ABCDEFGH234567")) // 토큰은 로그·print에 나오지 않는다
+    var dumped = ""
+    dump(link, to: &dumped) // dump·디버거(Mirror)에도
+    #expect(!dumped.contains("ABCDEFGH234567") && dumped.contains("mac-mini.tail1234.ts.net"))
 }
 
 @Test(arguments: [
@@ -52,6 +55,9 @@ private func parse(_ text: String) throws -> [StreamItem] {
     "antee://pair?host=evil.com:8443&token=T",      // 포트
     "antee://pair?host=u@evil.com&token=T",         // 사용자 정보
     "antee://pair?host=a.ts.net&token=a%20b",       // 토큰 글자
+    "antee://pair?host=evil.example.com&token=T",   // tailnet 이름(*.ts.net)이 아님
+    "antee://pair?host=ts.net&token=T",
+    "antee://pair?host=a.ts.net.evil.com&token=T",
 ])
 func pairingLinkRejects(_ s: String) {
     #expect(PairingLink(URL(string: s)!) == nil)
@@ -121,6 +127,28 @@ private func take(_ n: Int, from conn: Connection) async -> [String] {
         c.replyStream(.events([StreamItem(id: "1", data: Data("깨진 JSON".utf8)), StreamItem(id: "2", data: statusData("idle", envID: "ok"))]))
         let got = await take(3, from: Connection(transport: InMemoryTransport(connector: c), backoff: fast))
         #expect(got == ["connecting", "connected", "frame:ok"])
+    }
+
+    /// 당기는 방식: 소비자가 읽은 만큼만 전송에서 당긴다(쌓아 두지 않음 → TCP 배압).
+    @Test func pullsOnlyWhatConsumerReads() async {
+        let c = FakeConnector()
+        c.replyStream(.events((0..<100).map { StreamItem(id: "\($0)", data: statusData("working", envID: "e\($0)")) }))
+        let got = await take(3, from: Connection(transport: InMemoryTransport(connector: c), backoff: fast))
+        #expect(got == ["connecting", "connected", "frame:e0"])
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(c.pulled == 1)
+    }
+
+    /// 열리자마자 이벤트 없이 끊기면 백오프를 초기화하지 않는다(최소 대기로 폭주하지 않게). 이벤트를 받으면 초기화.
+    @Test func backoffResetsOnlyAfterFirstEvent() async {
+        let c = FakeConnector()
+        c.replyStream(.events([]), .events([]), .events([]), .events([StreamItem(id: "1", data: statusData("idle"))]), .events([]))
+        var waits: [Duration] = []
+        for await e in Connection(transport: InMemoryTransport(connector: c), backoff: fast).events() {
+            if case .state(.waiting(let d)) = e { waits.append(d) }
+            if waits.count == 5 { break }
+        }
+        #expect(waits == [1, 2, 4, 1, 2].map { Duration.milliseconds($0) })
     }
 
     @Test func backoffDoublesUpToCap() {

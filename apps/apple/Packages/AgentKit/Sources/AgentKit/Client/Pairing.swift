@@ -1,9 +1,12 @@
 // 손으로 쓴 파일. QR·링크 페어링(PROTOCOL.md §2 "페어링", 링크 모양: connector/cmd/connector/pair.go pairURL).
 import Foundation
 
-/// `antee://pair?host=<MagicDNS 이름>&token=<1회용 토큰>`. QR은 누구나 만들 수 있으므로 값을 검사해서 받는다.
-/// 토큰은 비밀이라 `description`(print·로그·문자열 보간)에 넣지 않는다.
-public struct PairingLink: Sendable, Equatable, CustomStringConvertible {
+/// `antee://pair?host=<MagicDNS 이름>&token=<1회용 토큰>`. QR·링크는 누구나 만들 수 있고 웹·다른 앱에서도 열 수 있으므로 값을 검사해서 받는다.
+/// host는 tailnet MagicDNS 이름(`*.ts.net`)만 받는다. tsnet 인증서가 그 이름에만 발급되므로 잃는 것이 없다.
+/// **앱은 페어링 전에 `host`를 사용자에게 보여 주고 확인받는다**(내가 띄운 커넥터가 맞는지). 확인 화면은 앱 몫이다.
+/// 토큰은 비밀이라 `description`(print·로그·문자열 보간)과 `customMirror`(dump·디버거)에 넣지 않는다.
+public struct PairingLink: Sendable, Equatable, CustomStringConvertible, CustomReflectable {
+    /// 커넥터 MagicDNS 이름. 확인 화면에 그대로 보여 준다.
     public let host: String
     public let token: String
 
@@ -29,6 +32,7 @@ public struct PairingLink: Sendable, Equatable, CustomStringConvertible {
     public var connectorURL: URL { URL(string: "https://\(host)/")! } // host는 isHostName을 통과한 글자뿐이라 실패하지 않는다
 
     public var description: String { "PairingLink(host: \(host), token: <가림>)" }
+    public var customMirror: Mirror { Mirror(self, children: ["host": host, "token": "<가림>"]) }
 
     /// 커넥터에 이 기기를 등록하고 커넥터 주소를 돌려준다. 주소 저장(키체인 등)은 앱이 한다.
     /// 에러: 403 `.forbidden`(토큰이 틀림·만료·이미 씀, 또는 허용 사용자가 아님), 503 `.unavailable`(잠시 뒤 다시).
@@ -37,9 +41,9 @@ public struct PairingLink: Sendable, Equatable, CustomStringConvertible {
         return connectorURL
     }
 
-    /// DNS 이름 글자만(영문 소문자·숫자·`-`·`.`). 포트·경로·사용자 정보·IPv6 괄호를 끼워 다른 곳으로 보내지 못하게 한다.
+    /// `<이름>.ts.net`이고 DNS 이름 글자만(영문 소문자·숫자·`-`·`.`). 포트·경로·사용자 정보·IPv6 괄호를 끼워 다른 곳으로 보내지 못하게 한다.
     private static func isHostName(_ s: String) -> Bool {
-        !s.isEmpty && s.utf8.count <= 253 && !s.hasPrefix(".") && !s.hasPrefix("-") && !s.contains("..")
+        s.hasSuffix(".ts.net") && s.utf8.count <= 253 && !s.hasPrefix(".") && !s.hasPrefix("-") && !s.contains("..")
             && s.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" || $0 == "." }
     }
 }

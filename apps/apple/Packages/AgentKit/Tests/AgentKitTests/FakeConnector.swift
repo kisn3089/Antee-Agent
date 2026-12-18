@@ -23,6 +23,8 @@ final class FakeConnector: @unchecked Sendable {
     private var _frames: [Envelope] = []
     private var _tokens: [String] = []
     private var _lastEventIDs: [String?] = []
+    private var _closedOpen = 0
+    private var _pulled = 0
 
     /// 각 요청에 차례로 줄 응답. 다 쓰면 frames·pair는 204, stream은 열린 채로 아무것도 보내지 않는다.
     func replyFrames(_ r: Reply...) { lock.withLock { frameReplies += r } }
@@ -32,6 +34,12 @@ final class FakeConnector: @unchecked Sendable {
     var frames: [Envelope] { lock.withLock { _frames } }
     var tokens: [String] { lock.withLock { _tokens } }
     var lastEventIDs: [String?] { lock.withLock { _lastEventIDs } }
+    /// 열어 두기만 한 스트림(스크립트 소진)이 소비자 쪽에서 닫힌 횟수(URLProtocol이면 stopLoading).
+    var closedOpenStreams: Int { lock.withLock { _closedOpen } }
+    /// 인메모리 스트림에서 소비자가 이벤트를 당겨 간 횟수(배압 확인용).
+    var pulled: Int { lock.withLock { _pulled } }
+    func markClosed() { lock.withLock { _closedOpen += 1 } }
+    func markPulled() { lock.withLock { _pulled += 1 } }
 
     func frame(_ env: Envelope) -> Reply {
         lock.withLock {
@@ -87,9 +95,15 @@ struct InMemoryTransport: ConnectorTransport {
     func openStream(lastEventID: String?) async throws -> AsyncThrowingStream<StreamItem, any Error> {
         switch connector.stream(lastEventID: lastEventID) {
         case .events(let items):
-            return AsyncThrowingStream { c in
-                items.forEach { c.yield($0) }
-                c.finish()
+            // 당기는 방식: 소비자가 달라고 할 때만 하나씩(URLSessionTransport와 같은 배압 모양)
+            let rest = OSAllocatedUnfairLock(initialState: items[...])
+            let c = connector
+            return AsyncThrowingStream {
+                rest.withLock { r in
+                    guard let item = r.popFirst() else { return nil }
+                    c.markPulled()
+                    return item
+                }
             }
         case .status(let code):
             try ConnectorError.check(status: code, body: Data())
@@ -97,7 +111,9 @@ struct InMemoryTransport: ConnectorTransport {
         case .networkError:
             throw ConnectorError.unavailable(status: nil)
         case nil:
-            return AsyncThrowingStream { _ in } // 끝나지 않음. 소비자 Task가 취소되면 시퀀스가 끝난다
+            let c = connector
+            // 끝나지 않음. 소비자 Task가 취소되면 시퀀스가 끝나고 onTermination이 불린다
+            return AsyncThrowingStream { $0.onTermination = { _ in c.markClosed() } }
         }
     }
 
@@ -131,7 +147,11 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
+    private var hanging = false
+    private var connector: FakeConnector?
+    override func stopLoading() {
+        if hanging { connector?.markClosed() } // 열어 둔 스트림이 취소로 닫힘
+    }
 
     override func startLoading() {
         guard let url = request.url, let host = url.host(),
@@ -162,6 +182,8 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
             case .networkError:
                 respond(.networkError)
             case nil:
+                hanging = true
+                self.connector = connector
                 head(200, contentType: "text/event-stream") // 열어 두기만 한다. 취소되면 stopLoading
             }
         default:

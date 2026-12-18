@@ -74,6 +74,16 @@ private func online() -> StatusStore {
         #expect(ids.contains("t/0") && ids.contains("t/new") && !ids.contains("t/1"))
     }
 
+    /// 루트가 가장 오래된 레코드여도 상한이 작동하고, 루트는 지우지 않는다.
+    @Test func recordLimitKeepsRoot() throws {
+        let s = online()
+        s.apply(try status("upsert", rec("working")))
+        for i in 0..<1000 { s.apply(try status("upsert", rec("working", id: "t/\(i)"))) }
+        #expect(s.children(of: "hermes").count == StatusStore.recordLimit - 1)
+        #expect(s.root(of: "hermes")?.state == "working")
+        #expect(s.children(of: "hermes").contains { $0.id == "t/999" })
+    }
+
     @Test func blockedChildForBadge() throws {
         let s = online()
         s.apply(try status("upsert", rec("working")))

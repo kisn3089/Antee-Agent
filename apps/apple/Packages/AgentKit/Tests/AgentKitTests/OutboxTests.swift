@@ -94,6 +94,17 @@ private func files(_ box: Outbox) throws -> [String] {
         #expect(box.pendingCount == 1)
     }
 
+    /// 421 wrong_host 같은 프레임과 무관한 4xx는 모든 프레임이 같은 답을 받으므로 지우지 않고 멈춘다(큐 전체 유실 방지).
+    @Test(arguments: [421, 404])
+    func misconfiguredKeepsAll(status: Int) async throws {
+        let box = try Outbox(container: tempContainer())
+        for i in 0..<3 { try box.enqueue(respond("ap\(i)")) }
+        let c = FakeConnector()
+        c.replyFrames(.status(status, errorData("wrong_host")))
+        #expect(await box.flush(via: InMemoryTransport(connector: c)) == FlushResult(stopped: .misconfigured(status: status)))
+        #expect(box.pendingCount == 3 && c.frames.count == 1)
+    }
+
     /// 여러 프로세스(여기서는 여러 Task)가 잠금 없이 동시에 넣어도 파일이 섞이거나 깨지지 않는다.
     @Test func concurrentEnqueueIsSafe() async throws {
         let box = try Outbox(container: tempContainer())

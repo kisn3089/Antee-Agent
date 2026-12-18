@@ -115,9 +115,11 @@ public final class StatusStore {
         guard Self.states.contains(r.state) else { return } // 모르는 state는 보고 전체를 무시(§4.3)
         tick += 1
         map[agent, default: [:]][r.id] = Entry(record: r, tick: tick)
+        // 루트(key nil)는 퇴출하지 않는다: 지우면 아바타가 갑자기 idle로 떨어진다. 그래서 자식끼리만 비교한다.
+        // (min(...)?.key로 쓰면 String??가 평평해져 루트가 가장 오래됐을 때 아무것도 지우지 않는 버그가 있었다.)
         if let records = map[agent], records.count > Self.recordLimit,
-           let oldest = records.min(by: { $0.value.tick < $1.value.tick })?.key {
-            map[agent]?.removeValue(forKey: oldest)
+           let oldest = records.filter({ $0.key != nil }).min(by: { $0.value.tick < $1.value.tick }) {
+            map[agent]?.removeValue(forKey: oldest.key)
         }
     }
 
