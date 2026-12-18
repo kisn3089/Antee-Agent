@@ -1,0 +1,45 @@
+// 손으로 쓴 파일. QR·링크 페어링(PROTOCOL.md §2 "페어링", 링크 모양: connector/cmd/connector/pair.go pairURL).
+import Foundation
+
+/// `antee://pair?host=<MagicDNS 이름>&token=<1회용 토큰>`. QR은 누구나 만들 수 있으므로 값을 검사해서 받는다.
+/// 토큰은 비밀이라 `description`(print·로그·문자열 보간)에 넣지 않는다.
+public struct PairingLink: Sendable, Equatable, CustomStringConvertible {
+    public let host: String
+    public let token: String
+
+    /// 모양이 다르면 nil: scheme·경로가 다름, host·token이 없거나 두 번 이상, host가 이름이 아님(포트·경로·사용자 정보 등).
+    public init?(_ url: URL) {
+        guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              c.scheme?.lowercased() == "antee", c.host?.lowercased() == "pair",
+              c.path.isEmpty || c.path == "/", c.user == nil, c.port == nil,
+              let items = c.queryItems else { return nil }
+        func one(_ name: String) -> String? {
+            let values = items.filter { $0.name == name }
+            return values.count == 1 ? values[0].value : nil
+        }
+        guard let host = one("host")?.lowercased(), Self.isHostName(host),
+              let token = one("token"), !token.isEmpty, token.utf8.count <= 256,
+              token.unicodeScalars.allSatisfy({ $0.isASCII && $0.properties.isAlphabetic || ("0"..."9").contains($0) || "-_".unicodeScalars.contains($0) })
+        else { return nil }
+        self.host = host
+        self.token = token
+    }
+
+    /// 커넥터 주소. tsnet이 MagicDNS 이름으로 인증서를 받는 HTTPS :443이다(PROTOCOL.md §2 "주소").
+    public var connectorURL: URL { URL(string: "https://\(host)/")! } // host는 isHostName을 통과한 글자뿐이라 실패하지 않는다
+
+    public var description: String { "PairingLink(host: \(host), token: <가림>)" }
+
+    /// 커넥터에 이 기기를 등록하고 커넥터 주소를 돌려준다. 주소 저장(키체인 등)은 앱이 한다.
+    /// 에러: 403 `.forbidden`(토큰이 틀림·만료·이미 씀, 또는 허용 사용자가 아님), 503 `.unavailable`(잠시 뒤 다시).
+    public func pair(session: URLSession = .shared) async throws -> URL {
+        try await URLSessionTransport(baseURL: connectorURL, session: session).pair(token: token)
+        return connectorURL
+    }
+
+    /// DNS 이름 글자만(영문 소문자·숫자·`-`·`.`). 포트·경로·사용자 정보·IPv6 괄호를 끼워 다른 곳으로 보내지 못하게 한다.
+    private static func isHostName(_ s: String) -> Bool {
+        !s.isEmpty && s.utf8.count <= 253 && !s.hasPrefix(".") && !s.hasPrefix("-") && !s.contains("..")
+            && s.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" || $0 == "." }
+    }
+}

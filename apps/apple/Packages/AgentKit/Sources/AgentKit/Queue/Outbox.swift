@@ -1,0 +1,120 @@
+// 손으로 쓴 파일. 앱 → 커넥터 오프라인 큐(DESIGN.md ADR-021, PROTOCOL.md §2 "앱→커넥터").
+import Foundation
+import os
+
+/// App Group 컨테이너의 `outbox/`에 봉투 하나당 파일 하나(`<시각>-<봉투 id>.json`)를 두는 큐.
+///
+/// 여러 프로세스(앱·위젯·NSE·App Intents)가 같은 폴더를 잠금 없이 함께 쓴다:
+/// - 넣기: 임시 파일에 끝까지 쓰고 fsync한 뒤 rename한다. rename은 원자적이라 다른 프로세스는 반쯤 쓴 파일을 보지 못한다.
+///   프로세스마다 서로 다른 이름만 만드므로 쓰기끼리 부딪히지 않는다.
+/// - 비우기: 이름순으로 보내고 2xx를 받은 파일만 지운다. 두 프로세스가 같은 파일을 함께 보내도
+///   커넥터가 봉투 id로 멱등 처리하고, 이미 지워진 파일은 건너뛴다.
+/// 워치는 이 큐를 직접 쓰지 않는다: 아이폰이 WCSession으로 받은 봉투를 `enqueue`한다(ADR-021).
+public struct Outbox: Sendable {
+    public let directory: URL
+
+    /// `container`: App Group 컨테이너(FileManager.containerURL(forSecurityApplicationGroupIdentifier:)). 그 안에 outbox/를 만든다.
+    public init(container: URL) throws {
+        directory = container.appending(path: "outbox", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    /// 봉투를 큐에 넣는다. 돌아오면 디스크에 있다(전원이 나가도 남는다).
+    /// 봉투 id는 파일 이름이 되므로 영문·숫자·`-`·`_`·`.`만 받는다(`/`·`..`로 폴더 밖에 쓰지 못하게). UUID는 통과한다.
+    public func enqueue(_ frame: Envelope) throws {
+        guard Self.isSafeID(frame.id) else { throw CocoaError(.fileWriteInvalidFileName) }
+        let data = try JSONEncoder().encode(frame)
+        let fm = FileManager.default
+        let tmp = directory.appending(path: ".\(UUID().uuidString).tmp") // 점으로 시작: 비우기가 보지 않는다
+        guard fm.createFile(atPath: tmp.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+        do {
+            let handle = try FileHandle(forWritingTo: tmp)
+            defer { try? handle.close() }
+            try handle.write(contentsOf: data)
+            try handle.synchronize() // fsync: rename 뒤 전원이 나가도 빈 파일이 남지 않게
+            // 이름에 시각을 앞세워 이름순 = 넣은 순서. 같은 프로세스 안에서는 단조 증가, 프로세스 사이는 벽시계 기준(대략 순서).
+            let name = String(format: "%020llu-%@.json", Self.nextStamp(), frame.id)
+            try fm.moveItem(at: tmp, to: directory.appending(path: name)) // 같은 볼륨 안이라 rename(2)
+        } catch {
+            try? fm.removeItem(at: tmp)
+            throw error
+        }
+        // shortcut: 쓰다가 프로세스가 죽으면 .tmp가 남는다. 수가 적고 비우기가 무시하므로 지우지 않는다. 쌓이는 게 보이면 오래된 .tmp 청소를 넣는다.
+    }
+
+    /// 큐를 이름순으로 보낸다. 2xx·4xx(영구 실패)는 지우고, 403·5xx·연결 실패에서 멈춘다(남은 파일은 다음 비우기에).
+    /// 403(해제됨)도 파일을 남긴다: 다시 페어링하면 보낼 수 있고, 버리는 것은 사용자가 정한다.
+    /// 재연결(`ConnectionState.connected`)·앱 활성화·새로 넣은 직후에 부른다. 겹쳐 불러도 된다.
+    public func flush(via transport: some ConnectorTransport) async -> FlushResult {
+        var result = FlushResult()
+        let fm = FileManager.default
+        for name in pendingNames() {
+            let url = directory.appending(path: name)
+            let data: Data
+            do { data = try Data(contentsOf: url) } catch {
+                if !fm.fileExists(atPath: url.path) { continue } // 다른 프로세스가 이미 보내고 지움
+                break // 잠긴 기기 등 지금 못 읽음: 순서를 지키려고 여기서 멈추고 다음에 다시
+            }
+            guard let frame = try? JSONDecoder().decode(Envelope.self, from: data) else {
+                try? fm.removeItem(at: url) // 원자 저장이라 생기지 않아야 하지만, 생기면 큐를 막지 않게 버리고 알린다
+                result.rejected.append(Rejection(frame: nil, error: nil))
+                continue
+            }
+            do {
+                _ = try await transport.send(frame)
+                try? fm.removeItem(at: url) // 이미 없으면(다른 프로세스가 지움) 그대로 둔다
+                result.sent += 1
+            } catch let error as ConnectorError {
+                if case .rejected = error {
+                    try? fm.removeItem(at: url)
+                    result.rejected.append(Rejection(frame: frame, error: error))
+                    continue
+                }
+                result.stopped = error
+                break
+            } catch {
+                break // 취소
+            }
+        }
+        return result
+    }
+
+    /// 아직 보내지 않은 파일 수(화면의 "보내는 중 n개" 표시용).
+    public var pendingCount: Int { pendingNames().count }
+
+    private func pendingNames() -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names.filter { $0.hasSuffix(".json") && !$0.hasPrefix(".") }.sorted()
+    }
+
+    static func isSafeID(_ id: String) -> Bool {
+        !id.isEmpty && id.utf8.count <= 128 && id != "." && id != ".."
+            && id.unicodeScalars.allSatisfy { $0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0) || "-_.".unicodeScalars.contains($0)) }
+    }
+
+    /// 마이크로초 벽시계. 같은 프로세스 안에서 같은 값이 두 번 나오지 않게 직전 값 + 1 이상으로 올린다.
+    /// OSAllocatedUnfairLock: 여러 스레드가 함께 쓰는 값을 지키는 가벼운 잠금(Swift 6에서 Sendable로 인정됨).
+    private static let lastStamp = OSAllocatedUnfairLock(initialState: UInt64(0))
+    private static func nextStamp() -> UInt64 {
+        lastStamp.withLock { last in
+            last = max(last + 1, UInt64(Date.now.timeIntervalSince1970 * 1_000_000))
+            return last
+        }
+    }
+}
+
+public struct FlushResult: Sendable, Equatable {
+    /// 2xx를 받아 지운 수.
+    public var sent = 0
+    /// 영구 실패라 지운 것들. 앱이 사용자에게 알린다(PROTOCOL.md §2: 4xx는 재시도하지 않고 알림).
+    public var rejected: [Rejection] = []
+    /// 멈춘 이유: `.forbidden`(해제됨) 또는 `.unavailable`(나중에 다시). nil이면 끝까지 갔거나 취소됨.
+    public var stopped: ConnectorError?
+}
+
+public struct Rejection: Sendable, Equatable {
+    /// 보내려던 봉투. nil이면 큐 파일을 읽을 수 없어 버린 것.
+    public let frame: Envelope?
+    /// 커넥터의 거절(`.rejected`). nil이면 큐 파일을 읽을 수 없어 버린 것.
+    public let error: ConnectorError?
+}

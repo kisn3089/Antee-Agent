@@ -189,10 +189,10 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 
 공용 패키지 `AgentKit`:
 - `Protocol/` — `proto/`에서 생성된 모델
-- `Client/` — 커넥터 연결, 재연결, 스트림 처리
+- `Client/` — 페어링(`PairingLink`), 전송 계약 `ConnectorTransport`(구현 `URLSessionTransport`: SSE + POST), 재연결(`Connection`: `Last-Event-ID`, 지수 백오프, 403이면 중단)
 - `Queue/` — 오프라인 이벤트 큐. App Group 컨테이너의 `outbox/`에 프레임당 파일 하나, 2xx 후 삭제. 앱·위젯·NSE·App Intents가 공유하고 워치는 아이폰이 중계(ADR-021)
 - `Crypto/` — 기기 키 쌍 생성, 키체인(App Group 공유) 저장, 복호화
-- `State/` — 에이전트 상태 → 아바타 상태 매핑
+- `State/` — 상태 레코드 저장소(`StatusStore`: upsert·clear·snapshot, 에이전트당 256개)와 아바타 표현 상태 합성(PROTOCOL.md §4.6)
 
 ### 5.3 push-gateway (TypeScript, Cloudflare Workers)
 

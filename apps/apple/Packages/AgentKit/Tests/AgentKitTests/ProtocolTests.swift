@@ -3,7 +3,7 @@ import Testing
 @testable import AgentKit
 
 /// 저장소 루트. 이 파일 경로에서 올라간다: Tests/AgentKitTests → AgentKit → Packages → apple → apps → 루트
-private let repoRoot = URL(fileURLWithPath: #filePath)
+let repoRoot = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
