@@ -4,8 +4,9 @@
 // 읽는 법 (TypeScript에 빗대어):
 // - struct: Codable(JSON 인코딩·디코딩), Sendable(스레드·actor 사이로 넘겨도 안전, Swift 6 엄격 동시성), Equatable(==).
 // - 연관값 enum (case foo(Foo)): TS의 판별 유니언 { type: "foo", ... } | ... 와 같다.
-//   init(from:)을 직접 써서 판별 키를 먼저 읽고 갈래를 고른다. 모르는 값은 .unknown으로 받아 원본을 보존한다
-//   (AG-UI 등 새 버전 이벤트가 와도 디코딩이 실패해 앱이 멈추지 않게).
+//   init(from:)을 직접 써서 판별 키를 먼저 읽고 갈래를 고른다. 모르는 판별 값만 .unknown으로 받아 원본 JSON을 보존한다
+//   (AG-UI 등 새 버전 이벤트가 와도 디코딩이 실패해 앱이 멈추지 않게). 아는 갈래는 타입에 없는 키를 버린다.
+// - 판별 값(type 등 스키마 const)은 let 상수다. init 인자가 아니며, 디코딩 때 값이 다르면 오류다.
 // - 문자열 enum 값(state, role 등)은 String으로 둔다. 모르는 값이 와도 디코딩이 깨지지 않게 하기 위해서다.
 
 public enum Antee {}
@@ -24,59 +25,102 @@ extension Antee {
 
     /// proto/schema/antee.schema.json#/$defs/ApprovalRespond
     public struct ApprovalRespond: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "approval.respond"
         public var approvalId: String
         public var decision: String
 
-        public init(type: String = "approval.respond", approvalId: String, decision: String) {
-            self.type = type
+        public init(approvalId: String, decision: String) {
             self.approvalId = approvalId
             self.decision = decision
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, approvalId, decision }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "approval.respond" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: approval.respond 값만 허용")
+            }
+            self.approvalId = try c.decode(String.self, forKey: .approvalId)
+            self.decision = try c.decode(String.self, forKey: .decision)
         }
     }
 
     /// proto/schema/antee.schema.json#/$defs/ClarifyRespond
     public struct ClarifyRespond: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "clarify.respond"
         public var approvalId: String
         public var answer: String
 
-        public init(type: String = "clarify.respond", approvalId: String, answer: String) {
-            self.type = type
+        public init(approvalId: String, answer: String) {
             self.approvalId = approvalId
             self.answer = answer
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, approvalId, answer }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "clarify.respond" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: clarify.respond 값만 허용")
+            }
+            self.approvalId = try c.decode(String.self, forKey: .approvalId)
+            self.answer = try c.decode(String.self, forKey: .answer)
         }
     }
 
     /// proto/schema/antee.schema.json#/$defs/Error
     public struct Error: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "error"
         public var code: String
         public var message: String
         public var requestId: String?
 
-        public init(type: String = "error", code: String, message: String, requestId: String? = nil) {
-            self.type = type
+        public init(code: String, message: String, requestId: String? = nil) {
             self.code = code
             self.message = message
             self.requestId = requestId
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, code, message, requestId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "error" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: error 값만 허용")
+            }
+            self.code = try c.decode(String.self, forKey: .code)
+            self.message = try c.decode(String.self, forKey: .message)
+            self.requestId = try c.decodeIfPresent(String.self, forKey: .requestId)
         }
     }
 
     /// proto/schema/antee.schema.json#/$defs/Hello
     public struct Hello: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "hello"
         public var appVersion: String
         public var deviceId: String
         public var agui: String?
         public var status: String?
 
-        public init(type: String = "hello", appVersion: String, deviceId: String, agui: String? = nil, status: String? = nil) {
-            self.type = type
+        public init(appVersion: String, deviceId: String, agui: String? = nil, status: String? = nil) {
             self.appVersion = appVersion
             self.deviceId = deviceId
             self.agui = agui
             self.status = status
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, appVersion, deviceId, agui, status }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "hello" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: hello 값만 허용")
+            }
+            self.appVersion = try c.decode(String.self, forKey: .appVersion)
+            self.deviceId = try c.decode(String.self, forKey: .deviceId)
+            self.agui = try c.decodeIfPresent(String.self, forKey: .agui)
+            self.status = try c.decodeIfPresent(String.self, forKey: .status)
         }
     }
 
@@ -124,44 +168,76 @@ extension Antee {
 
     /// proto/schema/antee.schema.json#/$defs/RunCancel
     public struct RunCancel: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "run.cancel"
         public var runId: String
 
-        public init(type: String = "run.cancel", runId: String) {
-            self.type = type
+        public init(runId: String) {
             self.runId = runId
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, runId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "run.cancel" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: run.cancel 값만 허용")
+            }
+            self.runId = try c.decode(String.self, forKey: .runId)
         }
     }
 
     /// proto/schema/antee.schema.json#/$defs/RunStart
     public struct RunStart: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "run.start"
         public var agentId: String
         public var threadId: String?
         public var input: String
 
-        public init(type: String = "run.start", agentId: String, threadId: String? = nil, input: String) {
-            self.type = type
+        public init(agentId: String, threadId: String? = nil, input: String) {
             self.agentId = agentId
             self.threadId = threadId
             self.input = input
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, agentId, threadId, input }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "run.start" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: run.start 값만 허용")
+            }
+            self.agentId = try c.decode(String.self, forKey: .agentId)
+            self.threadId = try c.decodeIfPresent(String.self, forKey: .threadId)
+            self.input = try c.decode(String.self, forKey: .input)
         }
     }
 
     /// proto/schema/antee.schema.json#/$defs/Welcome
     public struct Welcome: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "welcome"
         public var connectorVersion: String
         public var agui: String
         public var status: String
         public var agents: [Antee.Agent]
 
-        public init(type: String = "welcome", connectorVersion: String, agui: String, status: String, agents: [Antee.Agent]) {
-            self.type = type
+        public init(connectorVersion: String, agui: String, status: String, agents: [Antee.Agent]) {
             self.connectorVersion = connectorVersion
             self.agui = agui
             self.status = status
             self.agents = agents
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, connectorVersion, agui, status, agents }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "welcome" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: welcome 값만 허용")
+            }
+            self.connectorVersion = try c.decode(String.self, forKey: .connectorVersion)
+            self.agui = try c.decode(String.self, forKey: .agui)
+            self.status = try c.decode(String.self, forKey: .status)
+            self.agents = try c.decode([Antee.Agent].self, forKey: .agents)
         }
     }
 }

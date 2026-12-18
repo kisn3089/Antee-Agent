@@ -102,8 +102,22 @@ var annotations = map[string]bool{
 	"maximum": true, "minItems": true, "maxItems": true, "pattern": true,
 }
 
+// refSiblingOK는 $ref 옆에 있어도 되는 키워드 예외다(경로 → 이유).
+var refSiblingOK = map[string]bool{
+	// AG-UI: State 자체가 null 아닌 아무 JSON 값이라 not null이 타입을 더 좁히지 않는다.
+	"#/$defs/RunAgentInput/properties/state/not": true,
+}
+
 // checkKeywords는 모르는 키워드를 만나면 실패한다. 조용히 넘기면 타입이 스키마보다 느슨해지기 때문이다.
 func checkKeywords(s *obj, path string) error {
+	if _, ok := s.m["$ref"]; ok {
+		// 생성기는 $ref만 따라가서 옆 키워드를 읽지 않는다. 조용히 버리지 않게 annotation·$defs 외에는 실패한다.
+		for _, k := range s.keys {
+			if k != "$ref" && k != "$defs" && !annotations[k] && !refSiblingOK[path+"/"+k] {
+				return fmt.Errorf("%s/%s: $ref 옆 키워드는 지원하지 않음", path, k)
+			}
+		}
+	}
 	for _, k := range s.keys {
 		v, p := s.m[k], path+"/"+k
 		switch k {
@@ -246,11 +260,19 @@ func (f *file) resolve(s *obj, ctx string) (tref, error) {
 		case "string":
 			return tref{prim: "string"}, nil
 		case "integer":
-			// 32비트 범위면 int, 넘으면 int64 (watchOS arm64_32의 Swift Int는 32비트라 epoch 밀리초가 넘친다)
-			if m, ok := s.m["maximum"].(json.Number); ok {
-				if n, err := strconv.ParseInt(m.String(), 10, 64); err == nil && n <= 1<<31-1 {
-					return tref{prim: "int"}, nil
+			// 위·아래 모두 32비트 범위면 int, 아니면 int64 (watchOS arm64_32의 Swift Int는 32비트라 epoch 밀리초가 넘친다)
+			bound := func(k string) (int64, bool) {
+				m, ok := s.m[k].(json.Number)
+				if !ok {
+					return 0, false
 				}
+				n, err := strconv.ParseInt(m.String(), 10, 64)
+				return n, err == nil
+			}
+			hi, okHi := bound("maximum")
+			lo, okLo := bound("minimum")
+			if okHi && okLo && hi <= 1<<31-1 && lo >= -1<<31 {
+				return tref{prim: "int"}, nil
 			}
 			return tref{prim: "int64"}, nil
 		case "number":
@@ -431,6 +453,19 @@ func (f *file) unionOf(name string, s *obj) (union, error) {
 		}
 		u.cases = append(u.cases, ucase{value: ty, t: t})
 	}
+	// 디코딩은 갈래를 차례로 시도한다. 1은 number로도 읽히고 정수 → 실수 순이어야 정밀도가 안 깎이므로 boolean·integer를 앞에 둔다.
+	rank := map[string]int{"boolean": 0, "integer": 1}
+	slices.SortStableFunc(u.cases, func(a, b ucase) int {
+		ra, ok := rank[a.value]
+		if !ok {
+			ra = 2
+		}
+		rb, ok := rank[b.value]
+		if !ok {
+			rb = 2
+		}
+		return ra - rb
+	})
 	return u, nil
 }
 

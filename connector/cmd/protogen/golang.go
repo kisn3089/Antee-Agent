@@ -76,6 +76,17 @@ func genGo(files map[string]*file) ([]byte, error) {
 		}
 		b.WriteString("}\n\n")
 	}
+	for _, gc := range goConsts {
+		vals, err := enumValues(files[gc.file], gc.def, gc.prop)
+		if err != nil {
+			return nil, fmt.Errorf("goConsts %s: %w", gc.prefix, err)
+		}
+		fmt.Fprintf(&b, "// %s (%s).\nconst (\n", gc.doc, gc.file)
+		for _, v := range vals {
+			fmt.Fprintf(&b, "\t%s = %q\n", gc.prefix+goField(caseName(v)), v)
+		}
+		b.WriteString(")\n\n")
+	}
 	for _, k := range slices.Sorted(maps.Keys(goOverride)) {
 		if !used[k] {
 			return nil, fmt.Errorf("goOverride[%q]가 어떤 필드에도 쓰이지 않음", k)
@@ -132,4 +143,45 @@ func goField(name string) string {
 		}
 	}
 	return b.String()
+}
+
+// enumValues는 def의 속성 prop의 문자열 enum 값을, prop이 비면 def(oneOf 판별 유니언)의 판별 값을 스키마 순서대로 돌려준다.
+func enumValues(f *file, def, prop string) ([]string, error) {
+	s, err := f.node(def)
+	if err != nil {
+		return nil, err
+	}
+	var vals []string
+	if prop == "" {
+		u, err := f.unionOf(def, s)
+		if err != nil {
+			return nil, err
+		}
+		if u.tag == "" {
+			return nil, fmt.Errorf("%s %s: 판별 유니언이 아님", f.rel, def)
+		}
+		for _, c := range u.cases {
+			vals = append(vals, c.value)
+		}
+		return vals, nil
+	}
+	var ps *obj
+	if props := s.sub("properties"); props != nil {
+		ps = props.sub(prop)
+	}
+	if ps == nil {
+		return nil, fmt.Errorf("%s %s: 속성 %s 없음", f.rel, def, prop)
+	}
+	e, ok := ps.m["enum"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s %s.%s: enum 아님", f.rel, def, prop)
+	}
+	for _, v := range e {
+		str, ok := v.(string)
+		if !ok {
+			return nil, fmt.Errorf("%s %s.%s: 문자열 외 enum", f.rel, def, prop)
+		}
+		vals = append(vals, str)
+	}
+	return vals, nil
 }
