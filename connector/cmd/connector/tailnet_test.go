@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"net/netip"
 	"net/url"
 	"os"
@@ -9,12 +11,14 @@ import (
 	"strings"
 	"testing"
 
+	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/views"
 
 	"antee/connector/auth"
+	"antee/connector/server"
 )
 
 func TestPeerFrom(t *testing.T) {
@@ -114,5 +118,35 @@ func TestPairCommand(t *testing.T) {
 	}
 	if err := pairCmd(filepath.Join(dir, "none.sock"), &out); err == nil {
 		t.Error("커넥터 없이 성공함")
+	}
+}
+
+func TestWhoIsErr(t *testing.T) {
+	if err := whoIsErr(fmt.Errorf("whois: %w", local.ErrPeerNotFound)); !errors.Is(err, server.ErrForbidden) {
+		t.Errorf("모르는 노드 = %v, ErrForbidden(403)이어야 함", err)
+	}
+	if err := whoIsErr(errors.New("connection refused")); errors.Is(err, server.ErrForbidden) {
+		t.Errorf("tsnet 장애 = %v, 일시 장애(503)여야 함", err)
+	}
+}
+
+func TestCheckTSEnvRejectsKeys(t *testing.T) {
+	for _, k := range tsEnv {
+		t.Setenv(k, "") // 테스트가 끝나면 원래 값으로 복원되게 등록한 뒤 지운다
+		os.Unsetenv(k)
+	}
+	if err := checkTSEnv(); err != nil {
+		t.Fatalf("변수 없음: %v", err)
+	}
+	for _, k := range tsEnv {
+		t.Run(k, func(t *testing.T) {
+			t.Setenv(k, "x")
+			if err := checkTSEnv(); err == nil || !strings.Contains(err.Error(), k) {
+				t.Errorf("%s 설정 시 거부해야 함: %v", k, err)
+			}
+			if strings.Contains(fmt.Sprint(checkTSEnv()), "=x") {
+				t.Error("에러에 값이 들어가면 안 됨")
+			}
+		})
 	}
 }

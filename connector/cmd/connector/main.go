@@ -186,9 +186,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	// 순서: HTTP를 먼저 멈춰 새 프레임이 처리기(새 Pump)를 띄우지 않게 한 뒤 defer로 mgr.Wait → 소켓·노드·inbox 닫기.
+	// Shutdown은 처리 중인 요청이 끝나길 기다리지만, 시간을 넘겨 Close로 끊으면 실행 중인 처리기를 기다리지 않는다.
+	// 그 처리기가 닫힌 inbox에 쓰면 실패해 2xx를 못 받으므로, 앱이 오프라인 큐에서 같은 id로 다시 보낸다(유실 없음, 멱등).
 	if err := hs.Shutdown(sctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Warn("HTTP 종료가 늦어 연결을 끊음", "err", err)
-		hs.Close() // 남은 처리기가 곧 닫을 inbox·노드를 쓰지 않게
+		hs.Close()
 	}
 	return nil
 }

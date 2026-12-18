@@ -40,7 +40,7 @@ type Peer struct {
 	Local bool
 }
 
-// Resolver는 원격 주소의 tailnet 신원을 찾는다. 실패는 일시 장애로 본다(→ 503).
+// Resolver는 원격 주소의 tailnet 신원을 찾는다. server.ErrForbidden을 감싼 에러는 거절(→ 403, 예: tailnet에 없는 노드), 그 밖의 실패는 일시 장애(→ 503).
 type Resolver func(ctx context.Context, remoteAddr string) (Peer, error)
 
 // Device는 페어링한 기기 하나다. devices.json에 저장한다.
@@ -143,6 +143,10 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := g.resolve(r.Context(), r.RemoteAddr)
+	if errors.Is(err, server.ErrForbidden) {
+		fail(w, http.StatusForbidden, "forbidden", "tailnet에서 확인되지 않는 기기")
+		return
+	}
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable, "identify_failed", "신원을 확인하지 못함")
 		return

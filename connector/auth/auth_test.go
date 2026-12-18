@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,6 +30,9 @@ var peers = map[string]Peer{
 func resolve(_ context.Context, addr string) (Peer, error) {
 	if addr == "down" {
 		return Peer{}, errors.New("tsnet 응답 없음")
+	}
+	if addr == "gone" { // tailnet에서 지운 노드: resolver가 ErrForbidden으로 감싸 준다
+		return Peer{}, fmt.Errorf("%w: tailnet에 없는 노드", server.ErrForbidden)
 	}
 	return peers[addr], nil
 }
@@ -137,5 +141,23 @@ func TestPairStoreFailure(t *testing.T) {
 	}
 	if _, err := identify(g, "phone"); !errors.Is(err, server.ErrForbidden) {
 		t.Errorf("저장 실패한 기기가 허용됨: %v", err)
+	}
+}
+
+// tailnet에 없는 노드는 재시도할 일시 장애(503)가 아니라 거절(403)이어야 한다. 응답 없음은 503 그대로.
+func TestResolverForbiddenVsUnavailable(t *testing.T) {
+	g := open(t, filepath.Join(t.TempDir(), "devices.json"), &clock{time.Now()})
+	if _, err := identify(g, "gone"); !errors.Is(err, server.ErrForbidden) {
+		t.Errorf("Identify(gone) = %v, ErrForbidden이어야 함", err)
+	}
+	if _, err := identify(g, "down"); err == nil || errors.Is(err, server.ErrForbidden) {
+		t.Errorf("Identify(down) = %v, 일시 장애여야 함", err)
+	}
+	tok := g.Issue()
+	if code := pair(g, "gone", `{"token":"`+tok+`"}`); code != http.StatusForbidden {
+		t.Errorf("pair(gone) = %d, 403이어야 함", code)
+	}
+	if code := pair(g, "down", `{"token":"`+g.Issue()+`"}`); code != http.StatusServiceUnavailable {
+		t.Errorf("pair(down) = %d, 503이어야 함", code)
 	}
 }
