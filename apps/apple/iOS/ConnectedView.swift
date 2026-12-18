@@ -1,12 +1,27 @@
-// 페어링 뒤 자리 표시 화면. 스트리밍 대화·에이전트 목록은 P1의 다음 PR에서 이 자리를 채운다.
+// 페어링 뒤 화면. 저장된 host만 믿지 않고 hello → welcome으로 실제 연결을 확인해 보인다.
+// 스트리밍 대화·에이전트 목록은 P1의 다음 PR에서 이 자리를 채운다.
+import AgentKit
 import SwiftUI
 
 struct ConnectedView: View {
     let host: String
+    /// 내장 노드 세션(Tailnet.session). 노드를 다시 만들 때마다 바뀌고, 바뀔 때마다 다시 확인한다. nil이면 다시 연결 중.
+    let session: URLSession?
+    /// 이 기기의 StableNodeID. 커넥터 `devices.json`의 `nodeId`와 대조용으로 보인다.
+    let nodeID: String?
     let onUnpair: () -> Void
     let onLogout: () -> Void
+    @Environment(PairedConnector.self) private var connector
     @State private var confirming = false
     @State private var confirmingLogout = false
+    @State private var check = Check.checking
+
+    enum Check: Equatable {
+        case checking
+        case connected(version: String, agents: Int)
+        case unregistered // 403: 커넥터 기기 목록에 이 노드가 없다(다른 계정으로 로그인 등)
+        case unreachable // 연결 실패·5xx·그 밖의 응답
+    }
 
     var body: some View {
         NavigationStack {
@@ -14,6 +29,30 @@ struct ConnectedView: View {
                 Section("커넥터") {
                     LabeledContent("주소", value: host)
                         .textSelection(.enabled)
+                    switch check {
+                    case .checking:
+                        ProgressView("연결 확인 중…")
+                    case .connected(let version, let agents):
+                        LabeledContent("상태", value: "연결됨")
+                        LabeledContent("커넥터 버전", value: version)
+                        LabeledContent("에이전트", value: "\(agents)개")
+                    case .unregistered:
+                        Text("이 기기가 등록되지 않음").foregroundStyle(.red)
+                        Text("커넥터가 이 기기를 알지 못합니다. 다른 tailnet 계정으로 로그인했거나 커넥터에서 기기가 지워졌을 수 있습니다. 같은 계정으로 다시 로그인하거나 새 QR로 다시 페어링하세요.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Button("페어링 화면으로", action: onUnpair) // 사용자가 누를 때만 잊는다(403만으로 자동 삭제하지 않음)
+                    case .unreachable:
+                        Text("커넥터에 닿지 못함").foregroundStyle(.red)
+                        Text("맥과 커넥터가 켜져 있고 같은 tailnet에 있는지 확인하세요.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Button("다시 시도") { Task { await verify() } }
+                    }
+                    if let nodeID {
+                        LabeledContent("이 기기 ID", value: nodeID)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
                 }
                 Section {
                     Button("페어링 해제", role: .destructive) { confirming = true }
@@ -33,9 +72,43 @@ struct ConnectedView: View {
             .confirmationDialog("tailnet에서 로그아웃할까요?", isPresented: $confirmingLogout, titleVisibility: .visible) {
                 Button("로그아웃", role: .destructive, action: onLogout)
             }
+            // .task(id:): 화면이 뜰 때와 id(세션)가 바뀔 때마다 실행하고, 바뀌거나 화면이 사라지면 이전 작업을 취소한다(useEffect + 의존성 배열과 비슷).
+            // 포그라운드 복귀·노드 재생성은 세션을 새로 만들므로 여기서 함께 다시 확인된다.
+            .task(id: session) { await verify() }
         }
     }
+
+    /// 인증된 요청 하나(hello)로 실제 연결을 확인한다. 커넥터는 hello를 저장하지 않고 매번 답한다(PROTOCOL.md §2).
+    private func verify() async {
+        check = .checking
+        guard let session else { return } // 다시 연결 중: 아래 오버레이가 알린다
+        // deviceId: 커넥터가 기기를 StableNodeID로 기억하므로 같은 값을 보낸다. 세션은 nodeID와 함께 생겨 비는 일은 없다.
+        let hello = Antee.Hello(appVersion: Self.appVersion, deviceId: nodeID ?? "unknown")
+        do {
+            let welcome = try await connector.hello(hello, session: session)
+            check = .connected(version: welcome.connectorVersion, agents: welcome.agents.count)
+        } catch {
+            // 세션이 바뀌어 취소된 옛 확인이 새 결과를 덮지 않게(invalidateAndCancel은 URLError로 올 수 있어 Task 상태로 본다).
+            if Task.isCancelled || error is CancellationError { return }
+            if error as? ConnectorError == .forbidden {
+                check = .unregistered
+                AccessibilityNotification.Announcement("이 기기가 커넥터에 등록되지 않았습니다.").post() // 화면 Text만 바뀌면 VoiceOver가 알리지 않는다
+            } else {
+                check = .unreachable
+                AccessibilityNotification.Announcement("커넥터에 닿지 못했습니다.").post()
+            }
+        }
+    }
+
+    private static var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
 }
 
-#Preview("라이트") { ConnectedView(host: "mac-mini.tail1234.ts.net", onUnpair: {}, onLogout: {}) }
-#Preview("다크") { ConnectedView(host: "mac-mini.tail1234.ts.net", onUnpair: {}, onLogout: {}).preferredColorScheme(.dark) }
+#Preview("라이트") {
+    ConnectedView(host: "mac-mini.tail1234.ts.net", session: nil, nodeID: "nABC123CNTRL", onUnpair: {}, onLogout: {})
+        .environment(PairedConnector(defaults: UserDefaults(suiteName: "preview")!))
+}
+#Preview("다크") {
+    ConnectedView(host: "mac-mini.tail1234.ts.net", session: nil, nodeID: "nABC123CNTRL", onUnpair: {}, onLogout: {})
+        .environment(PairedConnector(defaults: UserDefaults(suiteName: "preview")!))
+        .preferredColorScheme(.dark)
+}

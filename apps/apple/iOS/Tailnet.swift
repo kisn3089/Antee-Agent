@@ -14,6 +14,8 @@ final class Tailnet {
     /// 연결된 뒤에만 있다. 모든 커넥터 요청은 이 세션으로 보낸다(127.0.0.1 SOCKS5 → 내장 노드).
     private(set) var session: URLSession?
     private(set) var failed = false
+    /// 이 노드의 StableNodeID(커넥터 `devices.json`의 `nodeId`와 같은 값). 연결된 뒤에만 있다.
+    private(set) var nodeID: String?
     /// 로그인했는지. 화면은 이 값으로 로그인 화면을 고르고, 세션은 노드를 다시 만드는 동안 잠깐 nil일 수 있다.
     /// 앱을 다시 켰을 때 로그인 화면이 번쩍이지 않게 저장해 둔다. 노드가 NeedsLogin을 알리면 false로 돌아간다.
     private(set) var loggedIn = UserDefaults.standard.bool(forKey: Tailnet.loggedInKey)
@@ -51,6 +53,7 @@ final class Tailnet {
         task = nil
         session?.invalidateAndCancel()
         session = nil
+        nodeID = nil
         login = .starting
         failed = false
         // close를 기다리는 사이 다른 호출이 끼어들어도(재진입) 같은 노드를 두 번 닫거나 새 노드를 지우지 않게 먼저 비운다.
@@ -75,7 +78,9 @@ final class Tailnet {
                 try Task.checkCancellation() // 기다리는 사이 stop()이 불렸으면 그 뒤 상태를 덮어쓰지 않는다
                 login = try TailnetLogin(statusJSON: status)
                 switch login {
-                case .running: setLoggedIn(true)
+                case .running:
+                    setLoggedIn(true)
+                    nodeID = TailnetLogin.nodeID(statusJSON: status)
                 case .needsLogin, .needsMachineAuth: setLoggedIn(false) // 키 만료·다른 기기에서 복원 등
                 case .starting: break
                 }

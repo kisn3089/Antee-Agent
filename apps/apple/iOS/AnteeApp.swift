@@ -17,12 +17,14 @@ struct AnteeApp: App {
                 .environment(tailnet)
                 .task { tailnet.start() }
         }
-        // 백그라운드에서 돌아오면 노드를 다시 만든다(Tailnet.restart 주석). 앱 안 Safari로 로그인하는 동안은 inactive라 해당 없다.
+        // 백그라운드에서 돌아오면 노드를 다시 만든다(Tailnet.restart 주석). 로그인 전에는 다시 만들지 않는다:
+        // 로그인 중 암호 관리자·인증 앱에 다녀오면 로그인 주소가 바뀌고 Safari 시트가 닫혀 처음부터 다시 해야 하기 때문이다
+        // (로그인 전에는 세션을 만들지 않아 회수될 루프백 리스너도 없다).
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { wasBackground = true }
             if phase == .active, wasBackground {
                 wasBackground = false
-                Task { await tailnet.restart() }
+                if tailnet.loggedIn { Task { await tailnet.restart() } }
             }
         }
     }
@@ -40,7 +42,7 @@ struct RootView: View {
             Group {
                 // 로그아웃해도 페어링은 잊지 않는다: 같은 계정으로 다시 로그인하면 같은 노드라 QR 없이 이어진다(ADR-025).
                 if let host = connector.host {
-                    ConnectedView(host: host, onUnpair: connector.forget, onLogout: logout)
+                    ConnectedView(host: host, session: tailnet.session, nodeID: tailnet.nodeID, onUnpair: connector.forget, onLogout: logout)
                 } else {
                     PairingView(session: tailnet.session, onLogout: logout)
                 }
@@ -65,7 +67,7 @@ struct RootView: View {
                     Button("다시 시도") { Task { await tailnet.restart() } }
                 } else {
                     ProgressView()
-                    Text("다시 연결 중…")
+                    Text("재연결 중...")
                 }
             }
             .padding(.horizontal, 16)

@@ -38,6 +38,22 @@ private func freshDefaults() -> UserDefaults { UserDefaults(suiteName: "paired-t
         #expect(d.string(forKey: PairedConnector.hostKey) == nil)
     }
 
+    @Test func helloGoesToPairedHostAndMaps403() async throws {
+        let c = FakeConnector()
+        c.replyFrames(.status(200, welcomeData), .status(403))
+        let t = StubURLProtocol.transport(for: c)
+        let store = PairedConnector(defaults: freshDefaults())
+        let hello = Antee.Hello(appVersion: "0.1", deviceId: "nABC")
+        await #expect(throws: ConnectorError.forbidden) { _ = try await store.hello(hello, session: t.session) } // 페어링 전
+        #expect(c.frames.isEmpty)
+
+        let link = try #require(PairingLink(URL(string: "antee://pair?host=\(t.baseURL.host()!)&token=TOK")!))
+        try await store.pair(link, session: t.session)
+        #expect(try await store.hello(hello, session: t.session).agents.count == 1)
+        await #expect(throws: ConnectorError.forbidden) { _ = try await store.hello(hello, session: t.session) }
+        #expect(store.host == link.host) // 403이어도 저장한 host를 지우지 않는다
+    }
+
     @Test func ignoresStoredValueThatIsNotATailnetName() {
         let d = freshDefaults()
         d.set("evil.example.com", forKey: PairedConnector.hostKey)

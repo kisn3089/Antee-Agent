@@ -36,4 +36,15 @@ public enum TailnetLogin: Sendable, Equatable {
         default: self = .starting
         }
     }
+
+    /// 이 노드의 StableNodeID(`Self.ID`, 예: `nXXXXCNTRL`). 커넥터 `devices.json`의 `nodeId`와 같은 값이라
+    /// "로그아웃 → 같은 계정 재로그인 → 같은 기기"를 눈으로 대조하는 데 쓴다. 로그인 전이거나 없으면 nil.
+    public static func nodeID(statusJSON: Data) -> String? {
+        struct Status: Decodable {
+            struct Node: Decodable { let ID: String? }
+            let `Self`: Node? // Swift 예약어라 백틱으로 감싼다(JSON 키 "Self" 그대로)
+        }
+        guard let id = (try? JSONDecoder().decode(Status.self, from: statusJSON))?.Self?.ID, !id.isEmpty else { return nil }
+        return id
+    }
 }

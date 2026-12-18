@@ -33,6 +33,13 @@ public final class PairedConnector {
         host = link.host
     }
 
+    /// 페어링한 커넥터에 `hello`를 보내 `welcome`을 받는다(PROTOCOL.md §6). 연결 화면이 로컬 값이 아니라 실제로 닿고
+    /// 이 기기가 아직 등록돼 있는지 확인하는 데 쓴다. 에러는 `ConnectorError`(403 = 등록되지 않은 기기) 또는 `CancellationError`.
+    public func hello(_ hello: Antee.Hello, session: URLSession) async throws -> Antee.Welcome {
+        guard let host else { throw ConnectorError.forbidden } // 페어링 전이면 등록되지 않은 것과 같다
+        return try await URLSessionTransport(baseURL: URL(string: "https://\(host)/")!, session: session).hello(hello) // host는 isHostName 통과값
+    }
+
     /// 이 기기에서만 잊는다. 커넥터 기기 목록(`devices.json`)에서 지우는 API는 아직 없다(PROTOCOL.md §2 "기기 해제").
     public func forget() {
         defaults.removeObject(forKey: Self.hostKey)

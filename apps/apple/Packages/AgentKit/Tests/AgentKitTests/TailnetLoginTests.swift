@@ -24,3 +24,11 @@ private func login(_ json: String) throws -> TailnetLogin { try TailnetLogin(sta
     #expect(throws: (any Error).self) { try login("{}") }
     #expect(throws: (any Error).self) { try login("not json") }
 }
+
+@Test func tailnetNodeIDReadsSelfID() {
+    #expect(TailnetLogin.nodeID(statusJSON: Data(#"{"BackendState":"Running","Self":{"ID":"nABC123CNTRL","HostName":"antee-iphone"}}"#.utf8)) == "nABC123CNTRL")
+    // 로그인 전(Self 없음·빈 ID)이나 깨진 JSON이면 nil.
+    #expect(TailnetLogin.nodeID(statusJSON: Data(#"{"BackendState":"NeedsLogin"}"#.utf8)) == nil)
+    #expect(TailnetLogin.nodeID(statusJSON: Data(#"{"BackendState":"Running","Self":{"ID":""}}"#.utf8)) == nil)
+    #expect(TailnetLogin.nodeID(statusJSON: Data("not json".utf8)) == nil)
+}
