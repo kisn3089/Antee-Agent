@@ -119,6 +119,10 @@ type Driver interface {
 	Approve(ctx context.Context, approvalID, decision string) error
 	Clarify(ctx context.Context, approvalID, answer string) error
 	Cancel(ctx context.Context, runID string) error
+	// Halt·Resume은 킬 스위치다(PROTOCOL.md §6). Halt는 에이전트 런타임 자체를 내려 진행 중·심어 둔 실행을 모두 멈추고,
+	// Resume은 다시 켠다. 둘 다 여러 번 불러도 같은 결과여야 한다(같은 런타임을 쓰는 Driver가 여럿일 수 있음).
+	Halt(ctx context.Context) error
+	Resume(ctx context.Context) error
 }
 
 var (

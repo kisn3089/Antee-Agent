@@ -23,6 +23,40 @@ extension Antee {
         }
     }
 
+    /// proto/schema/antee.schema.json#/$defs/AgentHalt
+    public struct AgentHalt: Codable, Sendable, Equatable {
+        public let type: String = "agent.halt"
+
+        public init() {
+        }
+
+        private enum CodingKeys: String, CodingKey { case type }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "agent.halt" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: agent.halt 값만 허용")
+            }
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/AgentResume
+    public struct AgentResume: Codable, Sendable, Equatable {
+        public let type: String = "agent.resume"
+
+        public init() {
+        }
+
+        private enum CodingKeys: String, CodingKey { case type }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "agent.resume" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: agent.resume 값만 허용")
+            }
+        }
+    }
+
     /// proto/schema/antee.schema.json#/$defs/ApprovalRespond
     public struct ApprovalRespond: Codable, Sendable, Equatable {
         public let type: String = "approval.respond"
@@ -133,6 +167,8 @@ extension Antee {
         case runCancel(Antee.RunCancel)
         case approvalRespond(Antee.ApprovalRespond)
         case clarifyRespond(Antee.ClarifyRespond)
+        case agentHalt(Antee.AgentHalt)
+        case agentResume(Antee.AgentResume)
         /// 이 버전이 모르는 type 값. 원본 JSON을 보존해 그대로 다시 인코딩할 수 있다.
         case unknown(type: String, raw: JSONValue)
 
@@ -148,6 +184,8 @@ extension Antee {
             case "run.cancel": self = .runCancel(try Antee.RunCancel(from: decoder))
             case "approval.respond": self = .approvalRespond(try Antee.ApprovalRespond(from: decoder))
             case "clarify.respond": self = .clarifyRespond(try Antee.ClarifyRespond(from: decoder))
+            case "agent.halt": self = .agentHalt(try Antee.AgentHalt(from: decoder))
+            case "agent.resume": self = .agentResume(try Antee.AgentResume(from: decoder))
             default: self = .unknown(type: tag, raw: try JSONValue(from: decoder))
             }
         }
@@ -161,6 +199,8 @@ extension Antee {
             case .runCancel(let v): try v.encode(to: encoder)
             case .approvalRespond(let v): try v.encode(to: encoder)
             case .clarifyRespond(let v): try v.encode(to: encoder)
+            case .agentHalt(let v): try v.encode(to: encoder)
+            case .agentResume(let v): try v.encode(to: encoder)
             case .unknown(_, let raw): try raw.encode(to: encoder)
             }
         }

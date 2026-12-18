@@ -226,6 +226,16 @@ type ClarifyRespond struct {
 	Answer     string `json:"answer"`
 }
 
+// AgentHalt는 proto/schema/antee.schema.json#/$defs/AgentHalt에서 생성했다.
+type AgentHalt struct {
+	Type string `json:"type"`
+}
+
+// AgentResume는 proto/schema/antee.schema.json#/$defs/AgentResume에서 생성했다.
+type AgentResume struct {
+	Type string `json:"type"`
+}
+
 // PairRequest는 proto/schema/pair.schema.json에서 생성했다.
 type PairRequest struct {
 	Token string `json:"token"`
@@ -271,6 +281,8 @@ const (
 	MsgRunCancel       = "run.cancel"
 	MsgApprovalRespond = "approval.respond"
 	MsgClarifyRespond  = "clarify.respond"
+	MsgAgentHalt       = "agent.halt"
+	MsgAgentResume     = "agent.resume"
 )
 
 // approval.respond의 decision 값. always(영구 허용)는 없다: Hermes는 경로가 아니라 규칙 패턴 전체를 영구 허용한다(§6) (proto/schema/antee.schema.json).

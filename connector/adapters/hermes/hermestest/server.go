@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"antee/connector/adapters/hermes"
@@ -32,6 +33,20 @@ type Server struct {
 	stopped       chan struct{}
 	// Requests는 approval·clarify로 받은 본문 원본이다(테스트가 보낸 값 확인용).
 	Requests chan []byte
+
+	mu   sync.Mutex
+	done map[string]bool // 이미 답한 request_id. 다시 답하면 409 approval_not_pending(PROTOCOL.md §3.3)
+}
+
+// Bypass는 커넥터를 거치지 않고 요청 id에 답한 것처럼 한다(같은 uid의 에이전트가 키를 읽어 스스로 승인하는 경우).
+// release면 스트림이 settled로 넘어가고, 아니면 멈춘 채 이후 응답만 409가 된다.
+func (s *Server) Bypass(id string, release bool) {
+	s.mu.Lock()
+	s.done[id] = true
+	s.mu.Unlock()
+	if release {
+		s.answered <- id
+	}
 }
 
 // NewServer는 dir(보통 "../testdata")의 scenario 캡처로 서버를 띄운다. 테스트가 끝나면 닫힌다.
@@ -47,6 +62,7 @@ func NewServer(t testing.TB, dir, scenario string) *Server {
 	s := &Server{
 		RunID: created.RunID, dir: dir, scenario: scenario,
 		answered: make(chan string, 16), stopped: make(chan struct{}, 1), Requests: make(chan []byte, 16),
+		done: map[string]bool{},
 	}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.Close)
@@ -123,6 +139,16 @@ func (s *Server) respond(w http.ResponseWriter, r *http.Request, field, invalid 
 		json.Unmarshal(body["execution_generation"], &gen) != nil ||
 		!bytes.HasPrefix(bytes.TrimSpace(body[field]), []byte(`"`)) || json.Unmarshal(body[field], &val) != nil {
 		s.file(w, invalid, http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	again := s.done[reqID]
+	s.done[reqID] = true
+	s.mu.Unlock()
+	if again {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		fmt.Fprint(w, `{"error": {"code": "approval_not_pending", "message": "not pending"}}`)
 		return
 	}
 	s.Requests <- raw

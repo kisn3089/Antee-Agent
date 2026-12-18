@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,12 +17,24 @@ import (
 	"antee/connector/agent"
 	"antee/connector/agent/agenttest"
 	"antee/connector/protocol"
+	"antee/connector/status"
 	"antee/connector/summary"
 )
 
 // newManager는 가짜 Hermes(scenario 캡처 재생)에 붙은 관리자와, 내보낸 봉투를 받는 채널을 만든다.
 func newManager(t *testing.T, scenario string) (*Manager, <-chan protocol.Envelope) {
 	t.Helper()
+	m, out, _ := newManagerIn(t, scenario, t.TempDir())
+	return m, out
+}
+
+// newManagerIn은 dir에 킬 스위치 상태 파일(halted.json)과 가짜 hermes CLI(hermes, 부른 인자를 hermes.log에 남김)를 둔다.
+func newManagerIn(t *testing.T, scenario, dir string) (*Manager, <-chan protocol.Envelope, *hermestest.Server) {
+	t.Helper()
+	bin := filepath.Join(dir, "hermes")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho \"$@\" >> "+filepath.Join(dir, "hermes.log")+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	srv := hermestest.NewServer(t, "../adapters/hermes/testdata", scenario)
 	c, err := hermes.NewClient(srv.URL, hermestest.Key, nil)
 	if err != nil {
@@ -30,6 +45,8 @@ func newManager(t *testing.T, scenario string) (*Manager, <-chan protocol.Envelo
 	var mu sync.Mutex
 	var all []protocol.Envelope
 	t.Cleanup(func() { agenttest.CheckSchema(t, all) }) // 정리는 거꾸로 돈다: Wait 뒤에 검사
+	hd := hermes.NewDriver("mini", c, summary.Default(), time.Now)
+	hd.Bin = bin
 	m := New(ctx, func(envs ...protocol.Envelope) error {
 		mu.Lock()
 		all = append(all, envs...)
@@ -38,9 +55,10 @@ func newManager(t *testing.T, scenario string) (*Manager, <-chan protocol.Envelo
 			out <- e
 		}
 		return nil
-	}, map[string]agent.Driver{"mini": hermes.NewDriver("mini", c, summary.Default(), time.Now)}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}, map[string]agent.Driver{"mini": hd}, slog.New(slog.NewTextHandler(io.Discard, nil)), filepath.Join(dir, "halted.json"))
+	hd.Breach = m.Halt
 	t.Cleanup(func() { cancel(); m.Wait() })
-	return m, out
+	return m, out, srv
 }
 
 func frame(id string, body any) protocol.Envelope {
@@ -158,5 +176,82 @@ func TestEndPrunesOldRuns(t *testing.T) {
 	}
 	if len(out) != 0 || len(m.finished["mini"]) != keepFinished {
 		t.Errorf("남은 봉투 %d, 기록 %d", len(out), len(m.finished["mini"]))
+	}
+}
+
+// haltRecord는 킬 스위치 레코드(id=halt)의 op 봉투다.
+func haltRecord(op string) func(protocol.Envelope) bool {
+	return func(e protocol.Envelope) bool {
+		var b protocol.StatusBody
+		return e.Ch == protocol.ChStatus && json.Unmarshal(e.Body, &b) == nil && b.Op == op &&
+			b.Record != nil && b.Record.ID != nil && *b.Record.ID == status.HaltID
+	}
+}
+
+func gatewayCalls(t *testing.T, dir string) string {
+	b, _ := os.ReadFile(filepath.Join(dir, "hermes.log"))
+	return strings.TrimSpace(string(b))
+}
+
+// agent.halt → 게이트웨이 정지·halt 레코드·run.start 거절 → agent.resume → 게이트웨이 시작·레코드 지움·실행 가능.
+func TestHaltAndResume(t *testing.T) {
+	dir := t.TempDir()
+	m, out, _ := newManagerIn(t, "run-basic", dir)
+	m.send(frame("h", protocol.AgentHalt{Type: protocol.MsgAgentHalt}))
+	next(t, out, haltRecord(protocol.OpUpsert))
+	if _, err := os.Stat(filepath.Join(dir, "halted.json")); err != nil {
+		t.Errorf("상태 파일: %v", err)
+	}
+	m.send(frame("h2", protocol.AgentHalt{Type: protocol.MsgAgentHalt})) // 이미 켜져 있으면 다시 내리지 않는다
+	m.send(frame("f1", protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini", Input: "x"}))
+	if c := code(t, next(t, out, errorFor("f1"))); c != protocol.CodeHalted {
+		t.Errorf("정지 중 run.start → %s", c)
+	}
+	m.send(frame("r", protocol.AgentResume{Type: protocol.MsgAgentResume}))
+	next(t, out, haltRecord(protocol.OpClear))
+	if _, err := os.Stat(filepath.Join(dir, "halted.json")); !os.IsNotExist(err) {
+		t.Errorf("재개 뒤 상태 파일: %v", err)
+	}
+	if got := gatewayCalls(t, dir); got != "gateway stop\ngateway start" {
+		t.Errorf("게이트웨이 호출 %q", got)
+	}
+	m.send(frame("f2", protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini", Input: "x"}))
+	next(t, out, record(protocol.StateDone))
+	agenttest.CheckSchema(t, []protocol.Envelope{frame("a", protocol.AgentHalt{Type: protocol.MsgAgentHalt}), frame("b", protocol.AgentResume{Type: protocol.MsgAgentResume})})
+}
+
+// 상태 파일이 있으면(읽지 못해도) 정지 상태로 시작하고 게이트웨이를 다시 내린다.
+func TestHaltSurvivesRestart(t *testing.T) {
+	for _, body := range []string{`{"reason":"앱 밖 승인","at":"2026-12-18T00:00:00.000Z"}`, `깨짐`} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "halted.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m, out, _ := newManagerIn(t, "run-basic", dir)
+		next(t, out, haltRecord(protocol.OpUpsert))
+		m.send(frame("f1", protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini", Input: "x"}))
+		if c := code(t, next(t, out, errorFor("f1"))); c != protocol.CodeHalted {
+			t.Errorf("%s: run.start → %s", body, c)
+		}
+		if got := gatewayCalls(t, dir); got != "gateway stop" {
+			t.Errorf("%s: 게이트웨이 호출 %q", body, got)
+		}
+	}
+}
+
+// 앱을 거치지 않은 승인(에이전트가 키를 읽어 스스로 승인)이 보이면 킬 스위치가 당겨진다.
+func TestBreachHalts(t *testing.T) {
+	dir := t.TempDir()
+	m, out, srv := newManagerIn(t, "run-approval-once", dir)
+	m.send(frame("f1", protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini", Input: "x"}))
+	var b protocol.StatusBody
+	json.Unmarshal(next(t, out, record(protocol.StateBlocked)).Body, &b)
+	srv.Bypass(b.Record.ApprovalID, true)
+	json.Unmarshal(next(t, out, haltRecord(protocol.OpUpsert)).Body, &b)
+	if !strings.Contains(b.Record.Msg, "앱을 거치지 않은") || b.Record.State != protocol.StateError {
+		t.Errorf("halt 레코드 %+v", b.Record)
+	}
+	if got := gatewayCalls(t, dir); got != "gateway stop" {
+		t.Errorf("게이트웨이 호출 %q", got)
 	}
 }

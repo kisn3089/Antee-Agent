@@ -1,7 +1,7 @@
 # Antee 설계 문서
 
 - 작성: 2026-12-11
-- 상태: 초안 v0.17 (P0 착수 전) — v0.2: 앱 이름 Antee 확정 / v0.3: 센서·데이터 소스 문서(SENSORS.md) 분리, 접근 로그 추가 / v0.4: 두 계정 구조, 센서 브리지(Swift, ADR-008), 공유 작업 폴더, 권한 단계, P3.5 추가 / v0.5: 프로토콜 문서(PROTOCOL.md) 분리, AG-UI 채택(ADR-009), 상태 레코드 = OSC 7501 의미 체계(ADR-010), 아바타 상태 재정의 / v0.6: 권한 문서(PERMISSIONS.md), JSON 매니페스트 기반 설정(ADR-011), 메일 Mail 앱 경유(ADR-012), 에이전트 네트워크 권한 / v0.7: 생성형 UI 문서(GENERATIVE-UI.md), A2UI v1.0 채택(ADR-013), Apple 카탈로그 / v0.8: computer use를 위해 에이전트 계정을 화면 세션(콘솔) 계정으로, 본인 계정은 백그라운드 세션으로(ADR-014) / v0.9: 에이전트 전용 Chrome 데이터 폴더, 계정 공유는 전용 보관함 + 커넥터 입력(ADR-015) / v0.10: ADR-015를 자격 증명 브로커로 재작성 — 보안 입력 카드 기본, 1Password 선택, origin 대조, OTP 불투명 참조, P3.7 추가 / v0.11: 기존 Hermes 사용자 설치(ADR-017) — Homebrew tap + `antee setup`, 단일 계정 모드, P1.5 추가 / v0.12: 아바타 착용(소품 슬롯, `antee_avatar` 도구, 이미지로 소품 만들기, ADR-018) / v0.13: 화면 테마(시스템 따름·화이트·블랙)와 다크 모드 규칙(§8.9) / v0.14: 브로커 구현 방향(Go, 공급자 분리, 숨김 계정 LaunchDaemon, CDP pipe), 인증 코드 본인 기기 알림(Face ID·Touch ID로 열람), 채우기+제출 한 동작·쿠키 재사용 우선·DevTools 금지 정책·확장 입력 경로, 에이전트 무GUI 분리안 기각(Skydive식 실시간 화면 대비) / v0.15: Hermes `browser_vault`에서 차용/배제(ADR-015), `antee setup`의 `browser_vault` 경고(ADR-017), 공식 Hermes Mobile 앱과의 관계(ADR-019) / v0.16: 아바타를 Rive + 소품 슬롯에서 상태별 루프 영상으로 변경, 착용은 보류(ADR-018 개정) / v0.17: 앱 오프라인 큐는 App Group의 프레임당 파일 하나, 워치는 아이폰 중계(ADR-021), 터미널 에이전트 OSC 7501 수집 보류(ADR-022)
+- 상태: 초안 v0.18 (P0 착수 전) — v0.2: 앱 이름 Antee 확정 / v0.3: 센서·데이터 소스 문서(SENSORS.md) 분리, 접근 로그 추가 / v0.4: 두 계정 구조, 센서 브리지(Swift, ADR-008), 공유 작업 폴더, 권한 단계, P3.5 추가 / v0.5: 프로토콜 문서(PROTOCOL.md) 분리, AG-UI 채택(ADR-009), 상태 레코드 = OSC 7501 의미 체계(ADR-010), 아바타 상태 재정의 / v0.6: 권한 문서(PERMISSIONS.md), JSON 매니페스트 기반 설정(ADR-011), 메일 Mail 앱 경유(ADR-012), 에이전트 네트워크 권한 / v0.7: 생성형 UI 문서(GENERATIVE-UI.md), A2UI v1.0 채택(ADR-013), Apple 카탈로그 / v0.8: computer use를 위해 에이전트 계정을 화면 세션(콘솔) 계정으로, 본인 계정은 백그라운드 세션으로(ADR-014) / v0.9: 에이전트 전용 Chrome 데이터 폴더, 계정 공유는 전용 보관함 + 커넥터 입력(ADR-015) / v0.10: ADR-015를 자격 증명 브로커로 재작성 — 보안 입력 카드 기본, 1Password 선택, origin 대조, OTP 불투명 참조, P3.7 추가 / v0.11: 기존 Hermes 사용자 설치(ADR-017) — Homebrew tap + `antee setup`, 단일 계정 모드, P1.5 추가 / v0.12: 아바타 착용(소품 슬롯, `antee_avatar` 도구, 이미지로 소품 만들기, ADR-018) / v0.13: 화면 테마(시스템 따름·화이트·블랙)와 다크 모드 규칙(§8.9) / v0.14: 브로커 구현 방향(Go, 공급자 분리, 숨김 계정 LaunchDaemon, CDP pipe), 인증 코드 본인 기기 알림(Face ID·Touch ID로 열람), 채우기+제출 한 동작·쿠키 재사용 우선·DevTools 금지 정책·확장 입력 경로, 에이전트 무GUI 분리안 기각(Skydive식 실시간 화면 대비) / v0.15: Hermes `browser_vault`에서 차용/배제(ADR-015), `antee setup`의 `browser_vault` 경고(ADR-017), 공식 Hermes Mobile 앱과의 관계(ADR-019) / v0.16: 아바타를 Rive + 소품 슬롯에서 상태별 루프 영상으로 변경, 착용은 보류(ADR-018 개정) / v0.17: 앱 오프라인 큐는 App Group의 프레임당 파일 하나, 워치는 아이폰 중계(ADR-021), 터미널 에이전트 OSC 7501 수집 보류(ADR-022) / v0.18: 킬 스위치 — 앱 밖 승인 감지 시 게이트웨이 정지, 앱의 정지·재개, 메타 뮤즈 안전 장치 비교(ADR-023)
 - 독자: 개발자 본인 + Claude Code. 기능을 추가하거나 구조를 바꿀 때 이 문서의 원칙(§2)과 결정 기록(§12)을 먼저 확인한다.
 
 ---
@@ -139,7 +139,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - 상대 경로는 설정 폴더 기준(`~`는 펼치지 않고 거절). API 키 파일은 그룹·다른 사용자 권한이 있으면 시작 실패(0600, ADR-017).
 - 시작 순서: 설정 → 문구 표(`summary.Load`, 설정 폴더의 `tool-phrases.json`) → 키 파일 → 클라이언트. 하나라도 틀리면 아무것도 띄우지 않고 실패. 그 뒤 에이전트마다 백그라운드로 도구 목록을 받아 문구 표와 대조한다(PROTOCOL.md §3.3 "도구 진행 문구"). Hermes가 꺼져 있어도 시작은 막지 않는다. 이어서 수신함(`inbox.jsonl`, 잠금으로 커넥터가 둘 뜨는 것을 막음) → tsnet 노드(처음이면 로그인 URL을 링크·QR로 터미널에 띄우고 기다림) → 기기 목록(`devices.json`) → 세션·전송 → HTTPS `:443` + 페어링 소켓(`connector.sock`). 종료는 HTTP를 먼저 멈춘 뒤 실행 펌프·노드를 닫는다.
 - 허용 사용자: 커넥터 노드를 로그인한 tailnet 사용자는 늘 허용, 그 밖은 `auth.allow_users`(로그인 이름). 태그 노드는 사람이 아니라 거절한다(2026-12-18 결정).
-- 폴더 나눔: 설정·상태·비밀(`connector.json`, `tool-phrases.json`, `secrets/`, `tsnet/`, `devices.json`, `inbox.jsonl`, `run/connector.sock`, `connector.db`, `backup/`)은 `~/.antee`(0700 권장: 노드 키·소켓이 있다), 큰 데이터(아바타 외형, 에이전트 Chrome 프로필)는 `~/Library/Application Support/antee`.
+- 폴더 나눔: 설정·상태·비밀(`connector.json`, `tool-phrases.json`, `secrets/`, `tsnet/`, `devices.json`, `inbox.jsonl`, `halted.json`(킬 스위치 상태, ADR-023), `run/connector.sock`, `connector.db`, `backup/`)은 `~/.antee`(0700 권장: 노드 키·소켓이 있다), 큰 데이터(아바타 외형, 에이전트 Chrome 프로필)는 `~/Library/Application Support/antee`.
 
 ```json
 {
@@ -148,7 +148,8 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
       "id": "hermes",
       "kind": "hermes",
       "base_url": "http://127.0.0.1:8642",
-      "api_key_file": "secrets/hermes.key"
+      "api_key_file": "secrets/hermes.key",
+      "hermes_bin": "/Users/antee/.local/bin/hermes"
     }
   ],
 
@@ -762,6 +763,21 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
   - **SwiftData(`groupContainer`):** 다른 프로세스의 변경을 알아채기 어렵고 Swift 6 strict concurrency와 마찰(`ModelContext` 비 Sendable)이 있다. 화면용 캐시(대화 기록)가 생기면 그때 검토.
   - **SQLite(WAL):** 다중 프로세스에 안전하지만 C API가 장황하고, App Group 파일 잠금을 쥔 채 일시정지되면 iOS가 프로세스를 종료하는 문제(`0xdead10cc`)를 다뤄야 한다. 쿼리가 필요한 데이터가 생기면 검토.
 - 대가: 파일 수가 많아지면 디렉터리 나열 비용이 든다. 큐는 오프라인 동안만 쌓이므로 수백 개 수준을 넘지 않는다고 본다.
+
+### ADR-023 킬 스위치: 앱 밖 승인 감지와 게이트웨이 정지
+- 맥락: Hermes 터미널 도구는 게이트웨이와 같은 macOS 사용자(`terminal.backend: local`)로 돈다. 그래서 프롬프트 인젝션을 받은 에이전트가 `~/.hermes/.env`(0600, 같은 소유자)의 `API_SERVER_KEY`를 읽고 `127.0.0.1:8642/v1/runs/{id}/approval`을 직접 불러 자기 승인을 통과시킬 수 있다. 앱의 승인 화면을 거치지 않는다(2026-12-18 확인). 커넥터를 다른 계정으로 옮겨도 키 원본이 Hermes 쪽에 있어 막히지 않는다. 8642를 통째로 막으면 커넥터도 끊긴다.
+- 비교(메타 뮤즈의 안전 장치, 2026-12-18 사용자 제공): ① 지시 경계(웹·메일 문장은 지시가 아님) ② 승인 게이트("에이전트가 임의로 통과할 수 없음") ③ 격리(셸은 VM 안, 기기 접근은 권한 준 도구로만) ④ 복구 가능성(삭제는 휴지통 우선). ②가 참인 이유는 ③이다: 승인 런타임이 셸 밖에 있다. ①은 모델이 지키는 약속이라 강제가 아니다. Antee는 지금 ③이 없어 ②가 깨져 있다.
+- 결정(2026-12-18 사용자 결정):
+  - **감지:** 커넥터는 승인·되묻기마다 자기가 답했는지 기록한다(Hermes에 보내기 전에 표시). 커넥터가 답하지 않은 요청이 `settled`되거나, 커넥터의 응답이 409(이미 처리됨)를 받으면 앱 밖 응답으로 본다. Hermes 시간 초과(300초)도 `settled`로 와서 구분이 안 되므로 **커넥터가 280초에 먼저 거절(되묻기는 건너뛰기)한다.** 그래서 시간 추정 규칙이 필요 없다.
+  - **정지 범위:** 진행 중인 실행을 모두 취소하고 `hermes gateway stop`(내장 기능)으로 게이트웨이를 내린다. 심어 둔 다른 실행·다른 플랫폼 세션도 멈춘다.
+  - **수동 정지:** 앱의 `agent.halt`도 같은 경로를 쓴다(앱 UI는 P1).
+  - **재개:** 앱에서 사건 내용(상태 레코드 `halt`의 msg)을 보고 `agent.resume`을 보낼 때만. 정지 상태는 `~/.antee/halted.json`에 남아 커넥터가 재시작해도 유지되고, 시작할 때 게이트웨이를 다시 내린다. 정지 중 `run.start`는 `error(halted)`.
+  - 상세 프레임·레코드: PROTOCOL.md §6 "킬 스위치".
+- 요구사항: 목적 — 승인 우회가 일어나면 추가 피해를 멈추고 사용자가 알게 한다. 대상 — 맥미니 커넥터(에이전트 계정)와 페어링된 앱. 제약 — 같은 uid라 예방은 못 한다, 커넥터 코드만으로 한다(새 의존성 없음), 거짓 정지가 놓침보다 낫다. 성공 기준 — 가짜 Hermes로 앱 밖 승인(settled·409 두 경로) → 게이트웨이 정지·halt 레코드·재시작 유지·재개가 테스트로 돈다. 범위 밖 — 앱 UI·푸시(P1, 푸시 게이트웨이 생기면 halt 레코드로 보냄), 도구 명령 격리 실행, 휴지통 규칙.
+- 대가·한계: **첫 명령은 막지 못한다**(승인이 처리되는 즉시 실행된다). 도구가 띄운 백그라운드 프로세스는 남고, 같은 uid라 에이전트가 게이트웨이를 다시 켤 수 있다. 커넥터 응답이 네트워크 오류로 실패했는데 Hermes는 받았다면 거짓 정지가 난다.
+- 후속:
+  - **도구 명령 격리 실행(뮤즈 ③, 근본 대책):** `terminal.backend: docker` 등으로 셸이 `~/.hermes`·`~/.antee`를 보지 못하게 한다. computer use·단축어 실행(호스트 필요)과의 충돌을 설계해야 한다. 격리되면 pf의 uid 규칙으로 8642 접근도 막을 수 있다.
+  - **휴지통 우선(뮤즈 ④):** `rm` 대신 macOS `trash`를 쓰게 하는 Hermes 지침. 별도 작업으로, Hermes 내장 기능을 먼저 확인한다.
 
 ### ADR-022 터미널 에이전트 OSC 7501 수집은 보류
 - 맥락: PTY 래퍼(`antee run --`, PROTOCOL.md §5.2)와 OSC 7501 파서는 Claude Code·Codex 같은 터미널 에이전트를 아바타로 보이게 하려는 것이다. 사용 경로를 따져 봤다(2026-12-18).

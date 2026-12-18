@@ -3,6 +3,7 @@
 package status
 
 import (
+	"strings"
 	"unicode/utf8"
 
 	"antee/connector/protocol"
@@ -82,6 +83,12 @@ func Truncate(s string, n int) string {
 
 // RunPrefix는 실행별 자식 레코드 id의 앞부분이다: run/<runId> (§4.4).
 const RunPrefix = "run/"
+
+// HaltID는 킬 스위치가 켜져 있는 동안의 error 레코드 id다. 루트 요약에 실행별 레코드와 함께 들어간다(PROTOCOL.md §6 킬 스위치).
+const HaltID = "halt"
+
+// Summarized는 루트 레코드 요약(Summarize)에 넣을 자식 레코드 id인가다.
+func Summarized(id string) bool { return strings.HasPrefix(id, RunPrefix) || id == HaltID }
 
 // rank는 루트 요약의 우선순위다. 클수록 사람이 먼저 봐야 한다(모르는 state는 0).
 var rank = map[string]int{protocol.StateIdle: 1, protocol.StateDone: 2, protocol.StateWorking: 3, protocol.StateError: 4, protocol.StateBlocked: 5}

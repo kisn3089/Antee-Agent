@@ -82,9 +82,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	// 키·주소 검사는 모두 끝낸 뒤 무엇이든 띄운다. 하나라도 틀리면 아무것도 시작하지 않고 실패한다.
 	clients := map[string]*hermes.Client{}
+	bins := map[string]string{}
 	for _, a := range cfg.Agents {
 		key, err := readKey(home, a.APIKeyFile)
 		if err != nil {
+			return err
+		}
+		if bins[a.ID], err = hermesBin(a.HermesBin); err != nil {
 			return err
 		}
 		c, err := hermes.NewClient(a.BaseURL, key, nil)
@@ -131,12 +135,18 @@ func run(ctx context.Context, log *slog.Logger) error {
 
 	hub := server.NewHub(hubBytes)
 	drivers := map[string]agent.Driver{}
+	var hds []*hermes.Driver
 	agents := []protocol.Agent{}
 	for _, a := range cfg.Agents {
-		drivers[a.ID] = hermes.NewDriver(a.ID, clients[a.ID], table, time.Now)
+		hd := hermes.NewDriver(a.ID, clients[a.ID], table, time.Now)
+		hd.Bin = bins[a.ID]
+		drivers[a.ID], hds = hd, append(hds, hd)
 		agents = append(agents, protocol.Agent{ID: a.ID, Kind: a.Kind})
 	}
-	mgr := session.New(runCtx, hub.Publish, drivers, log)
+	mgr := session.New(runCtx, hub.Publish, drivers, log, filepath.Join(home, "halted.json"))
+	for _, hd := range hds {
+		hd.Breach = mgr.Halt // Pump가 돌기 전(서버를 열기 전)에 단다
+	}
 	defer mgr.Wait()
 	defer cancelRun()
 	files, err := os.OpenRoot(sharedFolder)

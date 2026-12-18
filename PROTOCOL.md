@@ -35,7 +35,7 @@ Claude Agent SDK ───┤▶ (AG-UI 네이티브)        │                
 - 전송: tailnet 위 **HTTP, 내려받기는 SSE, 올려보내기는 POST** (DESIGN.md ADR-016). AG-UI HTTP+SSE 바인딩, Hermes Runs API와 같은 모양이다. 매 요청마다 커넥터가 `WhoIs`로 상대를 확인한다.
   - **주소:** `https://<hostname>.<tailnet>.ts.net/` (tsnet 노드, `:443`, 인증서는 tsnet이 MagicDNS 이름으로 받는다. tailnet 관리 콘솔에서 MagicDNS·HTTPS Certificates를 켜야 시작된다). 공용 포트는 열지 않는다. 2026-12-18 결정: iOS ATS 예외 없이 붙게 HTTPS. 대가로 노드 이름이 인증서 공개 로그(CT)에 남는다.
   - **인가 (구현: `connector/auth`):** 허용 사용자(커넥터 노드를 로그인한 사용자 + 설정 `auth.allow_users`, 태그 노드는 거절) **그리고** 페어링한 노드(`devices.json`, StableNodeID)일 때만 받는다. 페어링한 노드의 주인이 다른 사용자로 바뀌면 거절. 그 밖은 `403 forbidden`, `WhoIs` 장애는 `503 identify_failed`. **커넥터가 도는 맥 자신에서 온 요청(커넥터 tsnet 주소·이 맥 인터페이스 주소, 호스트 Tailscale 포함)은 페어링도 접속도 거절한다**: 에이전트가 같은 맥·같은 계정이라 페어링 소켓·`devices.json`에 닿아 스스로 기기가 되어 승인할 수 있기 때문이다(그래서 맥미니에서 도는 Antee 맥 앱은 이 커넥터에 붙지 못한다).
-  - **남은 위협(결정 대기, 2026-12-18 리뷰):** 에이전트와 커넥터가 같은 macOS 계정이면 에이전트는 커넥터 상태 폴더 전체(`secrets/hermes.key`, `tsnet/` 노드 키, `devices.json`, 설정)에 닿는다. 특히 Hermes 키로 승인 API를 직접 부르면 앱 승인을 거치지 않는다. 같은 맥 거절은 페어링 경로만 막는다. 근본 해결 후보는 커넥터를 에이전트와 다른 계정으로 돌리는 것(브로커 ADR-015와 같은 방식)이다.
+  - **남은 위협(2026-12-18):** 에이전트(Hermes 터미널 도구)는 커넥터·Hermes와 같은 macOS 사용자라 커넥터 상태 폴더 전체(`secrets/hermes.key`, `tsnet/` 노드 키, `devices.json`, 설정)와 Hermes의 `~/.hermes/.env`에 닿는다. 특히 Hermes 키로 승인 API를 직접 부르면 앱 승인을 거치지 않는다. 같은 맥 거절은 페어링 경로만 막는다. 커넥터만 다른 계정으로 옮기면 키 원본이 Hermes 쪽에 남아 해결되지 않는다. 지금은 **킬 스위치**(§6, 감지 후 정지)로 피해를 줄이고, 근본 대책은 도구 명령 격리 실행이다(DESIGN.md ADR-023).
   - **페어링** `POST /v1/pair` 본문 `{token}`(`proto/schema/pair.schema.json`, 봉투 아님): QR(`antee://pair?host=<MagicDNS 이름>&token=<토큰>`)의 토큰은 10분·1회용이고 실행 중인 커넥터가 `connector pair`(설정 폴더의 0600 유닉스 소켓) 요청에 발급한다. 허용 사용자 기기면 `204`로 기기 목록에 넣는다. 소켓은 설정 폴더의 `run/`(0700) 안에 있다. 기기 이름 등은 본문이 아니라 `WhoIs` 값으로 기록한다. 허용 사용자가 아니면 토큰을 건드리지 않고 `403`(다른 사용자가 토큰을 태우지 못하게), 틀리거나 만료된 토큰은 `403`(그 토큰은 버림). Identify를 거치지 않는 유일한 경로다. 기기 해제는 아직 `devices.json`을 고치고 재시작.
   - **Host 검사:** 모든 경로에서 `Host`가 커넥터 MagicDNS 이름이 아니면 `421 wrong_host`(DNS 리바인딩은 `Origin` 검사로 못 막음). 요청 ctx는 커넥터 수명을 따라(`http.Server.BaseContext`) 종료 신호에 열린 SSE가 끝난다.
   - **커넥터→앱** `GET /v1/stream` (SSE): SSE 이벤트 하나 = 봉투 하나(`data:` 한 줄 JSON). SSE `id:`는 단조 증가하는 `seq`(모든 기기가 같은 이벤트를 받으므로 순번·링 버퍼 하나를 함께 쓴다. 커넥터 시작 시각의 마이크로초부터 세어 재시작 전 순번과 겹치지 않는다). 재연결 시 앱이 `Last-Event-ID`를 보내면 그 뒤부터 다시 보낸다. 커넥터 보관 범위(링 버퍼) 밖이면 `welcome` + 스냅샷(상태 레코드 `snapshot`, 열린 surface, `MESSAGES_SNAPSHOT`)부터 다시 보낸다. 처음 연결할 때도 같다. 스냅샷은 마지막 이벤트에만 `id:`를 붙여, 받다가 끊기면 처음부터 다시 받는다. 15초마다 SSE 주석(`:`)으로 연결을 유지한다. 현재 구현된 스냅샷은 상태 레코드뿐이다(`MESSAGES_SNAPSHOT`은 세션 저장과 함께, 열린 surface는 §6A 구현 때).
@@ -278,7 +278,7 @@ OSC 7501의 키를 그대로 쓰고, Antee에 필요한 필드만 덧붙인다.
   - AG-UI `STEP_STARTED` → 자식 레코드 `step/<stepName>` (설정으로 표시 여부 선택)
   - 터미널 에이전트의 OSC 7501 자식 레코드 → 그대로
 - UI: 아바타는 **루트 레코드**를 표현하고, 상세 화면에서 자식 트리를 펼쳐 보여준다. 자식 중 하나라도 `blocked`이면 루트에 배지를 단다.
-- **실행별 레코드(구현: `agent.Run`, `server.Hub`, `status.Summarize`):** 에이전트 실행은 자식 레코드 `run/<runId>`에 쓴다. 루트는 커넥터가 그 에이전트의 실행 레코드들로 만든 요약이다: 가장 급한 상태(`blocked` > `error` > `working` > `done` > `idle`), 같으면 최근 갱신. 그래서 실행 둘이 동시에 돌아도 A의 `blocked`가 B의 `done`에 가려지지 않는다(2026-12-18 결정). 실행 레코드가 바뀔 때마다 Hub가 루트를 다시 계산해 바로 뒤 순번으로 보내고, 실행이 하나도 남지 않으면 루트는 `idle`이다. `run/`으로 시작하는 id는 커넥터가 쓰는 자리다: 터미널 에이전트(OSC 7501)의 자식 레코드를 붙일 때 이 접두사와 겹치지 않게 한다.
+- **실행별 레코드(구현: `agent.Run`, `server.Hub`, `status.Summarize`):** 에이전트 실행은 자식 레코드 `run/<runId>`에 쓴다. 루트는 커넥터가 그 에이전트의 실행 레코드들로 만든 요약이다: 가장 급한 상태(`blocked` > `error` > `working` > `done` > `idle`), 같으면 최근 갱신. 그래서 실행 둘이 동시에 돌아도 A의 `blocked`가 B의 `done`에 가려지지 않는다(2026-12-18 결정). 실행 레코드가 바뀔 때마다 Hub가 루트를 다시 계산해 바로 뒤 순번으로 보내고, 실행이 하나도 남지 않으면 루트는 `idle`이다. 킬 스위치 레코드 `halt`(§6)도 루트 요약에 들어간다. `run/`으로 시작하는 id와 `halt`는 커넥터가 쓰는 자리다: 터미널 에이전트(OSC 7501)의 자식 레코드를 붙일 때 이 접두사와 겹치지 않게 한다.
 - 끝난 실행 레코드는 에이전트마다 최근 16개만 남기고 오래된 것부터 `clear`한다(`session.keepFinished`). `status.seen`은 아직 없다.
 
 ### 4.5 입력별 정규화 규칙
@@ -410,16 +410,28 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 |---|---|---|
 | 앱→커넥터 | `approval.respond` | `{approvalId, decision}`. decision은 `once`·`session`·`deny` |
 | 앱→커넥터 | `clarify.respond` | `{approvalId, answer}`. answer는 보기 원문 또는 자유 입력, 다중 선택은 JSON 배열 문자열, 건너뛰기는 `""`(§3.3 확정 사항) |
+| 앱→커넥터 | `agent.halt` | `{}`. 킬 스위치: 모든 실행 취소 + 에이전트 게이트웨이 정지(아래 "킬 스위치") |
+| 앱→커넥터 | `agent.resume` | `{}`. 킬 스위치 해제: 게이트웨이를 다시 켜고 `halt` 레코드를 지운다 |
 
 **세션 경계 (구현: `connector/session`, `hermes.Driver`, 2026-12-18)**
 
 - 목적: 앱 프레임으로 에이전트 실행을 시작·중단하고 사람 응답을 넘긴다. 대상: 커넥터(에이전트 계정)와 tailnet의 앱. 제약: 응답에 필요한 에이전트 내부 값(`execution_generation`)은 앱에 노출하지 않는다, 앱이 보낸 값은 커넥터가 다시 검증한다. 성공 기준: 가짜 Hermes(캡처 재생)로 시작→승인·되묻기→완료·중단·실패 흐름이 테스트로 돈다. 범위 밖: 포트 열기·기기 인증(tsnet), `status.seen`, `run.resume`, 경로 단위 영구 허용 정책.
-- 처리 실패는 HTTP 응답이 아니라(204 = 저장됨) 원 프레임 봉투 id를 `requestId`로 단 `error`로 모든 기기에 보낸다. 코드: `invalid_body`, `unknown_agent`, `unknown_run`, `unknown_prompt`(이미 답했거나 시간 초과 포함), `bad_decision`, `agent_failed`.
+- 처리 실패는 HTTP 응답이 아니라(204 = 저장됨) 원 프레임 봉투 id를 `requestId`로 단 `error`로 모든 기기에 보낸다. 코드: `invalid_body`, `unknown_agent`, `unknown_run`, `unknown_prompt`(이미 답했거나 시간 초과 포함), `bad_decision`, `agent_failed`, `halted`(킬 스위치가 켜져 있음).
 - **승인 선택지:** 커넥터는 에이전트가 그 요청에 제시한 선택지만 받는다(Hermes는 요청마다 다르다: 위험 터미널 명령은 4개, 보호 파일 쓰기는 once·deny만, 메모리 저장·smart 거절은 always 없음 — Hermes `approval_transport.py`). 단, **`always`는 항상 거절한다**(어댑터와 무관하게 `session`에서, decision이 `once`·`session`·`deny`가 아니면 `bad_decision`). `deny`는 제시 여부와 상관없이 늘 받는다. Hermes의 always는 경로가 아니라 규칙 패턴 전체(예: 모든 `rm -r`)를 `config.yaml` `command_allowlist`에 영구 허용하기 때문이다. 영구 허용이 필요하면 경로 단위의 Antee 정책으로 따로 설계한다(2026-12-18 결정).
 - 결제·민감정보 인증은 Hermes 승인 종류에 없다(Hermes는 브라우저 클릭이 결제인지 모른다). 이 둘은 브로커(ADR-015, 매번 아이폰 승인)와 커넥터 정책(`floor: ask`, PERMISSIONS.md)으로 once·deny만 쓴다.
 - **볼 수 없는 요청은 바로 거절:** 변환기가 `blocked` 레코드를 내지 않은 승인(원본 1 MiB 초과, 명령 없음 등. 판정은 변환 결과 한 곳)은 Hermes가 300초 기다리게 두지 않고 바로 `deny`하고, 1 MiB를 넘는 되묻기는 건너뛴다(`""`). 앱에는 `error`(`approval_hidden`·`clarify_hidden`, requestId 없음)로 알린다.
+- **답 없는 요청은 280초에 커넥터가 정리:** 앱에서 답이 없으면 Hermes 시간 초과(300초)보다 먼저 커넥터가 `deny`(되묻기는 `""`)를 보낸다. 킬 스위치가 `settled`를 앱 밖 응답으로 오판하지 않게 하려는 것이다.
 - 이벤트 스트림이 `RUN_FINISHED`·`RUN_ERROR` 없이 끊기면 `GET /v1/runs/{id}`로 확인해 `RUN_ERROR`로 닫는다(§4.5). 커넥터 종료로 끊긴 것이면 닫지 않는다.
 - 알려진 한계: `run.start`를 Hermes가 접수한 뒤 저장소에 처리 완료를 적기 전에 커넥터가 죽으면 다시 시작할 때 같은 입력으로 실행이 한 번 더 시작될 수 있다(Hermes에 멱등 키를 넘길 방법이 없음). 스트림만 끊기고 Hermes 실행이 계속 도는 경우도 error로 닫는다(스트림 재개 방식 미확인). 진행 중인 실행·기다리는 승인은 메모리에만 있어서, 커넥터가 재시작하면 Hermes 실행은 계속 돌지만 다시 붙지 않아 보이지 않고, 저장만 된 채 남은 `approval.respond`는 `unknown_prompt`가 된다(거절 쪽으로 닫히므로 승인 우회는 아니다). Hub 순번도 새로 시작하므로 그 `error`는 앱이 받지 못할 수 있다. 진행 중인 runId를 디스크에 두고 시작할 때 다시 붙이는 일은 후속 작업이다.
+
+**킬 스위치 (구현: `session.Manager.Halt`, `hermes.Driver`, 2026-12-18, DESIGN.md ADR-023)**
+
+- **자동 감지:** 커넥터가 답하지 않은 승인·되묻기가 `settled`되거나, 커넥터 응답이 Hermes 409(이미 처리됨)를 받으면 앱 밖 응답(에이전트가 키를 읽어 스스로 승인)으로 보고 정지한다. 커넥터는 한 요청에 한 번만 답한다: 두 기기가 함께 답하면 늦은 쪽은 커넥터에서 `unknown_prompt`가 된다.
+- **수동:** 앱의 `agent.halt`.
+- **정지:** 진행 중인 실행 취소 → 모든 에이전트 게이트웨이 정지(`hermes gateway stop`, 설정 `agents[].hermes_bin`) → `error(halted)`(requestId 없음) + 에이전트마다 상태 레코드 `{id: "halt", state: "error", msg: "킬 스위치: <이유>"}`. `halt` 레코드는 실행 레코드와 함께 루트 요약에 들어간다(§4.4). 이미 정지 중이면 아무것도 하지 않는다.
+- **유지:** 정지 상태는 `~/.antee/halted.json`에 남는다. 커넥터가 재시작해도(파일을 읽지 못해도) 정지 상태로 시작하고 게이트웨이를 다시 내린다. 정지 중 `run.start`는 `error(halted)`.
+- **재개:** 앱의 `agent.resume`만. 게이트웨이 시작 → 파일 삭제 → `halt` 레코드 `clear`. 시작에 실패하면 `error(agent_failed)`이고 정지 상태는 그대로다.
+- 한계: 승인된 첫 명령은 이미 실행된 뒤다. 도구가 띄운 백그라운드 프로세스는 남고, 같은 uid의 에이전트가 게이트웨이를 다시 켤 수 있다. 푸시는 푸시 게이트웨이가 생기면 `halt` 레코드로 보낸다.
 
 ## 6A. 생성형 UI 채널 (`ch: "a2ui"`)
 
