@@ -1,6 +1,6 @@
 // connector는 맥미니 에이전트 계정에 상주하는 Antee 커넥터 데몬이다.
 // 지금(P0)은 설정·문구 표를 읽고 검증한 뒤 에이전트 도구 목록을 점검하고 종료 신호를 기다린다.
-// 전송 계층(SSE + POST, ADR-016)과 tsnet은 다음 단계에서 붙는다.
+// 전송 계층(connector/server)은 아직 포트에 연결하지 않았다. 상대를 확인할 tsnet WhoIs가 생길 때 함께 연다.
 package main
 
 import (

@@ -162,6 +162,10 @@ func TestFieldsMatchAnteeSchema(t *testing.T) {
 	st := loadSchema(t, "../../proto/schema/status.schema.json")
 	checkFields(t, "status body", StatusBody{}, st, true)
 	checkFields(t, "StatusRecord", StatusRecord{}, def(t, st, "StatusRecord"), true)
+	an := loadSchema(t, "../../proto/schema/antee.schema.json")
+	for name, v := range map[string]any{"Hello": Hello{}, "Welcome": Welcome{}, "Agent": Agent{}, "Error": Error{}} {
+		checkFields(t, name, v, def(t, an, name), true)
+	}
 }
 
 // PROTOCOL.md §2·§4.7 예시가 Go 타입을 거쳐도 같은 JSON으로 돌아오는지.

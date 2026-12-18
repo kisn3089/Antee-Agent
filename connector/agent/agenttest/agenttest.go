@@ -216,16 +216,16 @@ func CheckSchema(t testing.TB, envs []protocol.Envelope) {
 }
 
 func schemaErrors(envs []protocol.Envelope) ([]string, error) {
-	var vs [4]validator
+	var vs [5]validator
 	for i, rel := range []string{"schema/envelope.schema.json", "schema/status.schema.json", "vendor/ag-ui/1.0/schema.json",
-		"schema/tool-summary.schema.json"} {
+		"schema/tool-summary.schema.json", "schema/antee.schema.json"} {
 		root, err := load(rel)
 		if err != nil {
 			return nil, err
 		}
 		vs[i] = validator{root}
 	}
-	envV, stV, agV, sumV := vs[0], vs[1], vs[2], vs[3]
+	envV, stV, agV, sumV, anV := vs[0], vs[1], vs[2], vs[3], vs[4]
 	var errs []string
 	for i, env := range envs {
 		b, err := json.Marshal(env)
@@ -249,6 +249,10 @@ func schemaErrors(envs []protocol.Envelope) ([]string, error) {
 			r, _ := body["record"].(map[string]any)
 			if msg, _ := r["msg"].(string); len(msg) > status.MaxMsg {
 				errs = append(errs, fmt.Sprintf("%smsg %d바이트 > %d", pre, len(msg), status.MaxMsg))
+			}
+		case protocol.ChAntee:
+			for _, p := range anV.validate(anV.root, body, "body") {
+				errs = append(errs, pre+p)
 			}
 		case protocol.ChAGUI:
 			for _, p := range agV.validateAGUI(body) {
