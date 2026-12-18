@@ -67,6 +67,7 @@ jobs:
       - uses: actions/setup-go@v5
         if: steps.tskit-cache.outputs.cache-hit != 'true'
         with:
+          # shortcut: Go 버전이 캐시 키에 없다. 같은 스크립트로 다른 Go가 결과를 바꾸면 키에 go-version을 넣는다.
           go-version: "1.27.x" # libtailscale go.mod의 go 버전 이상
           cache: false
       - name: TailscaleKit 빌드

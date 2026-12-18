@@ -6,13 +6,18 @@ import TailscaleKit
 import UIKit
 
 /// 노드 수명: 시작 → 로그인 단계 조회 → 연결되면 노드를 거치는 URLSession을 내준다. 시스템 Tailscale 앱(VPN)은 쓰지 않는다.
-/// 노드 개인 키가 든 상태 폴더는 로그를 남기지 않고(logger nil) 백업에서 뺀다.
+/// 노드 키가 든 상태 폴더는 백업에서 뺀다. 로거를 넘기지 않아(nil) 앱 로그에 남기지 않고,
+/// Tailscale 로그 서버 업로드(logtail)는 빌드 태그 `ts_omit_logtail`로 바이너리에서 뺐다(build-tailscalekit.sh).
 @MainActor @Observable
 final class Tailnet {
     private(set) var login: TailnetLogin = .starting
     /// 연결된 뒤에만 있다. 모든 커넥터 요청은 이 세션으로 보낸다(127.0.0.1 SOCKS5 → 내장 노드).
     private(set) var session: URLSession?
     private(set) var failed = false
+    /// 로그인했는지. 화면은 이 값으로 로그인 화면을 고르고, 세션은 노드를 다시 만드는 동안 잠깐 nil일 수 있다.
+    /// 앱을 다시 켰을 때 로그인 화면이 번쩍이지 않게 저장해 둔다. 노드가 NeedsLogin을 알리면 false로 돌아간다.
+    private(set) var loggedIn = UserDefaults.standard.bool(forKey: Tailnet.loggedInKey)
+    private static let loggedInKey = "antee.tailnet.loggedIn"
 
     @ObservationIgnored private var node: TailscaleNode?
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -29,12 +34,15 @@ final class Tailnet {
         start()
     }
 
-    /// 상태 폴더(노드 키)를 지우고 새 노드로 다시 로그인 화면부터 시작한다.
-    /// shortcut: Tailscale 관리 콘솔에는 이 기기가 오프라인으로 남는다(TailscaleKit의 LocalAPI logout이 public이 아님). 콘솔에서 지우거나, 공개되면 호출로 바꾼다.
-    func logout() async {
-        await stop()
-        try? FileManager.default.removeItem(at: Self.stateDir)
-        start()
+    /// tailnet 로그아웃(LocalAPI `POST /localapi/v0/logout`: 노드 키를 만료시키고 로그인 정보를 지운다).
+    /// 상태 폴더는 지우지 않는다: 그 안의 머신 키가 남아야 같은 계정으로 다시 로그인했을 때 같은 노드(StableNodeID)로 잡혀
+    /// 커넥터의 페어링 기록이 그대로 맞는다(ADR-025). 실패하면(연결 끊김 등) 로그인 상태를 그대로 두고 던진다.
+    func logout() async throws {
+        guard let node else { throw URLError(.notConnectedToInternet) }
+        try await Self.localAPILogout(node)
+        setLoggedIn(false)
+        // tsnet은 시작할 때만 대화형 로그인을 연다. 새 노드로 다시 시작해야 로그인 주소가 나온다.
+        await restart()
     }
 
     /// `down()`은 쓰지 않는다(업스트림 이슈 #21005: 실제로는 up을 부름). close로 끝낸다.
@@ -45,8 +53,10 @@ final class Tailnet {
         session = nil
         login = .starting
         failed = false
-        if let node { try? await node.close() }
+        // close를 기다리는 사이 다른 호출이 끼어들어도(재진입) 같은 노드를 두 번 닫거나 새 노드를 지우지 않게 먼저 비운다.
+        let old = node
         node = nil
+        try? await old?.close()
     }
 
     private func run() async {
@@ -64,16 +74,42 @@ final class Tailnet {
                 let status = try await node.statusJSON()
                 try Task.checkCancellation() // 기다리는 사이 stop()이 불렸으면 그 뒤 상태를 덮어쓰지 않는다
                 login = try TailnetLogin(statusJSON: status)
+                switch login {
+                case .running: setLoggedIn(true)
+                case .needsLogin, .needsMachineAuth: setLoggedIn(false) // 키 만료·다른 기기에서 복원 등
+                case .starting: break
+                }
                 if login == .running { break }
                 try await Task.sleep(for: .seconds(1))
             }
             let (sessionConfig, _) = try await URLSessionConfiguration.tailscaleSession(node)
             try Task.checkCancellation()
             session = URLSession(configuration: sessionConfig)
-        } catch is CancellationError {
         } catch {
-            failed = true // 오류 내용(경로 등)은 화면·로그에 내지 않는다
+            // 취소된 옛 작업이 새 노드의 상태를 덮지 않게. 오류 내용(경로 등)은 화면·로그에 내지 않는다.
+            if !Task.isCancelled && !(error is CancellationError) { failed = true }
         }
+    }
+
+    private func setLoggedIn(_ value: Bool) {
+        loggedIn = value
+        UserDefaults.standard.set(value, forKey: Self.loggedInKey)
+    }
+
+    /// TailscaleKit `LocalAPIClient.logout()`은 internal이라, 같은 요청(LocalAPIClient.basicAuthURLRequest와 같은 모양)을 직접 보낸다.
+    /// LocalAPI는 노드가 연 127.0.0.1 루프백 리스너에서 받고, 자격 증명은 노드가 실행마다 만든 localAPIKey다(밖으로 내지 않음).
+    private static func localAPILogout(_ node: TailscaleNode) async throws {
+        let (config, loopback) = try await URLSessionConfiguration.tailscaleSession(node)
+        guard let ip = loopback.ip, let port = loopback.port,
+              let url = URL(string: "http://\(ip):\(port)/localapi/v0/logout") else { throw URLError(.badURL) }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("Basic " + Data("tsnet:\(loopback.localAPIKey)".utf8).base64EncodedString(), forHTTPHeaderField: "Authorization")
+        req.setValue("localapi", forHTTPHeaderField: "Sec-Tailscale")
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+        let (_, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw URLError(.badServerResponse) }
     }
 
     /// Tailscale이 같은 이름을 자동으로 구분한다(antee-iphone-1 …). UIDevice.name은 entitlement 없이는 "iPhone"뿐이라 쓰지 않는다.

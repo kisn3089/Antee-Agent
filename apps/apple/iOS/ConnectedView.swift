@@ -23,7 +23,7 @@ struct ConnectedView: View {
                 Section {
                     Button("tailnet 로그아웃", role: .destructive) { confirmingLogout = true }
                 } footer: {
-                    Text("이 기기의 tailnet 노드 키를 지우고 페어링도 해제합니다. 다시 쓰려면 tailnet 로그인과 페어링을 다시 합니다. Tailscale 관리 콘솔의 기기 목록에서는 따로 지워야 합니다.")
+                    Text("다시 로그인하기 전까지 커넥터에 연결하지 않습니다. 같은 계정으로 다시 로그인하면 이 기기와 페어링이 그대로 이어집니다.")
                 }
             }
             .navigationTitle("Antee")

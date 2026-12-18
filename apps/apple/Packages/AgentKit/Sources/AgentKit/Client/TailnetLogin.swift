@@ -6,11 +6,16 @@ import Foundation
 public enum TailnetLogin: Sendable, Equatable {
     /// 노드를 띄우는 중이거나 로그인 주소를 기다리는 중.
     case starting
-    /// 이 주소를 앱 안 브라우저로 열어 로그인한다. https만 받는다(SFSafariViewController는 다른 scheme이면 죽는다).
+    /// 이 주소를 앱 안 브라우저로 열어 로그인한다. `https://login.tailscale.com/...`만 받는다(SFSafariViewController는 다른 scheme이면 죽는다).
     case needsLogin(URL)
     /// tailnet에 기기 승인이 켜져 있어 관리자가 이 기기를 승인해야 한다.
     case needsMachineAuth
     case running
+
+    /// 로그인 주소를 받는 호스트. 앱 노드는 기본 제어 서버(TailscaleKit `kDefaultControlURL`)만 쓰고, 그 로그인 주소는 이 호스트다.
+    /// 다른 곳을 가리키는 주소는 앱 안 브라우저로 열지 않는다.
+    /// shortcut: Headscale 같은 자체 제어 서버는 지원하지 않는다. 지원하게 되면 제어 서버 설정에서 이 값을 받는다.
+    static let loginHost = "login.tailscale.com"
 
     /// 모르는 BackendState(NoState·Starting·Stopped 등)는 `.starting`으로 두고 다음 조회를 기다린다.
     public init(statusJSON: Data) throws {
@@ -23,7 +28,7 @@ public enum TailnetLogin: Sendable, Equatable {
         case "Running": self = .running
         case "NeedsMachineAuth": self = .needsMachineAuth
         case "NeedsLogin":
-            if let url = s.AuthURL.flatMap(URL.init(string:)), url.scheme == "https", url.host() != nil {
+            if let url = s.AuthURL.flatMap(URL.init(string:)), url.scheme == "https", url.host() == Self.loginHost {
                 self = .needsLogin(url)
             } else {
                 self = .starting

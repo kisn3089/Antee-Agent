@@ -32,20 +32,53 @@ struct AnteeApp: App {
 struct RootView: View {
     @Environment(PairedConnector.self) private var connector
     @Environment(Tailnet.self) private var tailnet
+    @State private var logoutFailed = false
 
     var body: some View {
-        if let session = tailnet.session {
-            if let host = connector.host {
-                // 로그아웃하면 노드가 새로 생겨 StableNodeID가 바뀌므로 커넥터의 페어링 기록과 맞지 않는다. 페어링도 함께 잊는다.
-                ConnectedView(host: host, onUnpair: connector.forget, onLogout: {
-                    connector.forget()
-                    Task { await tailnet.logout() }
-                })
-            } else {
-                PairingView(session: session)
+        // "로그인됨"과 "세션 준비됨"을 나눈다: 포그라운드 복귀로 노드를 다시 만드는 동안에도 화면(입력·진행 중 페어링)을 유지한다.
+        if tailnet.loggedIn {
+            Group {
+                // 로그아웃해도 페어링은 잊지 않는다: 같은 계정으로 다시 로그인하면 같은 노드라 QR 없이 이어진다(ADR-025).
+                if let host = connector.host {
+                    ConnectedView(host: host, onUnpair: connector.forget, onLogout: logout)
+                } else {
+                    PairingView(session: tailnet.session, onLogout: logout)
+                }
+            }
+            .overlay(alignment: .bottom) { reconnecting }
+            .alert("tailnet에서 로그아웃하지 못했습니다", isPresented: $logoutFailed) {
+                Button("확인", role: .cancel) {}
+            } message: {
+                Text("tailnet에 연결된 상태에서 다시 시도하세요.")
             }
         } else {
             TailnetLoginView(login: tailnet.login, failed: tailnet.failed, onRetry: { Task { await tailnet.restart() } })
+        }
+    }
+
+    /// 노드를 다시 만드는 중·실패 표시. 화면 아래에 작게 띄운다.
+    @ViewBuilder private var reconnecting: some View {
+        if tailnet.session == nil {
+            HStack {
+                if tailnet.failed {
+                    Text("tailnet에 다시 연결하지 못했습니다.")
+                    Button("다시 시도") { Task { await tailnet.restart() } }
+                } else {
+                    ProgressView()
+                    Text("다시 연결 중…")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(.regularMaterial, in: Capsule())
+            .padding()
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func logout() {
+        Task {
+            do { try await tailnet.logout() } catch { logoutFailed = true } // alert는 VoiceOver가 스스로 읽는다
         }
     }
 }

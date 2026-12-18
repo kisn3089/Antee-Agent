@@ -13,6 +13,9 @@ private func login(_ json: String) throws -> TailnetLogin { try TailnetLogin(sta
     #expect(try login(#"{"BackendState":"NeedsLogin","AuthURL":""}"#) == .starting)
     #expect(try login(#"{"BackendState":"NeedsLogin","AuthURL":"javascript:alert(1)"}"#) == .starting)
     #expect(try login(#"{"BackendState":"NeedsLogin","AuthURL":"http://login.tailscale.com/a/x"}"#) == .starting)
+    // 제어 서버의 로그인 호스트가 아니면 열지 않는다(비슷한 이름 포함).
+    #expect(try login(#"{"BackendState":"NeedsLogin","AuthURL":"https://evil.example.com/a/x"}"#) == .starting)
+    #expect(try login(#"{"BackendState":"NeedsLogin","AuthURL":"https://login.tailscale.com.evil.com/a/x"}"#) == .starting)
     #expect(try login(#"{"BackendState":"NoState"}"#) == .starting)
     #expect(try login(#"{"BackendState":"Stopped"}"#) == .starting)
 }
