@@ -22,19 +22,16 @@ type Hint struct {
 	// Msg는 잠금 화면·푸시·워치에 그대로 나간다(§4.8). 명령 원문 같은 상세는 넣지 않는다:
 	// permission은 작업 요약 + 걸린 위험 규칙, question은 질문 문장, working은 작업 요약(summary 패키지 문구)만.
 	Msg        string
-	ApprovalID string // permission일 때 승인 요청 id
+	ApprovalID string // permission·question일 때 응답에 쓸 요청 id(approval.respond·clarify.respond)
 }
 
 // KindWorking은 working으로 두라는 힌트 Kind다: 대기 해제(승인·되묻기가 답을 받았거나 시간 초과, Msg 없음)
 // 또는 도구 진행 문구(protocol.ActivityToolSummary, Msg=요약). 값은 상태 값 그대로다.
 const KindWorking = protocol.StateWorking
 
-// Normalize는 AG-UI 이벤트 하나(+힌트)를 루트 상태 레코드로 바꾼다. 상태가 바뀌지 않는 이벤트면 ok=false.
-// 돌려주는 레코드는 state·kind·msg·approvalId만 채운다. agentId·app·source·updatedAt은 호출자(agent.Run)가 채운다.
-//
-// shortcut: 실행이 몇 개든 루트 레코드(id null) 하나를 전체 교체로 쓴다. 동시에 두 실행이 돌면 나중 것이 앞 것을
-// 덮는다(예: A의 blocked가 B의 done에 가려짐). 지금은 "한 번에 실행 하나"를 가정한다(§4.4 알려진 한계).
-// 전송 단계에서 실행별 자식 레코드(run/<runId>)를 두고 루트는 자식들의 요약으로 바꾼다.
+// Normalize는 AG-UI 이벤트 하나(+힌트)를 실행 하나의 상태 레코드로 바꾼다. 상태가 바뀌지 않는 이벤트면 ok=false.
+// 돌려주는 레코드는 state·kind·msg·approvalId만 채운다. id(run/<runId>)·agentId·app·source·updatedAt은 호출자(agent.Run)가 채운다.
+// 루트 레코드는 실행별 레코드들의 요약이다(Summarize).
 func Normalize(ev protocol.Event, h *Hint) (rec protocol.StatusRecord, ok bool) {
 	_, custom := ev.(protocol.Custom) // 타입 단언: ev에 담긴 값이 protocol.Custom인지만 본다
 	_, activity := ev.(protocol.ActivitySnapshot)
@@ -81,4 +78,24 @@ func Truncate(s string, n int) string {
 		n--
 	}
 	return s[:n]
+}
+
+// RunPrefix는 실행별 자식 레코드 id의 앞부분이다: run/<runId> (§4.4).
+const RunPrefix = "run/"
+
+// rank는 루트 요약의 우선순위다. 클수록 사람이 먼저 봐야 한다(모르는 state는 0).
+var rank = map[string]int{protocol.StateIdle: 1, protocol.StateDone: 2, protocol.StateWorking: 3, protocol.StateError: 4, protocol.StateBlocked: 5}
+
+// Summarize는 에이전트 하나의 실행별 레코드들로 루트 레코드(id null)를 만든다(§4.4).
+// 가장 급한 상태(blocked > error > working > done > idle)의 레코드를 고르고, 같으면 최근 갱신된 것.
+// 그래서 다른 실행이 끝나도 승인 대기가 가려지지 않는다. 실행이 하나도 없으면 ok=false.
+func Summarize(runs []protocol.StatusRecord) (root protocol.StatusRecord, ok bool) {
+	for _, r := range runs {
+		// updatedAt은 agent.Run이 같은 형식(UTC, 밀리초 고정)으로 쓰므로 문자열 비교가 곧 시각 비교다.
+		if !ok || rank[r.State] > rank[root.State] || rank[r.State] == rank[root.State] && r.UpdatedAt > root.UpdatedAt {
+			root, ok = r, true
+		}
+	}
+	root.ID = nil
+	return root, ok
 }

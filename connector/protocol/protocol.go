@@ -6,8 +6,10 @@
 package protocol
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"strconv"
+	"time"
 )
 
 // Version은 봉투 v 값이다(§8).
@@ -232,6 +234,11 @@ const (
 	MsgHello   = "hello"
 	MsgWelcome = "welcome"
 	MsgError   = "error"
+
+	MsgRunStart        = "run.start"
+	MsgRunCancel       = "run.cancel"
+	MsgApprovalRespond = "approval.respond"
+	MsgClarifyRespond  = "clarify.respond"
 )
 
 // StatusVersion은 welcome에 싣는 상태 의미 체계 버전이다(§8).
@@ -265,4 +272,60 @@ type Error struct {
 	Code      string `json:"code"`
 	Message   string `json:"message"`
 	RequestID string `json:"requestId,omitempty"`
+}
+
+// approval.respond의 decision 값. always(영구 허용)는 없다: Hermes는 경로가 아니라 규칙 패턴 전체를 영구 허용한다(§6).
+const (
+	DecisionOnce    = "once"
+	DecisionSession = "session"
+	DecisionDeny    = "deny"
+)
+
+// 커넥터가 앱에 보내는 error 코드(§6 "세션 경계").
+const (
+	CodeInvalidBody    = "invalid_body"
+	CodeUnknownAgent   = "unknown_agent"
+	CodeUnknownRun     = "unknown_run"
+	CodeUnknownPrompt  = "unknown_prompt" // 이미 답했거나 시간 초과된 요청 포함
+	CodeBadDecision    = "bad_decision"
+	CodeAgentFailed    = "agent_failed"
+	CodeApprovalHidden = "approval_hidden" // 앱에 보여 줄 수 없는 승인이라 커넥터가 거절함
+	CodeClarifyHidden  = "clarify_hidden"  // 앱에 보여 줄 수 없는 질문이라 커넥터가 건너뜀
+)
+
+// RunStart는 사용자 메시지로 실행을 시작한다. runId는 에이전트가 정하고 RUN_STARTED로 알린다.
+type RunStart struct {
+	Type     string `json:"type"`
+	AgentID  string `json:"agentId"`
+	ThreadID string `json:"threadId,omitempty"` // 없으면 커넥터가 새로 만든다
+	Input    string `json:"input"`
+}
+
+type RunCancel struct {
+	Type  string `json:"type"`
+	RunID string `json:"runId"`
+}
+
+// ApprovalRespond는 blocked(kind=permission) 레코드의 approvalId에 답한다. Decision은 once·session·deny(always는 받지 않음).
+type ApprovalRespond struct {
+	Type       string `json:"type"`
+	ApprovalID string `json:"approvalId"`
+	Decision   string `json:"decision"`
+}
+
+// ClarifyRespond는 blocked(kind=question) 레코드의 approvalId에 답한다. 건너뛰기는 Answer "".
+type ClarifyRespond struct {
+	Type       string `json:"type"`
+	ApprovalID string `json:"approvalId"`
+	Answer     string `json:"answer"`
+}
+
+// NewEnvelope는 커넥터가 직접 만드는 봉투다(id는 무작위, ts는 지금). 앱은 이 봉투를 순번(seq)으로 이어 받으므로
+// id는 겹치지만 않으면 된다. body를 JSON으로 만들 수 없으면 panic: 우리 구조체만 넣는다.
+func NewEnvelope(ch string, body any) Envelope {
+	b, err := json.Marshal(body)
+	if err != nil {
+		panic(err)
+	}
+	return Envelope{V: Version, ID: rand.Text(), Ch: ch, TS: time.Now().UTC().Format(time.RFC3339Nano), Body: b}
 }

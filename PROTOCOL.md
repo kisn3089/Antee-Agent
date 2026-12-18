@@ -143,6 +143,7 @@ AG-UI 1.0은 안정화된 스펙과 JSON Schema를 제공한다. Antee가 쓰는
 
 - `agent.Adapter[In]`: 실행 하나의 원본(`In`)을 **AG-UI 이벤트만** 만든다(`Convert(In)`, 스트림 밖 실패는 `Fail(message)`). 봉투·상태 레코드는 만들지 않는다. 계약 조항(첫 이벤트, 열고 닫기, 끝난 뒤 `ErrRunClosed`, 원본을 버리지 않고 `CUSTOM`으로, 원본 상한, 시각은 주입된 시계)은 `agent.go` 주석.
 - AG-UI로 표현 못 하는 대기(실행 도중 승인·되묻기)와 도구 진행 문구는 **`CUSTOM`·`ACTIVITY_SNAPSHOT`에만** `status.Hint{kind, msg, approvalId}`를 붙여 알린다. kind는 `permission`·`question`(→ `blocked`) 또는 `status.KindWorking`(대기 해제·도구 진행 문구 → `working`). 다른 이벤트에 붙은 힌트는 정규화가 무시한다(이벤트 의미가 우선). `ACTIVITY_SNAPSHOT`에는 `working` 힌트만 받는다: `blocked` 힌트는 원본을 실은 `CUSTOM`에서만 오고, `ACTIVITY_SNAPSHOT`에 붙은 `blocked` 힌트는 무시한다. 승인 힌트는 승인 id와 사람이 볼 명령이 모두 있을 때만 낸다.
+- `agent.Driver`: 세션 관리자(`connector/session`)가 에이전트를 다루는 제네릭이 아닌 경계(`Start`·`Pump`·`Approve`·`Clarify`·`Cancel`). `Run[In]`은 원본 타입마다 다른 타입이라 어댑터마다 이 계약으로 감싼다(구현: `hermes.Driver`). 승인 응답에 필요한 에이전트 내부 값은 Driver가 기억한다.
 - `agent.Run`이 봉투를 조립하고, 상태 레코드는 **`status.Normalize` 한 곳**에서 §4.5 표대로 만든다. 어댑터와 무관하다.
 - 계약 테스트 `agenttest.Suite.Check`: 모든 어댑터가 자기 캡처와 "모르는 원본" 견본(`Unknown(runID)`)을 넣어 같은 스위트를 돌린다. 순서 규칙, 끝난 뒤 `ErrRunClosed`, 모르는 원본 → `CUSTOM`, 다른 실행 원본 → 에러, 힌트는 `CUSTOM`·`ACTIVITY_SNAPSHOT`에만(`ACTIVITY_SNAPSHOT`은 `working`만), 진행 문구(계약 7, 형식은 `summary.CheckProgress`), 원본 상한, `proto/schema`·AG-UI 스키마 재귀 대조.
 - 원본 상한: `rawEvent`·`CUSTOM value`는 64 KiB(`protocol.MaxRaw`). 넘으면 `{"truncated":true,"bytes":N}`로 바꾼다(중간을 자르면 JSON이 깨짐). **예외: 사람 개입 요청(`blocked` 힌트를 붙인 `CUSTOM`, 예: `hermes.approval.request`·`hermes.clarify.request`)의 value는 64 KiB 대신 1 MiB(`protocol.MaxBlockingRaw`, macOS 명령줄 상한 ARG_MAX와 같음)까지 허용한다.** 앱 승인 시트가 명령 전체를 보여야 하기 때문이다(잘린 명령을 승인하게 하지 않음). 1 MiB를 넘으면 어댑터는 힌트를 떼고(승인 요청으로 띄우지 않음) 64 KiB 상한을 적용한다 — 볼 수 없는 명령을 승인하게 하지 않는다. 공용 계약 스위트(`agenttest`)가 같은 상수로 모든 어댑터를 검사한다.
@@ -156,7 +157,7 @@ AG-UI 1.0은 안정화된 스펙과 JSON Schema를 제공한다. Antee가 쓰는
 
 - **원칙:** 문구는 도구 이름으로만 고른다(명령 원문은 보지 않음). 표의 한 줄은 `{"tool", "progress", "approval"}`이고 진행 문구(`"… 중..."`)와 승인 명사구 두 형태를 함께 갖는다. 도구 이름이 정확히 같은 줄만 쓰고, 없으면 `fallback`("도구 실행 중..."). 이름 조각으로 짐작하는 규칙은 두지 않는다(`"code"`가 엉뚱한 도구에 걸리는 식의 오표시 방지). 대신 표는 Hermes 도구 목록 캡처(`adapters/hermes/testdata/toolsets.json`, 꺼진 도구 포함 68개)의 이름을 전부 적고, `TestPhraseTableCoversToolsets`가 양방향(빠진 도구·사라진 도구)을 검사한다. **터미널은 명령이 하나든 여럿이든 항상 "명령어 실행 중..."**이라 요약이 명령을 잘못 말할 수 없다(예전의 셸 파서·확신 여부·`antee_show_command`는 없앴다).
 - **예:** `read_file` → "파일 읽는 중..." / 승인 "파일 읽기" · `terminal`(`rm -rf /…/x`, `ls && rm -rf /` 모두) → "명령어 실행 중..." / 승인 "명령어 실행 승인 필요 · delete in root path" · `image_generate` → "이미지 만드는 중..." · 모르는 도구 → "도구 실행 중...".
-- **표 검증·교체:** 커넥터는 시작할 때 표를 읽고 검증한다(`summary.Parse`): 문구마다 비지 않음·앞뒤 공백 없음·제어 문자(줄바꿈 포함) 없음·24글자 이하, 진행 문구는 `" 중..."`으로 끝남, 승인 문구는 `" 중..."`으로 끝나지 않음(명사구), `tool` 필수·중복 금지, 모르는 키 금지, JSON 값 뒤 데이터 금지. 커넥터 설정 폴더에 `tool-phrases.json`이 있으면 내장 표 대신 쓴다(`summary.Load`, 틀리면 시작 실패). 커넥터 진입점(`connector/cmd/connector`)이 시작할 때 `summary.Load`를 한 번 부른다. 읽은 표는 지금 도구 목록 점검에만 쓰고, 실행마다 변환기에 넘기는 일(`hermes.WithSummarizer`)은 세션 경계 작업에서 한다. 그 전까지 변환기는 내장 표(`summary.Default()`)를 쓴다. Hermes 도구·스킬이 바뀔 때 훅이 이 파일만 고치게 하려는 자리다(훅은 아직 없음).
+- **표 검증·교체:** 커넥터는 시작할 때 표를 읽고 검증한다(`summary.Parse`): 문구마다 비지 않음·앞뒤 공백 없음·제어 문자(줄바꿈 포함) 없음·24글자 이하, 진행 문구는 `" 중..."`으로 끝남, 승인 문구는 `" 중..."`으로 끝나지 않음(명사구), `tool` 필수·중복 금지, 모르는 키 금지, JSON 값 뒤 데이터 금지. 커넥터 설정 폴더에 `tool-phrases.json`이 있으면 내장 표 대신 쓴다(`summary.Load`, 틀리면 시작 실패). 커넥터 진입점(`connector/cmd/connector`)이 시작할 때 `summary.Load`를 한 번 부른다. 읽은 표는 도구 목록 점검에 쓰고, `hermes.NewDriver`가 받아 실행마다 변환기에 넘긴다(`hermes.WithSummarizer`). 진입점이 Driver를 만드는 일은 포트를 여는 작업(tsnet)과 함께 한다. 그 전까지 진입점 밖에서 쓰는 변환기는 내장 표(`summary.Default()`)를 쓴다. Hermes 도구·스킬이 바뀔 때 훅이 이 파일만 고치게 하려는 자리다(훅은 아직 없음).
 - **도구 목록 동기화:** 커넥터 시작 시(게이트웨이 재시작 감지는 아직 없음) 백그라운드 고루틴이 `GET /v1/toolsets`를 한 번 받아 `summary.Missing(표, 도구 이름들)`로 표에 없는 도구를 찾아 로그·설정 화면에 알린다. **이벤트 경로에서는 절대 부르지 않는다**: 문구 조회는 메모리의 표만 보므로 도구 호출마다 지연이 없다. 동기화가 실패하거나 늦어도 표시는 그대로다(빠진 도구는 `fallback` 문구). 구현: `hermes.Client.Tools`(GET /v1/toolsets, 꺼진 도구 포함) → 진입점의 `checkPhrases`가 빠진 도구를 경고 로그로 남긴다(설정 화면 알림은 아직 없음). 시간 안에(`toolsTimeout`) 못 받거나 목록이 비면 경고만 하고 넘어간다.
 - **어디에 실리나:**
   - 타임라인 도구 행: `ACTIVITY_SNAPSHOT antee.tool.summary`의 `summary`(`toolCallId`로 짝). 원문은 `TOOL_CALL_START.rawEvent.preview`("자세히 보기").
@@ -256,7 +257,7 @@ OSC 7501의 키를 그대로 쓰고, Antee에 필요한 필드만 덧붙인다.
 | `agentId` | Antee | 어느 에이전트(어느 커넥터 세션)의 레코드인지 |
 | `source` | Antee | `agui` / `osc7501` / `hermes` / `connector` |
 | `seenAt` | Antee | `done`·`error`를 사용자가 확인한 시각. 확인하면 `idle`로 전환 |
-| `approvalId` | Antee | `blocked(permission)`일 때 연결된 승인 요청 |
+| `approvalId` | Antee | `blocked(permission)`·`blocked(question)`일 때 응답할 요청 id(`approval.respond`·`clarify.respond`, §6). Hermes는 `prompt_id` |
 
 규칙 (스펙 준수):
 - 레코드는 id당 하나. 갱신은 **전체 교체**다(부분 갱신 없음). 키를 매번 반복한다.
@@ -273,11 +274,12 @@ OSC 7501의 키를 그대로 쓰고, Antee에 필요한 필드만 덧붙인다.
   - AG-UI `STEP_STARTED` → 자식 레코드 `step/<stepName>` (설정으로 표시 여부 선택)
   - 터미널 에이전트의 OSC 7501 자식 레코드 → 그대로
 - UI: 아바타는 **루트 레코드**를 표현하고, 상세 화면에서 자식 트리를 펼쳐 보여준다. 자식 중 하나라도 `blocked`이면 루트에 배지를 단다.
-- **알려진 한계(현재 구현):** 에이전트 실행은 모두 루트 레코드 하나를 전체 교체로 쓴다. "한 번에 실행 하나"를 가정하므로, 실행 둘이 동시에 돌면 나중 것이 앞 것을 덮는다(A의 `blocked`가 B의 `done`에 가려짐). 전송 단계에서 실행별 자식 레코드 `run/<runId>`를 두고 루트를 자식 요약으로 바꾼다.
+- **실행별 레코드(구현: `agent.Run`, `server.Hub`, `status.Summarize`):** 에이전트 실행은 자식 레코드 `run/<runId>`에 쓴다. 루트는 커넥터가 그 에이전트의 실행 레코드들로 만든 요약이다: 가장 급한 상태(`blocked` > `error` > `working` > `done` > `idle`), 같으면 최근 갱신. 그래서 실행 둘이 동시에 돌아도 A의 `blocked`가 B의 `done`에 가려지지 않는다(2026-12-18 결정). 실행 레코드가 바뀔 때마다 Hub가 루트를 다시 계산해 바로 뒤 순번으로 보내고, 실행이 하나도 남지 않으면 루트는 `idle`이다. `run/`으로 시작하는 id는 커넥터가 쓰는 자리다: 터미널 에이전트(OSC 7501)의 자식 레코드를 붙일 때 이 접두사와 겹치지 않게 한다.
+- 끝난 실행 레코드는 에이전트마다 최근 16개만 남기고 오래된 것부터 `clear`한다(`session.keepFinished`). `status.seen`은 아직 없다.
 
 ### 4.5 입력별 정규화 규칙
 
-구현은 `connector/status`의 `Normalize` 한 곳이다(어댑터와 무관). 표의 각 행은 `status_test.go` 테이블 테스트로 확인한다. `msg`는 UTF-8 4096바이트(OSC 7501 한도)에서 글자 경계로 자른다.
+구현은 `connector/status`의 `Normalize` 한 곳이다(어댑터와 무관). 에이전트 실행에서 나온 행의 "루트"는 실제로는 그 실행의 레코드 `run/<runId>`이고, 에이전트 루트는 실행 레코드들의 요약이다(§4.4). 표의 각 행은 `status_test.go` 테이블 테스트로 확인한다. `msg`는 UTF-8 4096바이트(OSC 7501 한도)에서 글자 경계로 자른다.
 
 | 입력 | 레코드 변환 |
 |---|---|
@@ -290,7 +292,7 @@ OSC 7501의 키를 그대로 쓰고, Antee에 필요한 필드만 덧붙인다.
 | AG-UI `RUN_ERROR` | 루트 `error` |
 | Hermes `hermes.tool.progress` | 루트 `working`, `msg`=도구 진행 요약 문구(§3.3 "도구 진행 문구", 원문 금지) |
 | 터미널 OSC 7501 | 파싱 후 그대로 (§5) |
-| 커넥터가 에이전트와 연결 끊김 | 루트 `error`(msg="에이전트 응답 없음"), 앱 연결 끊김은 앱이 로컬에서 `offline` 표현 |
+| 커넥터가 에이전트와 연결 끊김 | 실행 레코드 `error`(msg="에이전트 응답 없음", 실행 상태가 `failed`면 그 output). 구현: `hermes.Driver.Pump`. 앱 연결 끊김은 앱이 로컬에서 `offline` 표현 |
 | 사용자가 실행을 중단 | 루트 `idle` (스펙: 사용자 인터럽트 시 idle 보고) |
 | `antee_ui.show(mode=ask)` | 루트(또는 해당 하위 작업) `blocked(kind=question)`, `msg`=surface `title` (`docs/GENERATIVE-UI.md` §3.3) |
 | `ask` surface에 action 수신 또는 만료 | `working` |
@@ -384,9 +386,9 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 | 앱→커넥터 | `hello` | 앱 버전, 기기 id, 지원 기능(지원 AG-UI 버전, 상태 프로토콜 버전, A2UI 버전과 `a2uiRendererCapabilities.supportedCatalogIds`) |
 | 커넥터→앱 | `welcome` | 커넥터 버전, 에이전트 목록, 지원 버전(`agui`·`status`). 서버 시각은 봉투 `ts` |
 | 앱→커넥터 | `device.register` | APNs 토큰 + 기기 공개키 |
-| 앱→커넥터 | `run.start` | 사용자 메시지로 실행 시작 (AG-UI RunAgentInput 형식을 body에 포함) |
-| 앱→커넥터 | `run.resume` | interrupt 응답(승인·수정·거절)으로 재개 |
-| 앱→커넥터 | `run.cancel` | 실행 중단 |
+| 앱→커넥터 | `run.start` | `{agentId, threadId?, input}`. 사용자 메시지로 실행 시작. `threadId`가 없으면 커넥터가 새로 만든다(Hermes `session_id`). `runId`는 에이전트가 정하고 스트림의 `RUN_STARTED`로 알린다. AG-UI `RunAgentInput`(앱이 runId·messages를 정함)은 Hermes 모델(서버가 run_id를 만들고 입력 문자열 하나)과 맞지 않아 쓰지 않는다(2026-12-18 결정) |
+| 앱→커넥터 | `run.resume` | AG-UI interrupt로 끝난 실행을 재개. interrupt를 내는 어댑터가 생길 때 정의 |
+| 앱→커넥터 | `run.cancel` | `{runId}`. 실행 중단 → `RUN_FINISHED`(cancelled) + 실행 레코드 `idle` |
 | 앱→커넥터 | `status.seen` | `done`·`error` 레코드 확인 처리 |
 | 앱→커넥터 | `routine.run` | 루틴 실행 |
 | 앱→커넥터 | `sensor.event` | 센서 이벤트 (`docs/SENSORS.md` §9) |
@@ -396,11 +398,22 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 | 커넥터→앱 | `surface.closed` | 생성형 UI surface가 응답·만료·닫힘으로 읽기 전용이 됨 (`surfaceId`, `reason`, `answeredBy`) |
 | 양방향 | `error` | 코드, 메시지, 원 요청 id |
 
-승인 요청은 별도 메시지가 아니라 **상태 레코드 `blocked(kind=permission)` + `approvalId`**로 표현하고, 응답은 `run.resume`(AG-UI interrupt를 지원하는 에이전트) 또는 `approval.respond`(커넥터 정책 승인, 파일 복사 승인 등)로 보낸다.
+승인 요청은 별도 메시지가 아니라 **상태 레코드 `blocked(kind=permission)` + `approvalId`**로 표현하고, 응답은 `run.resume`(AG-UI interrupt를 지원하는 에이전트) 또는 `approval.respond`(Hermes 실행 도중 승인, 커넥터 정책 승인, 파일 복사 승인 등)로 보낸다. 되묻기(`blocked(kind=question)`)는 `clarify.respond`로 답한다.
 
 | 방향 | type | 설명 |
 |---|---|---|
-| 앱→커넥터 | `approval.respond` | 커넥터 정책 승인 응답 (approvalId, 결정, 기기) |
+| 앱→커넥터 | `approval.respond` | `{approvalId, decision}`. decision은 `once`·`session`·`deny` |
+| 앱→커넥터 | `clarify.respond` | `{approvalId, answer}`. answer는 보기 원문 또는 자유 입력, 다중 선택은 JSON 배열 문자열, 건너뛰기는 `""`(§3.3 확정 사항) |
+
+**세션 경계 (구현: `connector/session`, `hermes.Driver`, 2026-12-18)**
+
+- 목적: 앱 프레임으로 에이전트 실행을 시작·중단하고 사람 응답을 넘긴다. 대상: 커넥터(에이전트 계정)와 tailnet의 앱. 제약: 응답에 필요한 에이전트 내부 값(`execution_generation`)은 앱에 노출하지 않는다, 앱이 보낸 값은 커넥터가 다시 검증한다. 성공 기준: 가짜 Hermes(캡처 재생)로 시작→승인·되묻기→완료·중단·실패 흐름이 테스트로 돈다. 범위 밖: 포트 열기·기기 인증(tsnet), `status.seen`, `run.resume`, 경로 단위 영구 허용 정책.
+- 처리 실패는 HTTP 응답이 아니라(204 = 저장됨) 원 프레임 봉투 id를 `requestId`로 단 `error`로 모든 기기에 보낸다. 코드: `invalid_body`, `unknown_agent`, `unknown_run`, `unknown_prompt`(이미 답했거나 시간 초과 포함), `bad_decision`, `agent_failed`.
+- **승인 선택지:** 커넥터는 에이전트가 그 요청에 제시한 선택지만 받는다(Hermes는 요청마다 다르다: 위험 터미널 명령은 4개, 보호 파일 쓰기는 once·deny만, 메모리 저장·smart 거절은 always 없음 — Hermes `approval_transport.py`). 단, **`always`는 항상 거절한다**(어댑터와 무관하게 `session`에서, decision이 `once`·`session`·`deny`가 아니면 `bad_decision`). `deny`는 제시 여부와 상관없이 늘 받는다. Hermes의 always는 경로가 아니라 규칙 패턴 전체(예: 모든 `rm -r`)를 `config.yaml` `command_allowlist`에 영구 허용하기 때문이다. 영구 허용이 필요하면 경로 단위의 Antee 정책으로 따로 설계한다(2026-12-18 결정).
+- 결제·민감정보 인증은 Hermes 승인 종류에 없다(Hermes는 브라우저 클릭이 결제인지 모른다). 이 둘은 브로커(ADR-015, 매번 아이폰 승인)와 커넥터 정책(`floor: ask`, PERMISSIONS.md)으로 once·deny만 쓴다.
+- **볼 수 없는 요청은 바로 거절:** 변환기가 `blocked` 레코드를 내지 않은 승인(원본 1 MiB 초과, 명령 없음 등. 판정은 변환 결과 한 곳)은 Hermes가 300초 기다리게 두지 않고 바로 `deny`하고, 1 MiB를 넘는 되묻기는 건너뛴다(`""`). 앱에는 `error`(`approval_hidden`·`clarify_hidden`, requestId 없음)로 알린다.
+- 이벤트 스트림이 `RUN_FINISHED`·`RUN_ERROR` 없이 끊기면 `GET /v1/runs/{id}`로 확인해 `RUN_ERROR`로 닫는다(§4.5). 커넥터 종료로 끊긴 것이면 닫지 않는다.
+- 알려진 한계: `run.start`를 Hermes가 접수한 뒤 저장소에 처리 완료를 적기 전에 커넥터가 죽으면 다시 시작할 때 같은 입력으로 실행이 한 번 더 시작될 수 있다(Hermes에 멱등 키를 넘길 방법이 없음). 스트림만 끊기고 Hermes 실행이 계속 도는 경우도 error로 닫는다(스트림 재개 방식 미확인). 진행 중인 실행·기다리는 승인은 메모리에만 있어서, 커넥터가 재시작하면 Hermes 실행은 계속 돌지만 다시 붙지 않아 보이지 않고, 저장만 된 채 남은 `approval.respond`는 `unknown_prompt`가 된다(거절 쪽으로 닫히므로 승인 우회는 아니다). Hub 순번도 새로 시작하므로 그 `error`는 앱이 받지 못할 수 있다. 진행 중인 runId를 디스크에 두고 시작할 때 다시 붙이는 일은 후속 작업이다.
 
 ## 6A. 생성형 UI 채널 (`ch: "a2ui"`)
 

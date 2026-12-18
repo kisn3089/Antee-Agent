@@ -17,11 +17,11 @@ import (
 // Name은 Hermes 어댑터의 agentId·상태 레코드 app 값이다.
 const Name = "hermes"
 
-// NewRun은 Hermes 실행 하나의 파이프라인(Runs API 이벤트 → 봉투)을 만든다. 커넥터가 Hermes를 붙이는 지점은 여기 하나다.
-// threadID는 Hermes session_id, runID는 POST /v1/runs가 돌려준 run_id. now는 시계(테스트에서 고정값을 넣는다).
-func NewRun(threadID, runID string, now func() time.Time, opts ...Option) *agent.Run[RunEvent] {
+// NewRun은 Hermes 실행 하나의 파이프라인(Runs API 이벤트 → 봉투)을 만든다. 커넥터가 Hermes를 붙이는 지점은 여기 하나다(Driver.Pump).
+// agentID는 설정의 agents[].id, threadID는 Hermes session_id, runID는 POST /v1/runs가 돌려준 run_id. now는 시계(테스트에서 고정값을 넣는다).
+func NewRun(agentID, threadID, runID string, now func() time.Time, opts ...Option) *agent.Run[RunEvent] {
 	return agent.NewRun[RunEvent](NewConverter(threadID, runID, now, opts...),
-		agent.Meta{AgentID: Name, ThreadID: threadID, RunID: runID, App: Name, Source: protocol.SourceHermes})
+		agent.Meta{AgentID: agentID, ThreadID: threadID, RunID: runID, App: Name, Source: protocol.SourceHermes})
 }
 
 // Converter는 Hermes 실행 하나의 Runs API 이벤트를 AG-UI 1.0 이벤트로 바꾼다(agent.Adapter 구현, PROTOCOL.md §3.3).
@@ -155,7 +155,7 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 		if e.Decode(&d) != nil || d.PromptID == "" {
 			return false
 		}
-		c.custom(ms, e, &status.Hint{Kind: protocol.KindQuestion, Msg: strings.TrimSuffix(d.Question, clarifySuffix)})
+		c.custom(ms, e, &status.Hint{Kind: protocol.KindQuestion, Msg: strings.TrimSuffix(d.Question, clarifySuffix), ApprovalID: d.PromptID})
 
 	case EventApprovalSettled, EventClarifySettled:
 		// 도구는 아직 돌고 있으니 그 진행 문구를 다시 쓴다(잠금 화면이 도구 도중 빈 문구가 되지 않게).

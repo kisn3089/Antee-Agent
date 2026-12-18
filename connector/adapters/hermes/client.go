@@ -88,6 +88,19 @@ func (c *Client) Events(ctx context.Context, runID string, fn func(RunEvent) err
 	})
 }
 
+// RunStatus는 GET /v1/runs/{id} 응답 중 커넥터가 쓰는 필드다. Status: queued·running·waiting_for_approval·completed·failed·cancelled.
+type RunStatus struct {
+	Status string `json:"status"`
+	Output string `json:"output"` // failed면 공급자 오류 문장
+}
+
+// Run은 실행 상태를 조회한다. 이벤트 스트림이 종료 이벤트 없이 끝났을 때 실패인지 확인하는 데 쓴다(§3.3 차이 5).
+func (c *Client) Run(ctx context.Context, runID string) (RunStatus, error) {
+	var st RunStatus
+	err := c.do(ctx, http.MethodGet, "/v1/runs/"+url.PathEscape(runID), nil, &st)
+	return st, err
+}
+
 // Approve는 approval.request에 답한다(choice: once·deny·session·always).
 func (c *Client) Approve(ctx context.Context, runID string, r ApprovalResponse) error {
 	return c.do(ctx, http.MethodPost, "/v1/runs/"+url.PathEscape(runID)+"/approval", r, nil)

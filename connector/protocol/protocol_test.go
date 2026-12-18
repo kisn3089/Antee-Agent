@@ -163,7 +163,8 @@ func TestFieldsMatchAnteeSchema(t *testing.T) {
 	checkFields(t, "status body", StatusBody{}, st, true)
 	checkFields(t, "StatusRecord", StatusRecord{}, def(t, st, "StatusRecord"), true)
 	an := loadSchema(t, "../../proto/schema/antee.schema.json")
-	for name, v := range map[string]any{"Hello": Hello{}, "Welcome": Welcome{}, "Agent": Agent{}, "Error": Error{}} {
+	for name, v := range map[string]any{"Hello": Hello{}, "Welcome": Welcome{}, "Agent": Agent{}, "Error": Error{},
+		"RunStart": RunStart{}, "RunCancel": RunCancel{}, "ApprovalRespond": ApprovalRespond{}, "ClarifyRespond": ClarifyRespond{}} {
 		checkFields(t, name, v, def(t, an, name), true)
 	}
 }

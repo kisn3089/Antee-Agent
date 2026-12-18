@@ -81,3 +81,33 @@ func TestTruncate(t *testing.T) {
 		}
 	}
 }
+
+func TestSummarize(t *testing.T) {
+	rec := func(state, at string) protocol.StatusRecord {
+		id := RunPrefix + state + at
+		return protocol.StatusRecord{ID: &id, State: state, UpdatedAt: at, Msg: state + at}
+	}
+	cases := []struct {
+		name string
+		runs []protocol.StatusRecord
+		want string // 고른 레코드의 msg, "" = 없음
+	}{
+		{"없음", nil, ""},
+		{"뒤에 끝난 실행이 승인 대기를 가리지 않음", []protocol.StatusRecord{rec("blocked", "1"), rec("done", "2")}, "blocked1"},
+		{"error > working", []protocol.StatusRecord{rec("working", "2"), rec("error", "1")}, "error1"},
+		{"working > done > idle", []protocol.StatusRecord{rec("idle", "3"), rec("done", "2"), rec("working", "1")}, "working1"},
+		{"같은 상태면 최근 것", []protocol.StatusRecord{rec("done", "1"), rec("done", "3"), rec("done", "2")}, "done3"},
+	}
+	for _, c := range cases {
+		got, ok := Summarize(c.runs)
+		if c.want == "" {
+			if ok {
+				t.Errorf("%s: 루트 %+v, 없어야 함", c.name, got)
+			}
+			continue
+		}
+		if !ok || got.Msg != c.want || got.ID != nil {
+			t.Errorf("%s: %+v (ok=%v), msg %q·id null이어야 함", c.name, got, ok, c.want)
+		}
+	}
+}
