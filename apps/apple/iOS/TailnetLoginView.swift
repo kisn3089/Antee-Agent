@@ -25,7 +25,7 @@ struct TailnetLoginView: View {
                         Text("tailnet 관리자가 이 기기를 승인해야 합니다. Tailscale 관리 콘솔에서 승인하면 자동으로 이어집니다.")
                             .foregroundStyle(.secondary)
                     case .starting, .running:
-                        ProgressView("tailnet 준비 중…")
+                        ProgressView("tailnet 준비 중...")
                     }
                     if failed {
                         Text("tailnet을 시작하지 못했습니다.").foregroundStyle(.red)

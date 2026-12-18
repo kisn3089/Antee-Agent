@@ -57,7 +57,7 @@ struct PairingView: View {
                 }
 
                 if pairing {
-                    ProgressView("페어링 중…")
+                    ProgressView("페어링 중...")
                 }
                 if let message {
                     Text(message).foregroundStyle(.red)

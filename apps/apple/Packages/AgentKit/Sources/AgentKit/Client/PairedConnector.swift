@@ -17,6 +17,7 @@ public final class PairedConnector {
     // @ObservationIgnored: 화면이 구독할 값이 아니어서 관찰 대상에서 뺀다.
     @ObservationIgnored private let defaults: UserDefaults
     static let hostKey = "antee.connector.host"
+    static let helloTimeout: TimeInterval = 15
 
     /// defaults: App Group이 생기면(서명 설정 후) 위젯·확장과 나누려고 `UserDefaults(suiteName:)`으로 바꿔 넣는다.
     public init(defaults: UserDefaults = .standard) {
@@ -37,7 +38,9 @@ public final class PairedConnector {
     /// 이 기기가 아직 등록돼 있는지 확인하는 데 쓴다. 에러는 `ConnectorError`(403 = 등록되지 않은 기기) 또는 `CancellationError`.
     public func hello(_ hello: Antee.Hello, session: URLSession) async throws -> Antee.Welcome {
         guard let host else { throw ConnectorError.forbidden } // 페어링 전이면 등록되지 않은 것과 같다
-        return try await URLSessionTransport(baseURL: URL(string: "https://\(host)/")!, session: session).hello(hello) // host는 isHostName 통과값
+        // 화면이 확인 중에 오래 멈추지 않게 이 요청만 짧게 끊는다(시간 초과는 .unavailable). host는 isHostName 통과값.
+        let transport = URLSessionTransport(baseURL: URL(string: "https://\(host)/")!, session: session, postTimeout: Self.helloTimeout)
+        return try await transport.hello(hello)
     }
 
     /// 이 기기에서만 잊는다. 커넥터 기기 목록(`devices.json`)에서 지우는 API는 아직 없다(PROTOCOL.md §2 "기기 해제").
