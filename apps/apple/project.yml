@@ -1,0 +1,36 @@
+# XcodeGen 설정(ADR-024). Antee.xcodeproj는 이 파일에서 만들고 커밋하지 않는다: `cd apps/apple && xcodegen generate`
+name: Antee
+options:
+  bundleIdPrefix: com.antee
+  deploymentTarget:
+    iOS: "17.0" # AgentKit Package.swift와 같게
+packages:
+  AgentKit:
+    path: Packages/AgentKit
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    # 서명은 보류(ADR-024). 팀이 생기면 채우고 App Group entitlement를 켠다.
+    # DEVELOPMENT_TEAM: ""
+targets:
+  Antee:
+    type: application
+    platform: iOS
+    sources: [iOS]
+    dependencies:
+      - package: AgentKit
+    scheme: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.antee.app
+        TARGETED_DEVICE_FAMILY: "1,2" # iPhone, iPad
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Antee
+        INFOPLIST_KEY_NSCameraUsageDescription: 커넥터의 페어링 QR 코드를 읽는 데에만 카메라를 씁니다.
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight

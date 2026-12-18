@@ -34,7 +34,7 @@ public struct PairingLink: Sendable, Equatable, CustomStringConvertible, CustomR
     public var description: String { "PairingLink(host: \(host), token: <가림>)" }
     public var customMirror: Mirror { Mirror(self, children: ["host": host, "token": "<가림>"]) }
 
-    /// 커넥터에 이 기기를 등록하고 커넥터 주소를 돌려준다. 주소 저장(키체인 등)은 앱이 한다.
+    /// 커넥터에 이 기기를 등록하고 커넥터 주소를 돌려준다. 주소 저장은 PairedConnector(UserDefaults, 비밀 아님)가 한다.
     /// 에러: 403 `.forbidden`(토큰이 틀림·만료·이미 씀, 또는 허용 사용자가 아님), 503 `.unavailable`(잠시 뒤 다시).
     public func pair(session: URLSession = .shared) async throws -> URL {
         try await URLSessionTransport(baseURL: connectorURL, session: session).pair(token: token)
@@ -42,7 +42,7 @@ public struct PairingLink: Sendable, Equatable, CustomStringConvertible, CustomR
     }
 
     /// `<이름>.ts.net`이고 DNS 이름 글자만(영문 소문자·숫자·`-`·`.`). 포트·경로·사용자 정보·IPv6 괄호를 끼워 다른 곳으로 보내지 못하게 한다.
-    private static func isHostName(_ s: String) -> Bool {
+    static func isHostName(_ s: String) -> Bool {
         s.hasSuffix(".ts.net") && s.utf8.count <= 253 && !s.hasPrefix(".") && !s.hasPrefix("-") && !s.contains("..")
             && s.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" || $0 == "." }
     }

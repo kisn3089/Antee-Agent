@@ -57,3 +57,11 @@ jobs:
       - run: swift --version
       - run: swift build -Xswiftc -warnings-as-errors
       - run: swift test
+      # iOS 앱 타깃(ADR-024): xcodeproj는 커밋하지 않으므로 project.yml에서 만든다. 서명이 아직 없어 서명 없이 기기용으로 빌드만 한다.
+      - name: iOS 앱 빌드
+        working-directory: apps/apple
+        run: |
+          brew install xcodegen # shortcut: xcodegen 버전 미고정, 생성 결과가 바뀌어 CI가 깨지면 릴리스 zip 버전 고정으로
+          xcodegen generate
+          xcodebuild -project Antee.xcodeproj -scheme Antee -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build

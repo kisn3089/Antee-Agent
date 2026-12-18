@@ -1,7 +1,7 @@
 # Antee 설계 문서
 
 - 작성: 2026-12-11
-- 상태: 초안 v0.18 (P0 착수 전) — v0.2: 앱 이름 Antee 확정 / v0.3: 센서·데이터 소스 문서(SENSORS.md) 분리, 접근 로그 추가 / v0.4: 두 계정 구조, 센서 브리지(Swift, ADR-008), 공유 작업 폴더, 권한 단계, P3.5 추가 / v0.5: 프로토콜 문서(PROTOCOL.md) 분리, AG-UI 채택(ADR-009), 상태 레코드 = OSC 7501 의미 체계(ADR-010), 아바타 상태 재정의 / v0.6: 권한 문서(PERMISSIONS.md), JSON 매니페스트 기반 설정(ADR-011), 메일 Mail 앱 경유(ADR-012), 에이전트 네트워크 권한 / v0.7: 생성형 UI 문서(GENERATIVE-UI.md), A2UI v1.0 채택(ADR-013), Apple 카탈로그 / v0.8: computer use를 위해 에이전트 계정을 화면 세션(콘솔) 계정으로, 본인 계정은 백그라운드 세션으로(ADR-014) / v0.9: 에이전트 전용 Chrome 데이터 폴더, 계정 공유는 전용 보관함 + 커넥터 입력(ADR-015) / v0.10: ADR-015를 자격 증명 브로커로 재작성 — 보안 입력 카드 기본, 1Password 선택, origin 대조, OTP 불투명 참조, P3.7 추가 / v0.11: 기존 Hermes 사용자 설치(ADR-017) — Homebrew tap + `antee setup`, 단일 계정 모드, P1.5 추가 / v0.12: 아바타 착용(소품 슬롯, `antee_avatar` 도구, 이미지로 소품 만들기, ADR-018) / v0.13: 화면 테마(시스템 따름·화이트·블랙)와 다크 모드 규칙(§8.9) / v0.14: 브로커 구현 방향(Go, 공급자 분리, 숨김 계정 LaunchDaemon, CDP pipe), 인증 코드 본인 기기 알림(Face ID·Touch ID로 열람), 채우기+제출 한 동작·쿠키 재사용 우선·DevTools 금지 정책·확장 입력 경로, 에이전트 무GUI 분리안 기각(Skydive식 실시간 화면 대비) / v0.15: Hermes `browser_vault`에서 차용/배제(ADR-015), `antee setup`의 `browser_vault` 경고(ADR-017), 공식 Hermes Mobile 앱과의 관계(ADR-019) / v0.16: 아바타를 Rive + 소품 슬롯에서 상태별 루프 영상으로 변경, 착용은 보류(ADR-018 개정) / v0.17: 앱 오프라인 큐는 App Group의 프레임당 파일 하나, 워치는 아이폰 중계(ADR-021), 터미널 에이전트 OSC 7501 수집 보류(ADR-022) / v0.18: 킬 스위치 — 앱 밖 승인 감지 시 게이트웨이 정지, 앱의 정지·재개, 메타 뮤즈 안전 장치 비교(ADR-023)
+- 상태: 초안 v0.19 (P0 착수 전) — v0.2: 앱 이름 Antee 확정 / v0.3: 센서·데이터 소스 문서(SENSORS.md) 분리, 접근 로그 추가 / v0.4: 두 계정 구조, 센서 브리지(Swift, ADR-008), 공유 작업 폴더, 권한 단계, P3.5 추가 / v0.5: 프로토콜 문서(PROTOCOL.md) 분리, AG-UI 채택(ADR-009), 상태 레코드 = OSC 7501 의미 체계(ADR-010), 아바타 상태 재정의 / v0.6: 권한 문서(PERMISSIONS.md), JSON 매니페스트 기반 설정(ADR-011), 메일 Mail 앱 경유(ADR-012), 에이전트 네트워크 권한 / v0.7: 생성형 UI 문서(GENERATIVE-UI.md), A2UI v1.0 채택(ADR-013), Apple 카탈로그 / v0.8: computer use를 위해 에이전트 계정을 화면 세션(콘솔) 계정으로, 본인 계정은 백그라운드 세션으로(ADR-014) / v0.9: 에이전트 전용 Chrome 데이터 폴더, 계정 공유는 전용 보관함 + 커넥터 입력(ADR-015) / v0.10: ADR-015를 자격 증명 브로커로 재작성 — 보안 입력 카드 기본, 1Password 선택, origin 대조, OTP 불투명 참조, P3.7 추가 / v0.11: 기존 Hermes 사용자 설치(ADR-017) — Homebrew tap + `antee setup`, 단일 계정 모드, P1.5 추가 / v0.12: 아바타 착용(소품 슬롯, `antee_avatar` 도구, 이미지로 소품 만들기, ADR-018) / v0.13: 화면 테마(시스템 따름·화이트·블랙)와 다크 모드 규칙(§8.9) / v0.14: 브로커 구현 방향(Go, 공급자 분리, 숨김 계정 LaunchDaemon, CDP pipe), 인증 코드 본인 기기 알림(Face ID·Touch ID로 열람), 채우기+제출 한 동작·쿠키 재사용 우선·DevTools 금지 정책·확장 입력 경로, 에이전트 무GUI 분리안 기각(Skydive식 실시간 화면 대비) / v0.15: Hermes `browser_vault`에서 차용/배제(ADR-015), `antee setup`의 `browser_vault` 경고(ADR-017), 공식 Hermes Mobile 앱과의 관계(ADR-019) / v0.16: 아바타를 Rive + 소품 슬롯에서 상태별 루프 영상으로 변경, 착용은 보류(ADR-018 개정) / v0.17: 앱 오프라인 큐는 App Group의 프레임당 파일 하나, 워치는 아이폰 중계(ADR-021), 터미널 에이전트 OSC 7501 수집 보류(ADR-022) / v0.18: 킬 스위치 — 앱 밖 승인 감지 시 게이트웨이 정지, 앱의 정지·재개, 메타 뮤즈 안전 장치 비교(ADR-023) / v0.19: iOS 앱 뼈대 — XcodeGen 프로젝트, 서명 보류, 페어링 저장(ADR-024)
 - 독자: 개발자 본인 + Claude Code. 기능을 추가하거나 구조를 바꿀 때 이 문서의 원칙(§2)과 결정 기록(§12)을 먼저 확인한다.
 
 ---
@@ -190,7 +190,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 
 공용 패키지 `AgentKit`:
 - `Protocol/` — `proto/`에서 생성된 모델
-- `Client/` — 페어링(`PairingLink`), 전송 계약 `ConnectorTransport`(구현 `URLSessionTransport`: SSE + POST), 재연결(`Connection`: `Last-Event-ID`, 지수 백오프, 403이면 중단)
+- `Client/` — 페어링(`PairingLink`, 페어링한 커넥터 기억 `PairedConnector`: host만 저장, 비밀 없음), 전송 계약 `ConnectorTransport`(구현 `URLSessionTransport`: SSE + POST), 재연결(`Connection`: `Last-Event-ID`, 지수 백오프, 403이면 중단)
 - `Queue/` — 오프라인 이벤트 큐. App Group 컨테이너의 `outbox/`에 프레임당 파일 하나, 2xx 후 삭제. 앱·위젯·NSE·App Intents가 공유하고 워치는 아이폰이 중계(ADR-021)
 - `Crypto/` — 기기 키 쌍 생성, 키체인(App Group 공유) 저장, 복호화
 - `State/` — 상태 레코드 저장소(`StatusStore`: upsert·clear·snapshot, 에이전트당 256개)와 아바타 표현 상태 합성(PROTOCOL.md §4.6)
@@ -412,8 +412,8 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 ├── broker/                # Go, 별도 모듈 (숨김 계정, ADR-015). connector/ import 금지 (P3.7에 생성)
 ├── go.work                # connector·broker 모듈 묶음 (broker/ 생성 시 추가)
 ├── apps/apple/
-│   ├── Antee.xcodeproj
-│   ├── Shared/            # SwiftUI 화면 (플랫폼 공용)
+│   ├── project.yml        # XcodeGen 설정. Antee.xcodeproj는 여기서 생성하고 커밋하지 않음 (ADR-024)
+│   ├── Shared/            # SwiftUI 화면 (플랫폼 공용, macOS 타깃이 생길 때 iOS/에서 옮김)
 │   ├── iOS/ macOS/ watchOS/
 │   ├── macOS/Bridge/      # 브리지 (로그인 항목/헬퍼)
 │   ├── NotificationService/
@@ -787,6 +787,20 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
   - 대화형 Claude Code·Codex는 사용자가 Rex 같은 터미널에서 직접 쓰고, Rex가 OSC 7501을 이미 표시한다. Antee를 통해 터미널을 직접 실행할 일은 없다.
 - 결정: `connector/osc7501`·`ptywrap` 구현을 보류한다. 로드맵(§10)에 넣지 않는다. 상태 레코드의 OSC 7501 의미 체계(ADR-010)는 그대로다.
 - 다시 검토할 조건: "Rex에서 도는 터미널 에이전트의 상태를 폰·워치로 보고 싶다"는 필요가 생기면. 그때는 PTY 래퍼보다 **Rex 연동(PROTOCOL.md §5.3)**을 먼저 검토한다(파서는 Rex에 이미 있음). 착수 전에 대상 CLI가 실제로 OSC 7501을 내보내는지 출력 캡처로 확인한다.
+
+### ADR-024 Xcode 프로젝트는 XcodeGen으로 생성, 서명은 보류
+- 맥락: P1 첫 PR(iOS·iPadOS 앱 뼈대 + 커넥터 페어링)에서 Xcode 프로젝트를 어떻게 관리할지, 서명 없이 어디까지 검증할지 정해야 했다(2026-12-18 사용자 결정).
+- 결정:
+  - `apps/apple/project.yml`만 커밋하고 `Antee.xcodeproj`는 `xcodegen generate`로 만든다(gitignore). `.pbxproj`의 충돌·리뷰 불가 문제를 없앤다. CI Swift job이 같은 방법으로 만들어 `generic/platform=iOS`, `CODE_SIGNING_ALLOWED=NO`, 경고를 오류로 빌드한다(필수 검사 이름 `Go`·`Swift`는 그대로).
+  - **서명 보류:** 팀 ID가 아직 없다. `DEVELOPMENT_TEAM` 자리만 주석으로 두고, App Group entitlement는 서명을 설정할 때 켠다. 그때까지 App Group에 기대는 코드를 앱 타깃에 넣지 않는다(오프라인 큐 ADR-021의 App Group 경로 포함).
+  - 번들 ID `com.antee.app`(ADR-007 소문자 `antee`, 커넥터 LaunchAgent `com.antee.connector`와 같은 접두사). 배포 대상 iOS 17(AgentKit과 같음), iPhone·iPad.
+  - **페어링이 저장하는 것:** `POST /v1/pair`는 204(본문 없음)이고 이후 인가는 tailnet 노드 신원(`WhoIs`)이라 앱에 자격 증명이 없다. 그래서 커넥터 host(비밀 아님)만 UserDefaults에 둔다(`AgentKit` `PairedConnector`). 1회용 토큰은 저장하지 않는다. 키체인은 기기 키 쌍(§5.2 `Crypto/`, P2)부터 쓴다.
+  - QR 스캔은 VisionKit `DataScannerViewController`(카메라 구성·인식을 시스템이 함, AVFoundation 직접 구성보다 코드가 적다). 지원하지 않는 기기·권한 거부 때는 링크 붙여넣기만 쓴다. 페어링 전에 host를 보여 주고 확인받는다.
+- 요구사항: 목적 — 폰에서 커넥터를 등록하고 이후 PR(② 스트리밍 대화·도구 로그, ③ 에이전트 목록·상태 표시)의 바탕을 만든다. 대상 — 본인 iPhone·iPad. 제약 — 서명 없음, 이 맥의 시뮬레이터가 아직 동작하지 않음. 성공 기준 — `xcodegen generate` + 서명 없는 기기용 빌드가 경고 0으로 통과하고, 페어링 저장 로직이 `swift test`로 검증됨. 범위 밖 — 대화·에이전트 목록·상태 표시(②③), 아바타, 푸시, A2UI, macOS·watchOS·위젯, `antee://` URL 스킴 등록.
+- 대안:
+  - **`.xcodeproj` 직접 커밋:** 설정 없이 바로 열리지만 `.pbxproj` 병합 충돌과 리뷰 불가. 기각.
+  - **SwiftPM 앱 패키지·Tuist:** SwiftPM만으로는 iOS 앱 번들·Info.plist·entitlement를 다루기 어렵고, Tuist는 Swift로 설정을 쓰는 대신 도구가 더 무겁다. XcodeGen이 YAML 한 파일로 충분하다.
+- 대가: 처음 클론한 사람은 `brew install xcodegen` 후 생성해야 연다. 시뮬레이터·실기기 실행 검증은 시뮬레이터 복구·서명 설정 뒤로 미뤘다.
 
 ## 13. 용어집
 
