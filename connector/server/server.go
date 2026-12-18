@@ -10,10 +10,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -46,6 +49,11 @@ type Config struct {
 	Files    *os.Root // 공유 작업 폴더. nil이면 파일은 모두 404
 	MaxFile  int64    // 파일 하나의 상한(바이트)
 	Log      *slog.Logger
+	// Pair는 POST /v1/pair 처리기다(auth.Gate). 아직 페어링하지 않은 기기가 부르므로 Identify를 거치지 않는다. nil이면 404.
+	Pair http.Handler
+	// Hosts는 받을 Host 이름(커넥터의 MagicDNS 이름)이다. 비어 있으면 검사하지 않는다(테스트).
+	// DNS 리바인딩(공격자 이름이 커넥터 IP를 가리킴)은 Origin 검사로 못 막아 Host로 막는다.
+	Hosts []string
 }
 
 type server struct {
@@ -61,6 +69,10 @@ func newServer(c Config, beat time.Duration) (http.Handler, error) {
 		return nil, errors.New("server: Identify·Hub·Inbox·Log 필요")
 	}
 	c.Welcome.Type = protocol.MsgWelcome
+	c.Hosts = slices.Clone(c.Hosts)
+	for i, h := range c.Hosts {
+		c.Hosts[i] = strings.TrimSuffix(strings.ToLower(h), ".") // 요청 Host와 같은 모양으로
+	}
 	if c.Welcome.Agents == nil {
 		c.Welcome.Agents = []protocol.Agent{} // nil은 JSON null이 되어 스키마를 어긴다
 	}
@@ -78,14 +90,34 @@ func newServer(c Config, beat time.Duration) (http.Handler, error) {
 	mux.HandleFunc("GET /v1/stream", s.auth(s.stream))
 	mux.HandleFunc("POST /v1/frames", s.auth(s.frames))
 	mux.HandleFunc("GET /v1/files/{path...}", s.auth(s.files))
+	if c.Pair != nil {
+		mux.Handle("POST /v1/pair", http.MaxBytesHandler(c.Pair, 4<<10))
+	}
 	// tailnet 신원은 기기 단위라, 허용된 기기의 브라우저가 연 다른 웹페이지도 같은 신원으로 POST할 수 있다.
 	// Origin이 다른 브라우저 요청을 막아 웹페이지가 승인 등을 대신 보내지 못하게 한다. 앱(URLSession)·curl은 Origin이 없어 통과한다.
-	// DNS 리바인딩(Origin과 Host가 함께 공격자 이름)은 이것으로 못 막는다. 포트를 열 때 Host가 커넥터 이름인지도 검사해야 한다.
+	// DNS 리바인딩(Origin과 Host가 함께 공격자 이름)은 이것으로 못 막아 Host 검사(s.host)를 함께 한다.
 	cop := http.NewCrossOriginProtection()
 	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, http.StatusForbidden, "forbidden", "다른 출처의 요청", "")
 	}))
-	return cop.Handler(mux), nil
+	return s.host(cop.Handler(mux)), nil
+}
+
+func (s *server) host(next http.Handler) http.Handler {
+	if len(s.Hosts) == 0 {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h, _, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			h = r.Host // 포트 없는 Host
+		}
+		if !slices.Contains(s.Hosts, strings.TrimSuffix(strings.ToLower(h), ".")) {
+			s.fail(w, http.StatusMisdirectedRequest, "wrong_host", "커넥터 이름이 아닌 Host", "")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *server) auth(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {

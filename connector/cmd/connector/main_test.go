@@ -45,7 +45,10 @@ func TestLoadConfig(t *testing.T) {
 		"모르는 kind":  {`{"agents":[{"id":"a","kind":"openai","base_url":"x","api_key_file":"k"}]}`, "모르는 kind"},
 		"id 중복": {`{"agents":[{"id":"a","kind":"hermes","base_url":"x","api_key_file":"k"},` +
 			`{"id":"a","kind":"hermes","base_url":"x","api_key_file":"k"}]}`, "중복"},
-		"키 파일 없음": {`{"agents":[{"id":"a","kind":"hermes","base_url":"x"}]}`, "api_key_file"},
+		"키 파일 없음":     {`{"agents":[{"id":"a","kind":"hermes","base_url":"x"}]}`, "api_key_file"},
+		"노드·허용 사용자":   {`{"node":{"hostname":"mini-1"},"auth":{"allow_users":["me@github"]},` + ok[1:], ""},
+		"틀린 hostname": {`{"node":{"hostname":"Mini.local"},` + ok[1:], "node.hostname"},
+		"빈 허용 사용자":    {`{"auth":{"allow_users":[" "]},` + ok[1:], "allow_users"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()

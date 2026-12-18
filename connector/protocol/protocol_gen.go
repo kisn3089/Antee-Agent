@@ -226,6 +226,11 @@ type ClarifyRespond struct {
 	Answer     string `json:"answer"`
 }
 
+// PairRequest는 proto/schema/pair.schema.json에서 생성했다.
+type PairRequest struct {
+	Token string `json:"token"`
+}
+
 // 상태 프레임 op(§4.7) (proto/schema/status.schema.json).
 const (
 	OpUpsert   = "upsert"

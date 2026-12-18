@@ -73,7 +73,8 @@ func publish(t *testing.T, h *Hub, envs ...protocol.Envelope) {
 // connect는 스트림을 열고 받은 SSE 프레임을 채널로 넘긴다. stop은 기기가 끊는 것과 같다.
 func connect(t *testing.T, url, lastID string) (next func() (hermes.Frame, protocol.Envelope), stop func()) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	// 멈춤 방지용 상한이다. 연결 전체 수명에 걸리므로 느린 CI에서 -race로 수백 개 이벤트를 스키마 검사하는 테스트(TestStreamConcurrent)도 넘지 않게 넉넉히 둔다.
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	t.Cleanup(cancel)
 	req, _ := http.NewRequestWithContext(ctx, "GET", url+"/v1/stream", nil)
 	if lastID != "" {
@@ -576,6 +577,36 @@ func TestHubSummarizesRoot(t *testing.T) {
 		_, after := h.snapshot()
 		if got := root(); got != s.root || after-before != int64(s.published) {
 			t.Errorf("#%d 루트 %q·이벤트 +%d, %q·+%d이어야 함", i, got, after-before, s.root, s.published)
+		}
+	}
+}
+
+// Host가 커넥터 이름이 아니면(DNS 리바인딩) 어떤 경로든 421. /v1/pair는 Identify 없이 Pair 처리기로 간다.
+func TestHostCheckAndPairRoute(t *testing.T) {
+	c := config(t)
+	c.Hosts = []string{"antee.tail1234.ts.net"}
+	c.Pair = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	srv := start(t, c)
+	for _, s := range []struct {
+		method, path, host, device string
+		want                       int
+	}{
+		{"POST", "/v1/pair", "evil.example", "stranger", 421},
+		{"GET", "/v1/files/a", "evil.example", "a", 421},
+		{"POST", "/v1/pair", "antee.tail1234.ts.net", "stranger", 204}, // 페어링 전 기기도 닿는다
+		{"POST", "/v1/pair", "ANTEE.tail1234.ts.net.:443", "stranger", 204},
+		{"GET", "/v1/files/a", "antee.tail1234.ts.net", "stranger", 403},
+	} {
+		req, _ := http.NewRequest(s.method, srv.URL+s.path, strings.NewReader(`{}`))
+		req.Host = s.host
+		req.Header.Set("X-Test-Device", s.device)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != s.want {
+			t.Errorf("%s %s Host=%s → %d, %d여야 함", s.method, s.path, s.host, resp.StatusCode, s.want)
 		}
 	}
 }
