@@ -21,7 +21,7 @@
       "properties": {
         "type": { "const": "hello" },
         "appVersion": { "type": "string", "minLength": 1 },
-        "deviceId": { "type": "string", "minLength": 1, "description": "앱이 만든 기기 id (참고용)" },
+        "deviceId": { "type": "string", "minLength": 1, "description": "앱이 보내는 참고용 기기 id(현재 StableNodeID)" },
         "agui": { "type": "string", "description": "지원하는 AG-UI 버전" },
         "status": { "type": "string", "description": "지원하는 상태 의미 체계 버전" }
       },

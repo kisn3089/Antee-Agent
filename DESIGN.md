@@ -112,7 +112,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - **두 계정 구조:** 에이전트는 별도 macOS 계정에서 격리 실행하고, 사용자 데이터 접근은 본인 계정의 브리지를 통해서만 한다. 상세: §5.4, `docs/SENSORS.md` §3.
 - **세션 배치 (ADR-014):** 에이전트 계정이 맥미니의 화면(콘솔) 세션을 차지한다. 브라우저·Final Cut 등 GUI 앱 조작(computer use)은 이 세션에서 한다. 본인 계정은 빠른 사용자 전환으로 로그인만 해 둔 백그라운드 세션이며, 화면이 필요 없는 브리지만 돈다.
 
-- **연결 ①:** 앱이 포그라운드일 때. iOS 기기는 시스템 Tailscale 앱(VPN)으로 tailnet에 참가한 상태를 전제한다(MVP). 앱이 Tailscale을 내장하는 방식은 후순위.
+- **연결 ①:** 앱이 포그라운드일 때. iOS 앱은 **자기 안에 tailnet 노드를 내장**(libtailscale `TailscaleKit`)해 커넥터에 직접 연결한다. 시스템 Tailscale 앱(VPN)은 쓰지 않으며 켜져 있어도 무시한다. 로그인은 앱 안 브라우저로 한다(ADR-025).
 - **연결 ②:** 앱이 백그라운드·종료 상태일 때. 커넥터가 알림 내용을 기기 공개키로 암호화해 게이트웨이에 보내고, 게이트웨이는 APNs로 전달만 한다.
 - **멀티 서버:** 커넥터는 머신마다 하나씩 설치한다. 앱은 여러 커넥터를 등록해 각 커넥터의 에이전트들을 "에이전트 카드"로 나열한다.
 
@@ -181,7 +181,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 
 | 타깃 | 역할 |
 |---|---|
-| iOS/iPadOS 앱 | 메인 단말. 대화, 아바타, 파일, 승인, 설정 |
+| iOS/iPadOS 앱 | 메인 단말. 대화, 아바타, 파일, 승인, 설정. 내장 tailnet 노드(`iOS/Tailnet.swift`, ADR-025)는 이 타깃에만 있다 |
 | macOS 앱 | 같은 SwiftUI 코드 재사용 + 메뉴바 상주. 추후 커넥터 내장 옵션 (Rex의 macOS 앱이 서버를 내장하는 방식과 유사) |
 | watchOS 앱 | 알림, 승인/거절, 컴플리케이션(에이전트 상태), 음성 지시 |
 | Notification Service Extension | 암호화된 푸시 복호화 후 표시 |
@@ -190,7 +190,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 
 공용 패키지 `AgentKit`:
 - `Protocol/` — `proto/`에서 생성된 모델
-- `Client/` — 페어링(`PairingLink`, 페어링한 커넥터 기억 `PairedConnector`: host만 저장, 비밀 없음), 전송 계약 `ConnectorTransport`(구현 `URLSessionTransport`: SSE + POST), 재연결(`Connection`: `Last-Event-ID`, 지수 백오프, 403이면 중단)
+- `Client/` — 페어링(`PairingLink`, 페어링한 커넥터 기억 `PairedConnector`: host만 저장, 비밀 없음, 요청 세션은 호출마다 받음), 내장 tailnet 로그인 단계 해석(`TailnetLogin`: 노드 상태 JSON → 화면 단계, TailscaleKit에 의존하지 않음), 전송 계약 `ConnectorTransport`(구현 `URLSessionTransport`: SSE + POST), 재연결(`Connection`: `Last-Event-ID`, 지수 백오프, 403이면 중단)
 - `Queue/` — 오프라인 이벤트 큐. App Group 컨테이너의 `outbox/`에 프레임당 파일 하나, 2xx 후 삭제. 앱·위젯·NSE·App Intents가 공유하고 워치는 아이폰이 중계(ADR-021)
 - `Crypto/` — 기기 키 쌍 생성, 키체인(App Group 공유) 저장, 복호화
 - `State/` — 상태 레코드 저장소(`StatusStore`: upsert·clear·snapshot, 에이전트당 256개)와 아바타 표현 상태 합성(PROTOCOL.md §4.6)
@@ -413,6 +413,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 ├── go.work                # connector·broker 모듈 묶음 (broker/ 생성 시 추가)
 ├── apps/apple/
 │   ├── project.yml        # XcodeGen 설정. Antee.xcodeproj는 여기서 생성하고 커밋하지 않음 (ADR-024)
+│   ├── scripts/build-tailscalekit.sh  # libtailscale 고정 커밋 → Vendor/TailscaleKit.xcframework (커밋하지 않음, ADR-025)
 │   ├── Shared/            # SwiftUI 화면 (플랫폼 공용, macOS 타깃이 생길 때 iOS/에서 옮김)
 │   ├── iOS/ macOS/ watchOS/
 │   ├── macOS/Bridge/      # 브리지 (로그인 항목/헬퍼)
@@ -802,6 +803,27 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
   - **SwiftPM 앱 패키지·Tuist:** SwiftPM만으로는 iOS 앱 번들·Info.plist·entitlement를 다루기 어렵고, Tuist는 Swift로 설정을 쓰는 대신 도구가 더 무겁다. XcodeGen이 YAML 한 파일로 충분하다.
 - 대가: 처음 클론한 사람은 `brew install xcodegen` 후 생성해야 연다. 시뮬레이터·실기기 실행 검증은 시뮬레이터 복구·서명 설정 뒤로 미뤘다.
 
+### ADR-025 iOS 앱은 tailnet 노드를 내장한다 (시스템 Tailscale 앱 불필요)
+- 맥락: 연결 ①은 시스템 Tailscale 앱(VPN)을 전제했다(§14-4). 사용자가 Tailscale 앱 설치·VPN 켜기 없이 Antee 하나로 쓰기를 원했다(2026-12-18 사용자 결정).
+- 요구사항: 목적 — Antee만 설치한 아이폰이 커넥터에 연결된다. 대상 — 본인 iPhone·iPad의 iOS 앱 프로세스(위젯·NSE·워치는 tailnet에 참가하지 않는다: 위젯은 App Group을 읽고 NSE는 푸시를 받는다). 제약 — 인증 키(auth key)를 어디에도 두지 않는다(QR·커넥터 포함), 노드 개인 키는 비밀로 다룬다. 성공 기준 — Tailscale 앱이 없는 아이폰에서 앱 안 tailnet 로그인 → QR 페어링 → "연결됨", 앱을 다시 켜도 재로그인 없음, 커넥터 `auth.allow_users`에 없는 계정은 403. 범위 밖 — 대화(다음 PR), 위젯·NSE·워치의 tailnet 참가, macOS 앱, App Store 제출.
+- 추가 요구(2026-12-18 사용자): "로그아웃 후 동일한 계정으로 재로그인하면 이전 기록이 모두 살아야 하고, 다른 기기로 잡히면 안 된다." 커넥터는 기기를 StableNodeID로 기억하므로(`devices.json`), 로그아웃이 노드 신원(머신 키)을 지우면 안 된다.
+- 결정:
+  - **내장만:** 앱은 항상 자기 노드(github.com/tailscale/libtailscale `swift/TailscaleKit`)로 연결한다. 시스템 Tailscale VPN은 쓰지 않고 켜져 있어도 무시한다. 커넥터 요청은 모두 `URLSessionConfiguration.tailscaleSession(node)`(노드가 연 127.0.0.1 SOCKS5 프록시)로 만든 세션으로 보낸다. 앱이 자기 노드 신원을 가지므로 같은 기기의 브라우저·다른 앱과 tailnet 신원을 나누지 않는다.
+  - **로그인:** `authKey: nil`이면 tsnet이 시작하면서 대화형 로그인을 열고 로그인 주소를 노드 상태(`ipnstate.Status.AuthURL`)에 둔다. 앱은 `statusJSON()`을 1초마다 읽어 `BackendState`(NeedsLogin·NeedsMachineAuth·Running)를 화면 단계로 바꾼다(`AgentKit` `TailnetLogin`). IPN 버스 long-poll(`watchIPNBus`)은 조용한 tailnet에서 60초마다 끊겨(tailscale#21220) 재구독이 필요해 쓰지 않는다. 로그인 주소는 `https://login.tailscale.com`만 받아 **앱 안 Safari(`SFSafariViewController`)**로 연다. Tailscale 로그인은 앱으로 돌아오는 콜백 주소가 없어 `ASWebAuthenticationSession`은 끝낼 시점을 모르고, 시스템 Safari로 나가면 앱이 일시정지돼 로그인을 기다리는 노드가 끊긴다. Running이 되면 시트를 앱이 닫는다. 기기 승인이 켜진 tailnet이면 NeedsMachineAuth 안내를 보인다.
+  - **노드 수명은 앱 타깃 `iOS/Tailnet.swift` 한 곳:** TailscaleKit은 iOS 바이너리라 macOS `swift test`로 도는 AgentKit에 넣지 않는다. 테스트할 만한 순수 로직(상태 JSON → 단계)만 AgentKit에 둔다. `PairedConnector.pair`는 세션을 호출마다 받는다(노드를 다시 만들 때마다 세션이 바뀌므로 저장하지 않음).
+  - **포그라운드 복귀:** 일시정지된 앱의 127.0.0.1 리스너는 iOS가 회수하고 TailscaleKit `loopback()`은 그 주소를 캐시해 다시 열지 않는다. 그래서 백그라운드에서 돌아오면(scenePhase `.background` → `.active`) 노드를 닫고 새로 만든다. 상태 폴더가 남아 재로그인은 없다. 화면은 "로그인됨"(저장된 플래그, 노드가 NeedsLogin을 알리면 해제)으로 고르고 "세션 준비됨"과 나눈다. 다시 만드는 동안 기존 화면 위에 "재연결 중..."(스피너)만 띄워 입력·진행 중 페어링을 잃지 않는다. 로그인 전에는 다시 만들지 않는다: 로그인 중 암호 관리자·인증 앱에 다녀오면 로그인 주소가 바뀌고 Safari 시트가 닫혀 처음부터 다시 해야 하고, 로그인 전에는 세션(루프백 리스너)도 없기 때문이다(2026-12-18). 백그라운드 연결은 없다(연결 ②가 맡음).
+  - **연결 화면은 실제 연결을 확인한다(2026-12-18 사용자 요구):** 저장된 host만으로 "연결됨"을 보이지 않는다. 화면이 뜰 때와 세션이 바뀔 때(노드 재생성·포그라운드 복귀)마다 내장 노드 세션으로 `hello`를 한 번 보낸다(`deviceId`는 참고용으로 이 노드의 StableNodeID. 커넥터는 WhoIs로 식별하고 무시한다). welcome → "연결됨"(커넥터 버전·에이전트 수), 403 → "이 기기가 등록되지 않음"(안내 + "tailnet 로그아웃 (다른 계정으로 로그인)" + 확인 대화상자 뒤의 "페어링 해제하고 새 QR로 페어링", 저장한 host를 자동으로 지우지 않음), 연결 실패·시간 초과·5xx → "커넥터에 닿지 못함"(다시 시도), 421·404·400·422·welcome이 아닌 2xx → "커넥터 주소나 버전이 맞지 않음". hello만 15초 시간 제한(`URLSessionTransport.postTimeout`, 세션 설정은 그대로라 SSE·큐에 영향 없음). 다시 시도는 `.task(id:)` 키(세션 + 시도 횟수)를 바꿔 이전 확인을 취소한다. 연결 화면에 이 기기의 StableNodeID(상태 JSON `Self.ID`, `AgentKit` `TailnetLogin.nodeID`)를 "이 기기 ID"로 작게 보여, 커넥터 `devices.json`의 `nodeId`와 대조해 "로그아웃 → 같은 계정 재로그인 → 같은 기기"를 실기기에서 확인한다.
+  - **로그아웃 = LocalAPI `POST /localapi/v0/logout`, 상태 폴더와 페어링은 그대로:** tsnet 로그아웃은 노드 키를 만료시키고 로그인 프로필만 지우며, 머신 키(`_machinekey`)는 상태 폴더에 남는다. TailscaleKit의 `LocalAPIClient.logout()`은 internal이라 같은 요청(루프백 주소 + `Basic tsnet:<localAPIKey>` + `Sec-Tailscale: localapi`)을 앱이 직접 보낸다. 그다음 노드를 다시 만든다(tsnet은 시작할 때만 대화형 로그인을 연다). 같은 머신 키 + 같은 계정으로 다시 로그인하면 제어 서버가 같은 노드(StableNodeID)로 잡아 커넥터 `devices.json` 항목이 그대로 맞으므로, **페어링(커넥터 host)을 잊지 않고** QR 없이 바로 연결된다. 다른 계정으로 로그인하면 Tailscale 쪽에서 다른 노드가 되어 커넥터가 403을 준다(페어링 화면의 403 안내, 연결 화면의 "이 기기가 등록되지 않음" → 사용자가 누르면 페어링 화면). 앱이 먼저 페어링을 지우지 않는다. 계정을 바꿀 수 있게 페어링 화면에도 로그아웃을 둔다. 로그아웃 요청이 실패하면(연결 끊김) 로그인 상태를 그대로 두고 알린다. `down()`은 쓰지 않는다(tailscale#21005: 실제로는 up을 부름). "같은 머신 키 + 같은 계정 → 같은 StableNodeID"는 제어 서버 동작이라 실기기에서만 확인할 수 있다(실기기 점검 목록: 로그아웃 → 같은 계정 재로그인 → QR 없이 연결됨, 연결 화면의 "이 기기 ID"가 커넥터 `devices.json`의 `nodeId`와 같음).
+  - **노드 키 보관:** 상태 폴더 `Application Support/tailscale`. 파일 보호 `completeUntilFirstUserAuthentication`(안의 새 파일이 물려받음), iCloud·기기 백업 제외(복원된 다른 기기가 같은 노드 키를 쓰지 않게). TailscaleKit 로거를 넘기지 않아(nil) Go·Swift 로그를 앱 로그로 내보내지 않는다. tsnet이 진단 로그를 log.tailscale.com으로 올리는 logtail은 빌드 태그 `ts_omit_logtail`로 바이너리에서 뺀다(로거와 무관하게 켜지기 때문). 비영구 노드(`ephemeral`)는 재시작마다 재로그인이라 쓰지 않는다. 호스트 이름은 `antee-iphone`·`antee-ipad`(중복은 Tailscale이 번호를 붙임).
+  - **빌드:** libtailscale은 릴리스·태그·Package.swift가 없어 `apps/apple/scripts/build-tailscalekit.sh`가 고정 커밋(`6e39932d`, 2026-12-07)을 받아 Go 정적 라이브러리(태그 `ios,ts_omit_logtail`, Makefile이 `-tags ios`를 고정해 스크립트가 직접 `go build`) + xcodebuild로 `Vendor/TailscaleKit.xcframework`(기기 arm64 + 시뮬레이터 arm64·x86_64, 서명 없음)를 만든다. 업스트림 프로젝트의 최소 버전 18.1을 17.0으로 덮어쓴다(클라이언트 API는 17에서 동작, `Listener`만 18). 바이너리는 커밋하지 않는다. `project.yml`이 embed + 앱 서명으로 넣는다. CI Swift job은 스크립트 해시를 키로 xcframework를 캐시한다. 앱 크기 +약 22MB(압축 약 8MB).
+  - shortcut: 로그인 주소 호스트를 `login.tailscale.com`으로 고정했다. Headscale 같은 자체 제어 서버를 지원하게 되면 설정에서 받는다.
+  - shortcut: App Store 제출에는 프레임워크의 PrivacyInfo.xcprivacy가 필요하다(libtailscale PR #57 미병합). 제출(P7) 전에 넣는다.
+- 대안:
+  - **시스템 Tailscale 앱 의존(기존 MVP):** 코드는 없지만 사용자가 앱 두 개를 설치하고 VPN을 켜 둬야 한다. 기각.
+  - **인증 키를 QR·커넥터로 전달:** 로그인 단계를 없애지만 tailnet 가입 비밀이 QR·커넥터에 남는다. 기각.
+  - **Network Extension(Packet Tunnel)로 VPN 구현:** 시스템 전체 VPN이 되어 Tailscale 앱과 충돌하고 entitlement·심사 부담이 크다. 기각.
+- 대가: 앱이 Go 런타임을 포함해 커진다. 포그라운드 복귀마다 노드 재연결(수 초)이 든다. SOCKS5 경유 HTTPS(`*.ts.net`, Let's Encrypt)는 실기기에서 아직 확인하지 않았다(시뮬레이터 런타임 없음, 서명 없음).
+
 ## 13. 용어집
 
 | 용어 | 뜻 |
@@ -843,7 +865,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 1. ~~앱 이름~~ → Antee로 확정 (ADR-007). 남은 일: 도메인(`{{domain}}` 치환), 동명 앱·상표 확인, Siri 인식 실측.
 2. **푸시 게이트웨이 남용 방지:** 커넥터 인증을 어떻게 할지 (설치별 토큰 발급? App Attest?).
 3. ~~Hermes 승인 흐름 연동~~ → 대부분 확정 (2026-12-15 캡처, `PROTOCOL.md` §3.3 확정 사항). `approval`은 `blocked(kind=permission)`, `clarify`는 `blocked(kind=question)`으로 매핑한다. API 세션에 clarify 도구를 켜고(`platform_toolsets.api_server`) 대기 시간은 300초(`agent.clarify_timeout`, 승인과 같은 값)로 정했다(2026-12-16). 2026-12-16 캡처로 `clarify.request`/`clarify.settled`와 `answer`(문자열) 확정. 다중 질문(질문마다 prompt가 차례로)·다중 선택(JSON 배열 문자열)도 확정. 건너뛰기는 `answer: ""`(2026-12-16 캡처).
-4. **iOS Tailscale 내장(libtailscale) 여부:** MVP는 시스템 Tailscale 앱 의존. 내장 시 사용자 경험과 기술 난이도를 비교 필요.
+4. ~~iOS Tailscale 내장(libtailscale) 여부~~ → 내장만 쓰기로 확정 (ADR-025, 2026-12-18). 남은 일: 실기기에서 SOCKS5 경유 HTTPS 확인, App Store용 PrivacyInfo.xcprivacy.
 5. **Claude Code 어댑터:** Agent SDK 직접 호출과 tmux/Rex 세션 연동 중 선택.
 6. ~~맥미니 커넥터 실행 형태~~ → 두 계정 구조로 방향 결정 (커넥터·에이전트는 별도 계정, 브리지는 본인 계정). 남은 일: 로컬 소켓 권한 구성, FileVault 사용 시 재부팅 후 두 계정 로그인 운영 방식.
 7. **아바타 에셋:** 기본 상태 영상 5개를 무엇으로 만들지(생성 서비스, 직접 제작, 외주). 착용과 같은 도구를 쓸 가능성이 커서 18번과 함께 정한다.
