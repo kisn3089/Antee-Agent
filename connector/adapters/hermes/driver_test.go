@@ -18,18 +18,22 @@ import (
 )
 
 // pump은 Driver.Pump를 고루틴으로 돌리고, 봉투를 하나씩 받는 채널과 끝남 채널을 돌려준다.
-func pump(t *testing.T, srv *hermestest.Server, scenario string) (*hermes.Driver, <-chan protocol.Envelope, <-chan struct{}) {
+// setup은 Pump 전에 Driver 필드(Breach·PromptTimeout)를 고친다.
+func pump(t *testing.T, srv *hermestest.Server, scenario string, setup ...func(*hermes.Driver)) (*hermes.Driver, <-chan protocol.Envelope, <-chan struct{}) {
 	t.Helper()
-	return pumpCtx(t, ctx(t), srv)
+	return pumpCtx(t, ctx(t), srv, setup...)
 }
 
-func pumpCtx(t *testing.T, pctx context.Context, srv *hermestest.Server) (*hermes.Driver, <-chan protocol.Envelope, <-chan struct{}) {
+func pumpCtx(t *testing.T, pctx context.Context, srv *hermestest.Server, setup ...func(*hermes.Driver)) (*hermes.Driver, <-chan protocol.Envelope, <-chan struct{}) {
 	t.Helper()
 	c, err := hermes.NewClient(srv.URL, hermestest.Key, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	d := hermes.NewDriver("mini", c, summary.Default(), fixedNow)
+	for _, f := range setup {
+		f(d)
+	}
 	runID, err := d.Start(ctx(t), "s", "x")
 	if err != nil || runID != srv.RunID {
 		t.Fatalf("Start = %q, %v", runID, err)
@@ -78,7 +82,7 @@ func wait(t *testing.T, done <-chan struct{}) {
 
 func TestDriverApproval(t *testing.T) {
 	srv := hermestest.NewServer(t, "testdata", "run-approval-once")
-	d, out, done := pump(t, srv, "run-approval-once")
+	d, out, done := pump(t, srv, "run-approval-once", noBreach(t))
 	rec := next(t, out, state(protocol.StateBlocked))
 	if rec.AgentID != "mini" || rec.ID == nil || *rec.ID != "run/"+srv.RunID || rec.ApprovalID == "" {
 		t.Fatalf("승인 대기 레코드 %+v", rec)
@@ -114,7 +118,7 @@ func TestDriverApproval(t *testing.T) {
 
 func TestDriverClarify(t *testing.T) {
 	srv := hermestest.NewServer(t, "testdata", "run-clarify-tool")
-	d, out, done := pump(t, srv, "run-clarify-tool")
+	d, out, done := pump(t, srv, "run-clarify-tool", noBreach(t))
 	rec := next(t, out, state(protocol.StateBlocked))
 	if rec.Kind != protocol.KindQuestion || rec.ApprovalID == "" {
 		t.Fatalf("되묻기 레코드 %+v", rec)
@@ -267,4 +271,121 @@ func collect(out <-chan protocol.Envelope, done <-chan struct{}) <-chan protocol
 		}
 	}()
 	return all
+}
+
+// noBreach는 커넥터가 답한 요청을 앱 밖 응답으로 오판하면 실패하게 한다.
+func noBreach(t *testing.T) func(*hermes.Driver) {
+	return func(d *hermes.Driver) { d.Breach = func(r string) { t.Errorf("오판한 Breach: %s", r) } }
+}
+
+// 커넥터가 답하지 않은 요청이 처리되면(같은 uid의 에이전트가 키로 스스로 승인) Breach를 부른다.
+func TestDriverBreach(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		release   bool   // true: settled가 온다. false: 스트림은 멈춘 채 커넥터 응답이 Duplicate
+		duplicate string // hermestest.Server.Duplicate
+		breach    bool
+	}{
+		{"앱 밖 응답 뒤 settled", true, "", true},
+		{"앱 밖 응답 뒤 커넥터 응답 409", false, "", true},
+		{"앱 밖 응답 뒤 커넥터 응답 already_resolved", false, "already_resolved", true},
+		{"stale_generation은 침입 아님", false, "stale_generation", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := hermestest.NewServer(t, "testdata", "run-approval-once")
+			srv.Duplicate = c.duplicate
+			breaches := make(chan string, 4)
+			d, out, _ := pump(t, srv, "run-approval-once", func(d *hermes.Driver) { d.Breach = func(r string) { breaches <- r } })
+			rec := next(t, out, state(protocol.StateBlocked))
+			srv.Bypass(rec.ApprovalID, c.release)
+			if !c.release {
+				if err := d.Approve(ctx(t), rec.ApprovalID, "once"); err == nil {
+					t.Error("이미 처리된 요청에 Approve 성공")
+				}
+			}
+			if !c.breach {
+				select {
+				case r := <-breaches:
+					t.Errorf("오판한 Breach: %s", r)
+				case <-time.After(100 * time.Millisecond):
+				}
+				return
+			}
+			select {
+			case r := <-breaches:
+				if !strings.Contains(r, rec.ApprovalID) {
+					t.Errorf("reason %q에 요청 id 없음", r)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Breach를 부르지 않음")
+			}
+		})
+	}
+}
+
+// 답이 없으면 Hermes 시간 초과(300초)보다 먼저 커넥터가 거절·건너뛴다. 이 settled는 앱 밖 응답이 아니다.
+func TestDriverExpire(t *testing.T) {
+	for _, c := range []struct{ sc, field, want string }{
+		{"run-approval-once", "choice", "deny"},
+		{"run-clarify-tool", "answer", ""},
+	} {
+		t.Run(c.sc, func(t *testing.T) {
+			srv := hermestest.NewServer(t, "testdata", c.sc)
+			_, _, done := pump(t, srv, c.sc, noBreach(t), func(d *hermes.Driver) { d.PromptTimeout = 10 * time.Millisecond })
+			wait(t, done)
+			var sent map[string]any
+			json.Unmarshal(<-srv.Requests, &sent)
+			if sent[c.field] != c.want {
+				t.Errorf("보낸 본문 %v", sent)
+			}
+		})
+	}
+}
+
+// Halt·Resume은 hermes CLI의 gateway stop·start를 부른다.
+func TestDriverHaltResume(t *testing.T) {
+	dir := t.TempDir()
+	bin, log := filepath.Join(dir, "hermes"), filepath.Join(dir, "log")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho \"$@\" >> "+log+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := hermes.NewClient("http://127.0.0.1:1", hermestest.Key, nil)
+	d := hermes.NewDriver("mini", c, summary.Default(), fixedNow)
+	if err := d.Halt(ctx(t)); err == nil {
+		t.Error("Bin 없이 Halt가 성공함")
+	}
+	d.Bin = bin
+	if err := d.Halt(ctx(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Resume(ctx(t)); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(log); string(b) != "gateway stop\ngateway start\n" {
+		t.Errorf("부른 명령 %q", b)
+	}
+}
+
+// 사용자가 승인 대기 중에 실행을 취소하면 Hermes가 그 요청을 settled로 정리한다. 앱 밖 응답이 아니다.
+func TestDriverCancelDuringApproval(t *testing.T) {
+	const sc = "run-approval-once"
+	dir := fixture(t, sc, func(_, b string) string { return b })
+	stop, err := os.ReadFile(filepath.Join("testdata", "run-stop.stop-response.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, sc+".stop-response.json"), stop, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := hermestest.NewServer(t, dir, sc)
+	d, out, done := pump(t, srv, sc, noBreach(t))
+	rec := next(t, out, state(protocol.StateBlocked))
+	if err := d.Cancel(ctx(t), srv.RunID); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Approve(ctx(t), rec.ApprovalID, "once"); !errors.Is(err, agent.ErrUnknownPrompt) {
+		t.Errorf("취소한 실행의 승인 = %v", err)
+	}
+	srv.Bypass(rec.ApprovalID, true) // Hermes가 중단하며 내는 settled
+	wait(t, done)
 }

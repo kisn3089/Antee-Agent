@@ -10,7 +10,9 @@
     { "$ref": "#/$defs/RunStart" },
     { "$ref": "#/$defs/RunCancel" },
     { "$ref": "#/$defs/ApprovalRespond" },
-    { "$ref": "#/$defs/ClarifyRespond" }
+    { "$ref": "#/$defs/ClarifyRespond" },
+    { "$ref": "#/$defs/AgentHalt" },
+    { "$ref": "#/$defs/AgentResume" }
   ],
   "$defs": {
     "Hello": {
@@ -101,6 +103,24 @@
         "answer": { "type": "string", "description": "보기 원문 또는 자유 입력. 다중 선택은 JSON 배열 문자열, 건너뛰기는 빈 문자열" }
       },
       "required": ["type", "approvalId", "answer"],
+      "additionalProperties": false
+    },
+    "AgentHalt": {
+      "type": "object",
+      "description": "앱→커넥터. 킬 스위치: 모든 실행을 취소하고 에이전트 게이트웨이를 내린다. 결과는 상태 레코드 id=halt(error). 재개 전까지 run.start는 error(halted)",
+      "properties": {
+        "type": { "const": "agent.halt" }
+      },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "AgentResume": {
+      "type": "object",
+      "description": "앱→커넥터. 킬 스위치 해제: 게이트웨이를 다시 켜고 상태 레코드 id=halt를 지운다",
+      "properties": {
+        "type": { "const": "agent.resume" }
+      },
+      "required": ["type"],
       "additionalProperties": false
     }
   }

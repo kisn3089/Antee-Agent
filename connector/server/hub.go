@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -44,7 +43,7 @@ func NewHub(maxBytes int) *Hub {
 }
 
 // Publish는 봉투들을 순서대로 모든 스트림에 보낸다. 하나라도 JSON으로 만들 수 없으면 아무것도 보내지 않는다.
-// 실행별 레코드(run/<runId>)가 바뀌면 그 에이전트의 루트 레코드를 norm.Summarize로 다시 만들어 바로 뒤에 보낸다.
+// 실행별 레코드(run/<runId>)나 킬 스위치 레코드(halt)가 바뀌면 그 에이전트의 루트 레코드를 norm.Summarize로 다시 만들어 바로 뒤에 보낸다.
 func (h *Hub) Publish(envs ...protocol.Envelope) error {
 	evs := make([]event, len(envs))
 	bodies := make([]protocol.StatusBody, len(envs))
@@ -77,7 +76,7 @@ func (h *Hub) Publish(envs ...protocol.Envelope) error {
 				h.records[k] = *r
 			}
 			h.append(ev.data)
-			if !k.root && strings.HasPrefix(k.id, norm.RunPrefix) {
+			if !k.root && norm.Summarized(k.id) {
 				h.summarize(r.AgentID)
 			}
 			continue
@@ -105,7 +104,7 @@ func (h *Hub) append(data []byte) {
 func (h *Hub) summarize(agent string) {
 	var runs []protocol.StatusRecord
 	for k, r := range h.records {
-		if k.agent == agent && !k.root && strings.HasPrefix(k.id, norm.RunPrefix) {
+		if k.agent == agent && !k.root && norm.Summarized(k.id) {
 			runs = append(runs, r)
 		}
 	}

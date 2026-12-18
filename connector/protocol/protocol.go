@@ -92,6 +92,7 @@ const (
 	CodeAgentFailed    = "agent_failed"
 	CodeApprovalHidden = "approval_hidden" // 앱에 보여 줄 수 없는 승인이라 커넥터가 거절함
 	CodeClarifyHidden  = "clarify_hidden"  // 앱에 보여 줄 수 없는 질문이라 커넥터가 건너뜀
+	CodeHalted         = "halted"          // 킬 스위치가 켜져 있어 실행을 받지 않음, 또는 킬 스위치가 방금 작동함
 )
 
 // NewEnvelope는 커넥터가 직접 만드는 봉투다(id는 무작위, ts는 지금). 앱은 이 봉투를 순번(seq)으로 이어 받으므로

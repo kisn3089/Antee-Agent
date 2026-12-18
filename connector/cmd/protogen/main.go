@@ -54,6 +54,8 @@ var goTypes = []struct{ file, def, name string }{
 	{schemaAntee, "RunCancel", "RunCancel"},
 	{schemaAntee, "ApprovalRespond", "ApprovalRespond"},
 	{schemaAntee, "ClarifyRespond", "ClarifyRespond"},
+	{schemaAntee, "AgentHalt", "AgentHalt"},
+	{schemaAntee, "AgentResume", "AgentResume"},
 	{schemaPair, rootKey, "PairRequest"},
 }
 

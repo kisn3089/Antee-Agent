@@ -29,8 +29,10 @@ func write(t *testing.T, path, body string, perm os.FileMode) {
 	}
 }
 
-func agentJSON(baseURL string) string {
-	return fmt.Sprintf(`{"agents":[{"id":"hermes","kind":"hermes","base_url":%q,"api_key_file":"secrets/hermes.key"}]}`, baseURL)
+func agentJSON(baseURL string) string { return agentBinJSON(baseURL, "/usr/bin/true") }
+
+func agentBinJSON(baseURL, bin string) string {
+	return fmt.Sprintf(`{"agents":[{"id":"hermes","kind":"hermes","base_url":%q,"api_key_file":"secrets/hermes.key","hermes_bin":%q}]}`, baseURL, bin)
 }
 
 func TestLoadConfig(t *testing.T) {
@@ -45,10 +47,11 @@ func TestLoadConfig(t *testing.T) {
 		"모르는 kind":  {`{"agents":[{"id":"a","kind":"openai","base_url":"x","api_key_file":"k"}]}`, "모르는 kind"},
 		"id 중복": {`{"agents":[{"id":"a","kind":"hermes","base_url":"x","api_key_file":"k"},` +
 			`{"id":"a","kind":"hermes","base_url":"x","api_key_file":"k"}]}`, "중복"},
-		"키 파일 없음":     {`{"agents":[{"id":"a","kind":"hermes","base_url":"x"}]}`, "api_key_file"},
-		"노드·허용 사용자":   {`{"node":{"hostname":"mini-1"},"auth":{"allow_users":["me@github"]},` + ok[1:], ""},
-		"틀린 hostname": {`{"node":{"hostname":"Mini.local"},` + ok[1:], "node.hostname"},
-		"빈 허용 사용자":    {`{"auth":{"allow_users":[" "]},` + ok[1:], "allow_users"},
+		"키 파일 없음":       {`{"agents":[{"id":"a","kind":"hermes","base_url":"x"}]}`, "api_key_file"},
+		"노드·허용 사용자":     {`{"node":{"hostname":"mini-1"},"auth":{"allow_users":["me@github"]},` + ok[1:], ""},
+		"틀린 hostname":   {`{"node":{"hostname":"Mini.local"},` + ok[1:], "node.hostname"},
+		"빈 허용 사용자":      {`{"auth":{"allow_users":[" "]},` + ok[1:], "allow_users"},
+		"상대 hermes_bin": {agentBinJSON("x", "bin/hermes"), "hermes_bin"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
@@ -144,6 +147,11 @@ func TestRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(home, "secrets/hermes.key"), hermestest.Key, 0o600)
+	write(t, filepath.Join(home, configFile), agentBinJSON(srv.URL, filepath.Join(home, "no-hermes")), 0o600)
+	if err := run(ctx, log); err == nil || !strings.Contains(err.Error(), "hermes_bin") {
+		t.Fatalf("hermes CLI 없이 시작함(킬 스위치가 망가짐): %v", err)
+	}
+	write(t, filepath.Join(home, configFile), agentJSON(srv.URL), 0o600)
 	if err := run(ctx, log); err != nil {
 		t.Fatal(err)
 	}

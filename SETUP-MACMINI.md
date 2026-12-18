@@ -318,7 +318,7 @@ antee setup                  # Hermes가 도는 계정에서, sudo 없이
 
 1. **탐지:** `hermes` 실행 파일 → `HERMES_HOME`(없으면 `~/.hermes`)의 `.env` → `GET /health`(`platform`·`version`) → `GET /v1/capabilities`.
 2. **호환 확인:** 버전 하한과 필수 기능 플래그(Runs·이벤트 SSE·승인·중지). 모자라면 이유를 보여 주고 멈춘다.
-3. **Hermes 설정 (동의할 때만):** 바꿀 내용을 보여 주고 묻는다 → `.env`·`config.yaml`을 `~/.antee/backup/<시각>/`에 백업 → `API_SERVER_ENABLED=true`, 키가 없을 때만 새로 생성 → `approvals.mode: manual` 제안 → 게이트웨이 재시작(launchd 작업이면 자동, 아니면 안내 후 `/health` 대기). `API_SERVER_HOST`가 `127.0.0.1`이 아니면 멈춘다.
+3. **Hermes 설정 (동의할 때만):** 바꿀 내용을 보여 주고 묻는다 → `.env`·`config.yaml`을 `~/.antee/backup/<시각>/`에 백업 → `API_SERVER_ENABLED=true`, 키가 없을 때만 새로 생성 → `approvals.mode: manual` 제안, `agent.clarify_timeout: 300`(킬 스위치가 280초에 먼저 정리하므로 필수, PROTOCOL.md §6) → 게이트웨이 재시작(launchd 작업이면 자동, 아니면 안내 후 `/health` 대기). `API_SERVER_HOST`가 `127.0.0.1`이 아니면 멈춘다.
 4. **키 복사:** `~/.antee/secrets/hermes.key`(0600). 화면·로그·명령줄 인자·plist에 키를 쓰지 않는다.
 5. **tsnet 로그인:** 터미널에 인증 링크와 QR → 폰으로 로그인. 로그인한 tailnet 사용자가 기본 허용 사용자가 된다.
 6. **상시 실행:** `~/Library/LaunchAgents/com.antee.connector.plist` 등록.

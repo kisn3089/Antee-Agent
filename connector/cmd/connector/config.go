@@ -39,6 +39,7 @@ type agentConfig struct {
 	Kind       string `json:"kind"`         // 지금은 "hermes"만
 	BaseURL    string `json:"base_url"`     // 루프백만(hermes.NewClient가 검사)
 	APIKeyFile string `json:"api_key_file"` // 상대 경로면 설정 폴더 기준. 0600 파일만(ADR-017)
+	HermesBin  string `json:"hermes_bin"`   // 킬 스위치가 부를 hermes CLI 절대 경로. 없으면 ~/.local/bin/hermes(설치 스크립트 위치)
 }
 
 // anteeHome은 설정 폴더다. ANTEE_HOME이 있으면 그것, 없으면 ~/.antee.
@@ -90,10 +91,32 @@ func loadConfig(home string) (*config, error) {
 			return nil, fmt.Errorf("%s: agents[%d]: 모르는 kind %q", configFile, i, a.Kind)
 		case a.BaseURL == "" || a.APIKeyFile == "":
 			return nil, fmt.Errorf("%s: agents[%d]: base_url·api_key_file 필요", configFile, i)
+		case a.HermesBin != "" && !filepath.IsAbs(a.HermesBin):
+			return nil, fmt.Errorf("%s: agents[%d]: hermes_bin은 절대 경로: %q", configFile, i, a.HermesBin)
 		}
 		seen[a.ID] = true
 	}
 	return &c, nil
+}
+
+// hermesBin은 킬 스위치가 부를 hermes CLI 경로를 정하고 실행 파일인지 본다. 없으면 킬 스위치가 조용히
+// 망가지므로 시작을 막는다(launchd는 PATH가 짧아 이름만으로 찾지 않는다).
+func hermesBin(path string) (string, error) {
+	if path == "" {
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		path = filepath.Join(h, ".local", "bin", "hermes")
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("hermes_bin(킬 스위치용): %w", err)
+	}
+	if !st.Mode().IsRegular() || st.Mode()&0o111 == 0 {
+		return "", fmt.Errorf("hermes_bin(킬 스위치용) %s: 실행 파일이 아님", path)
+	}
+	return path, nil
 }
 
 // validHostname은 DNS 레이블 하나인지 본다(MagicDNS 이름의 첫 칸).
