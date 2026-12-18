@@ -34,7 +34,7 @@ public struct PairingLink: Sendable, Equatable, CustomStringConvertible, CustomR
     public var description: String { "PairingLink(host: \(host), token: <가림>)" }
     public var customMirror: Mirror { Mirror(self, children: ["host": host, "token": "<가림>"]) }
 
-    /// 커넥터에 이 기기를 등록하고 커넥터 주소를 돌려준다. 주소 저장(키체인 등)은 앱이 한다.
+    /// 커넥터에 이 기기를 등록하고 커넥터 주소를 돌려준다. 주소 저장은 PairedConnector(UserDefaults, 비밀 아님)가 한다.
     /// 에러: 403 `.forbidden`(토큰이 틀림·만료·이미 씀, 또는 허용 사용자가 아님), 503 `.unavailable`(잠시 뒤 다시).
     public func pair(session: URLSession = .shared) async throws -> URL {
         try await URLSessionTransport(baseURL: connectorURL, session: session).pair(token: token)

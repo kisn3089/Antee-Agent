@@ -61,7 +61,7 @@ jobs:
       - name: iOS 앱 빌드
         working-directory: apps/apple
         run: |
-          brew install xcodegen
+          brew install xcodegen # shortcut: xcodegen 버전 미고정, 생성 결과가 바뀌어 CI가 깨지면 릴리스 zip 버전 고정으로
           xcodegen generate
           xcodebuild -project Antee.xcodeproj -scheme Antee -destination 'generic/platform=iOS' \
             CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build

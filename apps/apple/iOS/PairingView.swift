@@ -6,8 +6,12 @@ import VisionKit
 
 struct PairingView: View {
     @Environment(PairedConnector.self) private var connector
+    @Environment(\.openURL) private var openURL
     @State private var pasted = ""
-    @State private var cameraReady = false
+    /// 사용자가 "카메라로 스캔"을 누른 뒤에만 스캐너를 띄운다(권한도 그때 묻는다).
+    @State private var scanning = false
+    /// 설정 앱에서 카메라 권한을 바꾸면 iOS가 앱을 종료하므로, 시작할 때 한 번 읽은 값이 계속 맞다.
+    @State private var camera = AVCaptureDevice.authorizationStatus(for: .video)
     /// 확인을 기다리는 링크. PairingLink는 토큰을 description·dump에서 가리므로 화면 상태에 두어도 로그로 새지 않는다.
     @State private var pending: PairingLink?
     @State private var pairing = false
@@ -17,14 +21,20 @@ struct PairingView: View {
         NavigationStack {
             Form {
                 Section {
-                    if cameraReady {
+                    if !DataScannerViewController.isSupported { // A12 미만 기기·시뮬레이터
+                        Text("이 기기에서는 카메라로 QR을 읽을 수 없습니다. 아래에 링크를 붙여 넣으세요.")
+                            .foregroundStyle(.secondary)
+                    } else if camera == .denied || camera == .restricted {
+                        Text("카메라 권한이 꺼져 있습니다. 설정에서 허용하거나 아래에 링크를 붙여 넣으세요.")
+                            .foregroundStyle(.secondary)
+                        Button("설정에서 카메라 허용") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
+                    } else if scanning && DataScannerViewController.isAvailable {
                         QRScannerView(onScan: accept)
                             .frame(height: 280)
                             .listRowInsets(EdgeInsets())
                             .accessibilityLabel("페어링 QR 스캐너")
                     } else {
-                        Text("이 기기에서는 카메라로 QR을 읽을 수 없습니다. 아래에 링크를 붙여 넣으세요.")
-                            .foregroundStyle(.secondary)
+                        Button("카메라로 스캔") { Task { await startCamera() } }
                     }
                 } header: {
                     Text("QR 스캔")
@@ -58,7 +68,6 @@ struct PairingView: View {
                 // 내가 띄운 커넥터가 맞는지 사용자가 확인한다(PairingLink 주석의 요구).
                 Text(link.host)
             }
-            .task { await prepareCamera() }
         }
     }
 
@@ -66,7 +75,7 @@ struct PairingView: View {
     private func accept(_ text: String) {
         guard pending == nil, !pairing else { return } // 스캐너는 같은 QR을 계속 알려 오므로 확인 중에는 무시
         guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), let link = PairingLink(url) else {
-            message = "Antee 페어링 링크가 아닙니다."
+            show("Antee 페어링 링크가 아닙니다.")
             return
         }
         message = nil
@@ -82,17 +91,23 @@ struct PairingView: View {
                 try await connector.pair(link) // 성공하면 RootView가 연결 화면으로 바뀐다
             } catch {
                 pasted = ""
-                message = Self.describe(error)
+                show(Self.describe(error))
             }
         }
     }
 
-    private func prepareCamera() async {
-        guard DataScannerViewController.isSupported else { return } // A12 미만 기기·시뮬레이터
-        if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+    /// 오류 문구를 화면에 두고 VoiceOver에도 읽어 준다(화면의 Text만 바뀌면 VoiceOver는 알리지 않는다).
+    private func show(_ text: String) {
+        message = text
+        AccessibilityNotification.Announcement(text).post()
+    }
+
+    private func startCamera() async {
+        if camera == .notDetermined {
             _ = await AVCaptureDevice.requestAccess(for: .video)
+            camera = AVCaptureDevice.authorizationStatus(for: .video)
         }
-        cameraReady = DataScannerViewController.isAvailable // 권한 거부·제한이면 false
+        scanning = camera == .authorized
     }
 
     private static func describe(_ error: any Error) -> String {
@@ -112,12 +127,13 @@ private struct QRScannerView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let vc = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])], isHighlightingEnabled: true)
         vc.delegate = context.coordinator
-        try? vc.startScanning() // 실패(권한 없음 등)하면 미리보기만 비고, 붙여넣기 경로가 남는다
         return vc
     }
 
+    /// 화면에 붙은 뒤 불리는 여기서 시작한다(makeUIViewController 시점엔 아직 창에 없어 시작이 실패할 수 있다).
     func updateUIViewController(_ vc: DataScannerViewController, context: Context) {
         context.coordinator.onScan = onScan
+        if !vc.isScanning { try? vc.startScanning() } // 실패해도 붙여넣기 경로가 남는다
     }
 
     static func dismantleUIViewController(_ vc: DataScannerViewController, coordinator: Coordinator) {
@@ -132,7 +148,17 @@ private struct QRScannerView: UIViewControllerRepresentable {
         init(onScan: @escaping (String) -> Void) { self.onScan = onScan }
 
         func dataScanner(_ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {
-            for case .barcode(let code) in addedItems {
+            report(addedItems)
+        }
+
+        /// didAdd는 새로 보인 QR에만 온다. 확인 알림을 취소한 뒤 같은 QR을 계속 비추면 여기로 와서 다시 확인을 띄운다
+        /// (확인·페어링 중 중복은 PairingView.accept가 막는다).
+        func dataScanner(_ dataScanner: DataScannerViewController, didUpdate updatedItems: [RecognizedItem], allItems: [RecognizedItem]) {
+            report(updatedItems)
+        }
+
+        private func report(_ items: [RecognizedItem]) {
+            for case .barcode(let code) in items {
                 if let text = code.payloadStringValue { onScan(text) }
             }
         }
