@@ -5,6 +5,8 @@ import SwiftUI
 import VisionKit
 
 struct PairingView: View {
+    /// 내장 tailnet 노드를 거치는 세션(Tailnet.session). 시스템 Tailscale이 켜져 있어도 그쪽으로 보내지 않는다.
+    let session: URLSession
     @Environment(PairedConnector.self) private var connector
     @Environment(\.openURL) private var openURL
     @State private var pasted = ""
@@ -88,7 +90,7 @@ struct PairingView: View {
         Task {
             defer { pairing = false }
             do {
-                try await connector.pair(link) // 성공하면 RootView가 연결 화면으로 바뀐다
+                try await connector.pair(link, session: session) // 성공하면 RootView가 연결 화면으로 바뀐다
             } catch {
                 pasted = ""
                 show(Self.describe(error))
@@ -112,8 +114,8 @@ struct PairingView: View {
 
     private static func describe(_ error: any Error) -> String {
         switch error as? ConnectorError {
-        case .forbidden?: "커넥터가 거절했습니다. QR이 만료됐거나 이미 썼거나, 이 기기의 Tailscale 사용자가 허용되지 않았습니다. 맥에서 새 QR을 만드세요."
-        case .unavailable?: "커넥터에 닿지 못했습니다. 이 기기의 Tailscale이 켜져 있는지 확인하고 다시 시도하세요."
+        case .forbidden?: "커넥터가 거절했습니다. QR이 만료됐거나 이미 썼거나, 이 앱에 로그인한 tailnet 계정이 커넥터에서 허용되지 않았습니다. 맥에서 새 QR을 만들거나 커넥터의 허용 사용자를 확인하세요."
+        case .unavailable?: "커넥터에 닿지 못했습니다. 맥과 커넥터가 켜져 있고 같은 tailnet에 있는지 확인하고 다시 시도하세요."
         default: "페어링하지 못했습니다. 새 QR로 다시 시도하세요."
         }
     }
@@ -165,5 +167,5 @@ private struct QRScannerView: UIViewControllerRepresentable {
     }
 }
 
-#Preview("라이트") { PairingView().environment(PairedConnector(defaults: UserDefaults(suiteName: "preview")!)) }
-#Preview("다크") { PairingView().environment(PairedConnector(defaults: UserDefaults(suiteName: "preview")!)).preferredColorScheme(.dark) }
+#Preview("라이트") { PairingView(session: .shared).environment(PairedConnector(defaults: UserDefaults(suiteName: "preview")!)) }
+#Preview("다크") { PairingView(session: .shared).environment(PairedConnector(defaults: UserDefaults(suiteName: "preview")!)).preferredColorScheme(.dark) }

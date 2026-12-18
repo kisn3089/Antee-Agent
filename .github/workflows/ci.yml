@@ -57,6 +57,22 @@ jobs:
       - run: swift --version
       - run: swift build -Xswiftc -warnings-as-errors
       - run: swift test
+      # 내장 tailnet(ADR-025): TailscaleKit.xcframework는 커밋하지 않고 고정 커밋에서 빌드한다.
+      # 캐시 키 = 빌드 스크립트 해시(고정 SHA·최소 버전이 스크립트 안에 있어 바꾸면 다시 빌드된다).
+      - uses: actions/cache@v4
+        id: tskit-cache
+        with:
+          path: apps/apple/Vendor/TailscaleKit.xcframework
+          key: tailscalekit-${{ hashFiles('apps/apple/scripts/build-tailscalekit.sh') }}
+      - uses: actions/setup-go@v5
+        if: steps.tskit-cache.outputs.cache-hit != 'true'
+        with:
+          go-version: "1.27.x" # libtailscale go.mod의 go 버전 이상
+          cache: false
+      - name: TailscaleKit 빌드
+        if: steps.tskit-cache.outputs.cache-hit != 'true'
+        working-directory: .
+        run: sh apps/apple/scripts/build-tailscalekit.sh
       # iOS 앱 타깃(ADR-024): xcodeproj는 커밋하지 않으므로 project.yml에서 만든다. 서명이 아직 없어 서명 없이 기기용으로 빌드만 한다.
       - name: iOS 앱 빌드
         working-directory: apps/apple

@@ -10,11 +10,11 @@ private func freshDefaults() -> UserDefaults { UserDefaults(suiteName: "paired-t
         let c = FakeConnector()
         let t = StubURLProtocol.transport(for: c)
         let d = freshDefaults()
-        let store = PairedConnector(defaults: d, session: t.session)
+        let store = PairedConnector(defaults: d)
         #expect(store.host == nil)
 
         let link = try #require(PairingLink(URL(string: "antee://pair?host=\(t.baseURL.host()!)&token=TOK")!))
-        try await store.pair(link)
+        try await store.pair(link, session: t.session)
         #expect(c.tokens == ["TOK"])
         #expect(store.host == link.host)
         #expect(PairedConnector(defaults: d).host == link.host) // 앱을 다시 켜도 남는다
@@ -31,9 +31,9 @@ private func freshDefaults() -> UserDefaults { UserDefaults(suiteName: "paired-t
         c.replyPair(.status(403))
         let t = StubURLProtocol.transport(for: c)
         let d = freshDefaults()
-        let store = PairedConnector(defaults: d, session: t.session)
+        let store = PairedConnector(defaults: d)
         let link = try #require(PairingLink(URL(string: "antee://pair?host=\(t.baseURL.host()!)&token=TOK")!))
-        await #expect(throws: ConnectorError.forbidden) { try await store.pair(link) }
+        await #expect(throws: ConnectorError.forbidden) { try await store.pair(link, session: t.session) }
         #expect(store.host == nil)
         #expect(d.string(forKey: PairedConnector.hostKey) == nil)
     }
