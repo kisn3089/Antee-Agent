@@ -77,49 +77,10 @@ const OutcomeCancelled = "cancelled"
 // messageId는 "<toolCallId>.summary". 앱 타임라인은 content.toolCallId로 짝지어 기본 표시에 쓴다(앱에서 요약을 계산하지 않음).
 const ActivityToolSummary = "antee.tool.summary"
 
-// 상태 프레임 op(§4.7).
-const (
-	OpUpsert   = "upsert"
-	OpClear    = "clear"
-	OpSnapshot = "snapshot"
-)
-
-// 상태 값(§4.2)과 blocked의 kind.
-const (
-	StateIdle    = "idle"
-	StateWorking = "working"
-	StateBlocked = "blocked"
-	StateDone    = "done"
-	StateError   = "error"
-
-	KindPermission = "permission"
-	KindQuestion   = "question"
-)
-
-// 상태 레코드 source 값(§4.3). 지금 쓰는 것만.
-const SourceHermes = "hermes"
-
-// Antee 확장 메시지(ch=antee) body의 type 값 (§6, proto/schema/antee.schema.json).
-const (
-	MsgHello   = "hello"
-	MsgWelcome = "welcome"
-	MsgError   = "error"
-
-	MsgRunStart        = "run.start"
-	MsgRunCancel       = "run.cancel"
-	MsgApprovalRespond = "approval.respond"
-	MsgClarifyRespond  = "clarify.respond"
-)
+// Op*·State*·Kind*·Source*·Msg*·Decision* 상수는 스키마 enum에서 생성한다(protocol_gen.go, cmd/protogen의 goConsts).
 
 // StatusVersion은 welcome에 싣는 상태 의미 체계 버전이다(§8).
 const StatusVersion = "osc7501-0.4"
-
-// approval.respond의 decision 값. always(영구 허용)는 없다: Hermes는 경로가 아니라 규칙 패턴 전체를 영구 허용한다(§6).
-const (
-	DecisionOnce    = "once"
-	DecisionSession = "session"
-	DecisionDeny    = "deny"
-)
 
 // 커넥터가 앱에 보내는 error 코드(§6 "세션 경계").
 const (

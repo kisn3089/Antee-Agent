@@ -66,6 +66,17 @@ var goOverride = map[string]string{
 	"RunFinished.outcome": "*RunOutcome",     // Go에는 유니언이 없다. 커넥터는 cancelled만 보낸다
 }
 
+// goConsts는 스키마의 enum·판별 값을 Go 상수로 낸다(손으로 쓴 상수가 스키마와 어긋나지 않게).
+// 이름 = prefix + 값의 CamelCase, Go 약어 규칙 적용(run.start → MsgRunStart, agui → SourceAGUI). prop이 비면 def(oneOf)의 판별 값들이다.
+var goConsts = []constSpec{
+	{"Op", schemaStatus, rootKey, "op", "상태 프레임 op(§4.7)"},
+	{"State", schemaStatus, "StatusRecord", "state", "상태 값(§4.2)"},
+	{"Kind", schemaStatus, "StatusRecord", "kind", "state=blocked의 kind"},
+	{"Source", schemaStatus, "StatusRecord", "source", "상태 레코드 source 값(§4.3)"},
+	{"Msg", schemaAntee, rootKey, "", "Antee 확장 메시지(ch=antee) body의 type 값(§6)"},
+	{"Decision", schemaAntee, "ApprovalRespond", "decision", "approval.respond의 decision 값. always(영구 허용)는 없다: Hermes는 경로가 아니라 규칙 패턴 전체를 영구 허용한다(§6)"},
+}
+
 // swiftFiles는 Swift로 만들 스키마 파일이다. Swift는 루트에서 닿는 정의를 전부 만든다(앱은 받는 쪽이라 AG-UI 전체가 필요).
 // ns가 있으면 그 이름의 빈 enum 안에 넣는다(AGUI.Message, Antee.Error처럼 이름 충돌을 막는다. Antee.Error는 Swift.Error와 겹침).
 var swiftFiles = []struct{ file, out, ns, root string }{
@@ -110,8 +121,17 @@ func generate(root string) (map[string][]byte, error) {
 			return nil, err
 		}
 	}
+	for _, k := range slices.Sorted(maps.Keys(refSiblingOK)) {
+		if !refSiblingUsed[k] {
+			return nil, fmt.Errorf("refSiblingOK[%q]가 어떤 스키마에도 쓰이지 않음", k)
+		}
+	}
+	taken, err := handWrittenNames(filepath.Join(root, filepath.Dir(goOut)), filepath.Base(goOut))
+	if err != nil {
+		return nil, err
+	}
 	out := map[string][]byte{}
-	g, err := genGo(files)
+	g, err := genGo(files, taken)
 	if err != nil {
 		return nil, err
 	}

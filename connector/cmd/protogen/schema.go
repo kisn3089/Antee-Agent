@@ -89,21 +89,48 @@ func parseFile(rel string, b []byte) (*file, error) {
 	if !ok {
 		return nil, fmt.Errorf("%s: 최상위가 객체가 아님", rel)
 	}
-	if err := checkKeywords(root, "#"); err != nil {
-		return nil, fmt.Errorf("%s: %w", rel, err)
+	if err := checkKeywords(root, rel+"#"); err != nil { // 경로에 파일 이름이 들어간다
+		return nil, err
 	}
 	return &file{rel: rel, root: root, inline: map[string]*obj{}}, nil
 }
 
-// annotations는 타입 모양에 영향이 없어 생성기가 읽지 않는 키워드다(값 검사는 커넥터의 agenttest 검사기 몫).
+// annotations는 값 검사도 타입 모양도 바꾸지 않는 순수 주석 키워드다. $ref 옆에 와도 된다.
 var annotations = map[string]bool{
 	"$schema": true, "$id": true, "$anchor": true, "title": true, "description": true, "default": true,
+}
+
+// valueChecks는 타입 모양에 영향이 없어 생성기가 읽지 않는 값 검사 키워드다(검사는 커넥터의 agenttest 검사기 몫).
+// $ref 옆에 오면 실패한다: 생성기는 $ref만 따라가므로 옆에 붙은 제약이 조용히 사라진다.
+var valueChecks = map[string]bool{
 	"format": true, "contentEncoding": true, "minLength": true, "maxLength": true, "minimum": true,
 	"maximum": true, "minItems": true, "maxItems": true, "pattern": true,
 }
 
+// refSiblingOK는 $ref 옆에 있어도 되는 키워드 예외(파일#경로/키워드)다. 이유는 항목 주석에 적는다.
+// 쓰이지 않는 항목이 있으면 generate가 실패한다(설정이 낡지 않게).
+var refSiblingOK = map[string]bool{
+	// AG-UI: State 자체가 null 아닌 아무 JSON 값이라 not null이 타입을 더 좁히지 않는다.
+	schemaAGUI + "#/$defs/RunAgentInput/properties/state/not": true,
+}
+
+// refSiblingUsed는 checkKeywords가 실제로 만난 refSiblingOK 항목이다.
+var refSiblingUsed = map[string]bool{}
+
 // checkKeywords는 모르는 키워드를 만나면 실패한다. 조용히 넘기면 타입이 스키마보다 느슨해지기 때문이다.
 func checkKeywords(s *obj, path string) error {
+	if _, ok := s.m["$ref"]; ok {
+		// 생성기는 $ref만 따라가서 옆 키워드를 읽지 않는다. 조용히 버리지 않게 순수 annotation·$defs 외에는 실패한다.
+		for _, k := range s.keys {
+			switch p := path + "/" + k; {
+			case k == "$ref" || k == "$defs" || annotations[k]:
+			case refSiblingOK[p]:
+				refSiblingUsed[p] = true
+			default:
+				return fmt.Errorf("%s: $ref 옆 키워드는 지원하지 않음", p)
+			}
+		}
+	}
 	for _, k := range s.keys {
 		v, p := s.m[k], path+"/"+k
 		switch k {
@@ -153,7 +180,7 @@ func checkKeywords(s *obj, path string) error {
 				}
 			}
 		default:
-			if !annotations[k] {
+			if !annotations[k] && !valueChecks[k] {
 				return fmt.Errorf("%s: 지원하지 않는 키워드", p)
 			}
 		}
@@ -246,11 +273,19 @@ func (f *file) resolve(s *obj, ctx string) (tref, error) {
 		case "string":
 			return tref{prim: "string"}, nil
 		case "integer":
-			// 32비트 범위면 int, 넘으면 int64 (watchOS arm64_32의 Swift Int는 32비트라 epoch 밀리초가 넘친다)
-			if m, ok := s.m["maximum"].(json.Number); ok {
-				if n, err := strconv.ParseInt(m.String(), 10, 64); err == nil && n <= 1<<31-1 {
-					return tref{prim: "int"}, nil
+			// 위·아래 모두 32비트 범위면 int, 아니면 int64 (watchOS arm64_32의 Swift Int는 32비트라 epoch 밀리초가 넘친다)
+			bound := func(k string) (int64, bool) {
+				m, ok := s.m[k].(json.Number)
+				if !ok {
+					return 0, false
 				}
+				n, err := strconv.ParseInt(m.String(), 10, 64)
+				return n, err == nil
+			}
+			hi, okHi := bound("maximum")
+			lo, okLo := bound("minimum")
+			if okHi && okLo && hi <= 1<<31-1 && lo >= -1<<31 {
+				return tref{prim: "int"}, nil
 			}
 			return tref{prim: "int64"}, nil
 		case "number":
@@ -431,6 +466,19 @@ func (f *file) unionOf(name string, s *obj) (union, error) {
 		}
 		u.cases = append(u.cases, ucase{value: ty, t: t})
 	}
+	// 디코딩은 갈래를 차례로 시도한다. 1은 number로도 읽히고 정수 → 실수 순이어야 정밀도가 안 깎이므로 boolean·integer를 앞에 둔다.
+	rank := map[string]int{"boolean": 0, "integer": 1}
+	slices.SortStableFunc(u.cases, func(a, b ucase) int {
+		ra, ok := rank[a.value]
+		if !ok {
+			ra = 2
+		}
+		rb, ok := rank[b.value]
+		if !ok {
+			rb = 2
+		}
+		return ra - rb
+	})
 	return u, nil
 }
 

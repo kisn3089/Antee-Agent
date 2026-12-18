@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -11,8 +13,9 @@ import (
 const swiftHeader = `// 읽는 법 (TypeScript에 빗대어):
 // - struct: Codable(JSON 인코딩·디코딩), Sendable(스레드·actor 사이로 넘겨도 안전, Swift 6 엄격 동시성), Equatable(==).
 // - 연관값 enum (case foo(Foo)): TS의 판별 유니언 { type: "foo", ... } | ... 와 같다.
-//   init(from:)을 직접 써서 판별 키를 먼저 읽고 갈래를 고른다. 모르는 값은 .unknown으로 받아 원본을 보존한다
-//   (AG-UI 등 새 버전 이벤트가 와도 디코딩이 실패해 앱이 멈추지 않게).
+//   init(from:)을 직접 써서 판별 키를 먼저 읽고 갈래를 고른다. 모르는 판별 값만 .unknown으로 받아 원본 JSON을 보존한다
+//   (AG-UI 등 새 버전 이벤트가 와도 디코딩이 실패해 앱이 멈추지 않게). 아는 갈래는 타입에 없는 키를 버린다.
+// - 판별 값(type 등 스키마 const)은 let 상수다. init 인자가 아니며, 디코딩 때 값이 다르면 오류다.
 // - 문자열 enum 값(state, role 등)은 String으로 둔다. 모르는 값이 와도 디코딩이 깨지지 않게 하기 위해서다.
 
 `
@@ -132,40 +135,75 @@ func (g *swiftGen) structDecl(def string, s *obj) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var b, params, assigns, enc strings.Builder
-	needEncode := false
+	var b, params, assigns, enc, dec, keys strings.Builder
+	needEncode, needDecode := false, false
 	fmt.Fprintf(&b, "/// %s\npublic struct %s: Codable, Sendable, Equatable {\n", g.source(def), name)
-	for i, fl := range fields {
+	for _, fl := range fields {
 		t := g.typ(fl.t)
-		if !fl.required && !fl.t.nullable {
+		optional := !fl.required && !fl.t.nullable
+		if optional {
 			t += "?"
 		}
 		id := swiftIdent(fl.name)
+		if keys.Len() > 0 {
+			keys.WriteString(", ")
+		}
+		keys.WriteString(id)
+		c, isConst := fl.schema.m["const"]
+		lit := ""
+		switch c := c.(type) {
+		case string:
+			lit = strconv.Quote(c)
+		case json.Number:
+			lit = c.String()
+		}
+		if isConst && fl.required {
+			// 판별 값(type 등)은 상수: init 인자로 받지 않아 다른 값으로 인코딩할 수 없다. 디코딩은 아래 init(from:)이 값을 대조한다.
+			needDecode = true
+			fmt.Fprintf(&b, "    public let %s: %s = %s\n", id, t, lit)
+			fmt.Fprintf(&dec, "        guard try c.decode(%s.self, forKey: .%s) == %s else {\n            throw DecodingError.dataCorruptedError(forKey: .%s, in: c, debugDescription: \"%s: %s 값만 허용\")\n        }\n", t, id, lit, id, fl.name, strings.ReplaceAll(lit, `"`, ""))
+			fmt.Fprintf(&enc, "        try c.encode(%s, forKey: .%s)\n", id, id)
+			continue
+		}
 		fmt.Fprintf(&b, "    public var %s: %s\n", id, t)
-		if i > 0 {
+		if params.Len() > 0 {
 			params.WriteString(", ")
 		}
 		fmt.Fprintf(&params, "%s: %s", id, t)
-		if c, ok := fl.schema.m["const"].(string); ok {
-			fmt.Fprintf(&params, " = %q", c)
-		} else if strings.HasSuffix(t, "?") {
+		if strings.HasSuffix(t, "?") {
 			params.WriteString(" = nil")
 		}
 		fmt.Fprintf(&assigns, "        self.%s = %s\n", id, id)
-		if fl.required && fl.t.nullable {
-			needEncode = true
+		switch {
+		case fl.required && fl.t.nullable:
+			needEncode, needDecode = true, true
 			fmt.Fprintf(&enc, "        try c.encode(%s, forKey: .%s) // required + null 허용: nil이면 키를 빼지 않고 null로 보낸다\n", id, id)
-		} else if strings.HasSuffix(t, "?") {
+			// decode(T?.self)는 null이면 nil, 키가 없으면 keyNotFound를 던진다(decodeIfPresent와 달리 "없음"을 거부).
+			fmt.Fprintf(&dec, "        self.%s = try c.decode(%s.self, forKey: .%s)\n", id, t, id)
+		case strings.HasSuffix(t, "?"):
 			fmt.Fprintf(&enc, "        try c.encodeIfPresent(%s, forKey: .%s)\n", id, id)
-		} else {
+			fmt.Fprintf(&dec, "        self.%s = try c.decodeIfPresent(%s.self, forKey: .%s)\n", id, strings.TrimSuffix(t, "?"), id)
+			if isConst { // 선택 const(예: TOOL_CALL_RESULT.role): 있으면 값이 맞아야 한다
+				needDecode = true
+				fmt.Fprintf(&dec, "        if let v = self.%s, v != %s {\n            throw DecodingError.dataCorruptedError(forKey: .%s, in: c, debugDescription: \"%s: %s 값만 허용\")\n        }\n", id, lit, id, fl.name, strings.ReplaceAll(lit, `"`, ""))
+			}
+		default:
 			fmt.Fprintf(&enc, "        try c.encode(%s, forKey: .%s)\n", id, id)
+			fmt.Fprintf(&dec, "        self.%s = try c.decode(%s.self, forKey: .%s)\n", id, t, id)
 		}
 	}
 	// public struct의 자동 생성 init은 모듈 밖에서 안 보여서 직접 쓴다
 	fmt.Fprintf(&b, "\n    public init(%s) {\n%s    }\n", params.String(), assigns.String())
+	if needDecode || needEncode {
+		// 직접 쓴 init(from:)·encode(to:)가 있으면 컴파일러가 CodingKeys를 만들어 주지 않을 수 있어 직접 적는다.
+		fmt.Fprintf(&b, "\n    private enum CodingKeys: String, CodingKey { case %s }\n", keys.String())
+	}
+	if needDecode {
+		// 자동 생성 Decodable은 상수 대조·키 누락 거부를 못 해서 init(from:)을 직접 쓴다.
+		fmt.Fprintf(&b, "\n    public init(from decoder: any Decoder) throws {\n        let c = try decoder.container(keyedBy: CodingKeys.self)\n%s    }\n", dec.String())
+	}
 	if needEncode {
 		// 자동 생성 Encodable은 nil 옵셔널 키를 빼므로, null을 보내야 하는 필드가 있으면 encode(to:)를 직접 쓴다.
-		// CodingKeys·init(from:)은 컴파일러가 계속 자동 생성한다.
 		fmt.Fprintf(&b, "\n    public func encode(to encoder: any Encoder) throws {\n        var c = encoder.container(keyedBy: CodingKeys.self)\n%s    }\n", enc.String())
 	}
 	b.WriteString("}\n")

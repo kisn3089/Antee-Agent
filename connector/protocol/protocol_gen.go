@@ -225,3 +225,52 @@ type ClarifyRespond struct {
 	ApprovalID string `json:"approvalId"`
 	Answer     string `json:"answer"`
 }
+
+// 상태 프레임 op(§4.7) (proto/schema/status.schema.json).
+const (
+	OpUpsert   = "upsert"
+	OpClear    = "clear"
+	OpSnapshot = "snapshot"
+)
+
+// 상태 값(§4.2) (proto/schema/status.schema.json).
+const (
+	StateIdle    = "idle"
+	StateWorking = "working"
+	StateBlocked = "blocked"
+	StateDone    = "done"
+	StateError   = "error"
+)
+
+// state=blocked의 kind (proto/schema/status.schema.json).
+const (
+	KindPermission = "permission"
+	KindQuestion   = "question"
+	KindAuth       = "auth"
+)
+
+// 상태 레코드 source 값(§4.3) (proto/schema/status.schema.json).
+const (
+	SourceAGUI      = "agui"
+	SourceOsc7501   = "osc7501"
+	SourceHermes    = "hermes"
+	SourceConnector = "connector"
+)
+
+// Antee 확장 메시지(ch=antee) body의 type 값(§6) (proto/schema/antee.schema.json).
+const (
+	MsgHello           = "hello"
+	MsgWelcome         = "welcome"
+	MsgError           = "error"
+	MsgRunStart        = "run.start"
+	MsgRunCancel       = "run.cancel"
+	MsgApprovalRespond = "approval.respond"
+	MsgClarifyRespond  = "clarify.respond"
+)
+
+// approval.respond의 decision 값. always(영구 허용)는 없다: Hermes는 경로가 아니라 규칙 패턴 전체를 영구 허용한다(§6) (proto/schema/antee.schema.json).
+const (
+	DecisionOnce    = "once"
+	DecisionSession = "session"
+	DecisionDeny    = "deny"
+)

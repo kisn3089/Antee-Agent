@@ -4,8 +4,9 @@
 // 읽는 법 (TypeScript에 빗대어):
 // - struct: Codable(JSON 인코딩·디코딩), Sendable(스레드·actor 사이로 넘겨도 안전, Swift 6 엄격 동시성), Equatable(==).
 // - 연관값 enum (case foo(Foo)): TS의 판별 유니언 { type: "foo", ... } | ... 와 같다.
-//   init(from:)을 직접 써서 판별 키를 먼저 읽고 갈래를 고른다. 모르는 값은 .unknown으로 받아 원본을 보존한다
-//   (AG-UI 등 새 버전 이벤트가 와도 디코딩이 실패해 앱이 멈추지 않게).
+//   init(from:)을 직접 써서 판별 키를 먼저 읽고 갈래를 고른다. 모르는 판별 값만 .unknown으로 받아 원본 JSON을 보존한다
+//   (AG-UI 등 새 버전 이벤트가 와도 디코딩이 실패해 앱이 멈추지 않게). 아는 갈래는 타입에 없는 키를 버린다.
+// - 판별 값(type 등 스키마 const)은 let 상수다. init 인자가 아니며, 디코딩 때 값이 다르면 오류다.
 // - 문자열 enum 값(state, role 등)은 String으로 둔다. 모르는 값이 와도 디코딩이 깨지지 않게 하기 위해서다.
 
 public enum AGUI {}
@@ -13,7 +14,7 @@ public enum AGUI {}
 extension AGUI {
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ActivityDeltaEvent
     public struct ActivityDeltaEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "ACTIVITY_DELTA"
         public var messageId: String
         public var activityType: String
         public var patch: [AGUI.JsonPatchOperation]
@@ -22,8 +23,7 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "ACTIVITY_DELTA", messageId: String, activityType: String, patch: [AGUI.JsonPatchOperation], timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(messageId: String, activityType: String, patch: [AGUI.JsonPatchOperation], timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.messageId = messageId
             self.activityType = activityType
             self.patch = patch
@@ -32,30 +32,59 @@ extension AGUI {
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, messageId, activityType, patch, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "ACTIVITY_DELTA" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: ACTIVITY_DELTA 값만 허용")
+            }
+            self.messageId = try c.decode(String.self, forKey: .messageId)
+            self.activityType = try c.decode(String.self, forKey: .activityType)
+            self.patch = try c.decode([AGUI.JsonPatchOperation].self, forKey: .patch)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ActivityMessage
     public struct ActivityMessage: Codable, Sendable, Equatable {
         public var id: String
-        public var role: String
+        public let role: String = "activity"
         public var activityType: String
         public var content: [String: JSONValue]
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(id: String, role: String = "activity", activityType: String, content: [String: JSONValue], metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
+        public init(id: String, activityType: String, content: [String: JSONValue], metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.id = id
-            self.role = role
             self.activityType = activityType
             self.content = content
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case id, role, activityType, content, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.id = try c.decode(String.self, forKey: .id)
+            guard try c.decode(String.self, forKey: .role) == "activity" else {
+                throw DecodingError.dataCorruptedError(forKey: .role, in: c, debugDescription: "role: activity 값만 허용")
+            }
+            self.activityType = try c.decode(String.self, forKey: .activityType)
+            self.content = try c.decode([String: JSONValue].self, forKey: .content)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ActivitySnapshotEvent
     public struct ActivitySnapshotEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "ACTIVITY_SNAPSHOT"
         public var messageId: String
         public var activityType: String
         public var content: [String: JSONValue]
@@ -65,8 +94,7 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "ACTIVITY_SNAPSHOT", messageId: String, activityType: String, content: [String: JSONValue], replace: Bool? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(messageId: String, activityType: String, content: [String: JSONValue], replace: Bool? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.messageId = messageId
             self.activityType = activityType
             self.content = content
@@ -76,24 +104,51 @@ extension AGUI {
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, messageId, activityType, content, replace, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "ACTIVITY_SNAPSHOT" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: ACTIVITY_SNAPSHOT 값만 허용")
+            }
+            self.messageId = try c.decode(String.self, forKey: .messageId)
+            self.activityType = try c.decode(String.self, forKey: .activityType)
+            self.content = try c.decode([String: JSONValue].self, forKey: .content)
+            self.replace = try c.decodeIfPresent(Bool.self, forKey: .replace)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/AddOperation
     public struct AddOperation: Codable, Sendable, Equatable {
-        public var op: String
+        public let op: String = "add"
         public var path: String
         public var value: JSONValue
 
-        public init(op: String = "add", path: String, value: JSONValue) {
-            self.op = op
+        public init(path: String, value: JSONValue) {
             self.path = path
             self.value = value
+        }
+
+        private enum CodingKeys: String, CodingKey { case op, path, value }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .op) == "add" else {
+                throw DecodingError.dataCorruptedError(forKey: .op, in: c, debugDescription: "op: add 값만 허용")
+            }
+            self.path = try c.decode(String.self, forKey: .path)
+            self.value = try c.decode(JSONValue.self, forKey: .value)
         }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/AssistantMessage
     public struct AssistantMessage: Codable, Sendable, Equatable {
-        public var role: String
+        public let role: String = "assistant"
         public var content: String?
         public var toolCalls: [AGUI.ToolCall]?
         public var id: String
@@ -102,8 +157,7 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(role: String = "assistant", content: String? = nil, toolCalls: [AGUI.ToolCall]? = nil, id: String, name: String? = nil, encryptedValue: String? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.role = role
+        public init(content: String? = nil, toolCalls: [AGUI.ToolCall]? = nil, id: String, name: String? = nil, encryptedValue: String? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.content = content
             self.toolCalls = toolCalls
             self.id = id
@@ -112,20 +166,47 @@ extension AGUI {
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case role, content, toolCalls, id, name, encryptedValue, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .role) == "assistant" else {
+                throw DecodingError.dataCorruptedError(forKey: .role, in: c, debugDescription: "role: assistant 값만 허용")
+            }
+            self.content = try c.decodeIfPresent(String.self, forKey: .content)
+            self.toolCalls = try c.decodeIfPresent([AGUI.ToolCall].self, forKey: .toolCalls)
+            self.id = try c.decode(String.self, forKey: .id)
+            self.name = try c.decodeIfPresent(String.self, forKey: .name)
+            self.encryptedValue = try c.decodeIfPresent(String.self, forKey: .encryptedValue)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/AudioPart
     public struct AudioPart: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "audio"
         public var id: String?
         public var source: AGUI.PartSource
         public var metadata: JSONValue?
 
-        public init(type: String = "audio", id: String? = nil, source: AGUI.PartSource, metadata: JSONValue? = nil) {
-            self.type = type
+        public init(id: String? = nil, source: AGUI.PartSource, metadata: JSONValue? = nil) {
             self.id = id
             self.source = source
             self.metadata = metadata
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, id, source, metadata }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "audio" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: audio 값만 허용")
+            }
+            self.id = try c.decodeIfPresent(String.self, forKey: .id)
+            self.source = try c.decode(AGUI.PartSource.self, forKey: .source)
+            self.metadata = try c.decodeIfPresent(JSONValue.self, forKey: .metadata)
         }
     }
 
@@ -178,20 +259,30 @@ extension AGUI {
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/CopyOperation
     public struct CopyOperation: Codable, Sendable, Equatable {
-        public var op: String
+        public let op: String = "copy"
         public var from: String
         public var path: String
 
-        public init(op: String = "copy", from: String, path: String) {
-            self.op = op
+        public init(from: String, path: String) {
             self.from = from
             self.path = path
+        }
+
+        private enum CodingKeys: String, CodingKey { case op, from, path }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .op) == "copy" else {
+                throw DecodingError.dataCorruptedError(forKey: .op, in: c, debugDescription: "op: copy 값만 허용")
+            }
+            self.from = try c.decode(String.self, forKey: .from)
+            self.path = try c.decode(String.self, forKey: .path)
         }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/CustomEvent
     public struct CustomEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "CUSTOM"
         public var name: String
         public var value: JSONValue
         public var timestamp: Int64?
@@ -199,8 +290,7 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "CUSTOM", name: String, value: JSONValue, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(name: String, value: JSONValue, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.name = name
             self.value = value
             self.timestamp = timestamp
@@ -208,24 +298,49 @@ extension AGUI {
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, name, value, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "CUSTOM" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: CUSTOM 값만 허용")
+            }
+            self.name = try c.decode(String.self, forKey: .name)
+            self.value = try c.decode(JSONValue.self, forKey: .value)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/DataSource
     public struct DataSource: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "data"
         public var value: String
         public var mimeType: String
 
-        public init(type: String = "data", value: String, mimeType: String) {
-            self.type = type
+        public init(value: String, mimeType: String) {
             self.value = value
             self.mimeType = mimeType
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, value, mimeType }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "data" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: data 값만 허용")
+            }
+            self.value = try c.decode(String.self, forKey: .value)
+            self.mimeType = try c.decode(String.self, forKey: .mimeType)
         }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/DeveloperMessage
     public struct DeveloperMessage: Codable, Sendable, Equatable {
-        public var role: String
+        public let role: String = "developer"
         public var content: String
         public var id: String
         public var name: String?
@@ -233,8 +348,7 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(role: String = "developer", content: String, id: String, name: String? = nil, encryptedValue: String? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.role = role
+        public init(content: String, id: String, name: String? = nil, encryptedValue: String? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.content = content
             self.id = id
             self.name = name
@@ -242,20 +356,46 @@ extension AGUI {
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case role, content, id, name, encryptedValue, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .role) == "developer" else {
+                throw DecodingError.dataCorruptedError(forKey: .role, in: c, debugDescription: "role: developer 값만 허용")
+            }
+            self.content = try c.decode(String.self, forKey: .content)
+            self.id = try c.decode(String.self, forKey: .id)
+            self.name = try c.decodeIfPresent(String.self, forKey: .name)
+            self.encryptedValue = try c.decodeIfPresent(String.self, forKey: .encryptedValue)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/DocumentPart
     public struct DocumentPart: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "document"
         public var id: String?
         public var source: AGUI.PartSource
         public var metadata: JSONValue?
 
-        public init(type: String = "document", id: String? = nil, source: AGUI.PartSource, metadata: JSONValue? = nil) {
-            self.type = type
+        public init(id: String? = nil, source: AGUI.PartSource, metadata: JSONValue? = nil) {
             self.id = id
             self.source = source
             self.metadata = metadata
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, id, source, metadata }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "document" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: document 값만 허용")
+            }
+            self.id = try c.decodeIfPresent(String.self, forKey: .id)
+            self.source = try c.decode(AGUI.PartSource.self, forKey: .source)
+            self.metadata = try c.decodeIfPresent(JSONValue.self, forKey: .metadata)
         }
     }
 
@@ -375,16 +515,27 @@ extension AGUI {
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/FileSource
     public struct FileSource: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "file"
         public var value: String
         public var provider: String?
         public var mimeType: String?
 
-        public init(type: String = "file", value: String, provider: String? = nil, mimeType: String? = nil) {
-            self.type = type
+        public init(value: String, provider: String? = nil, mimeType: String? = nil) {
             self.value = value
             self.provider = provider
             self.mimeType = mimeType
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, value, provider, mimeType }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "file" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: file 값만 허용")
+            }
+            self.value = try c.decode(String.self, forKey: .value)
+            self.provider = try c.decodeIfPresent(String.self, forKey: .provider)
+            self.mimeType = try c.decodeIfPresent(String.self, forKey: .mimeType)
         }
     }
 
@@ -401,16 +552,27 @@ extension AGUI {
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ImagePart
     public struct ImagePart: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "image"
         public var id: String?
         public var source: AGUI.PartSource
         public var metadata: JSONValue?
 
-        public init(type: String = "image", id: String? = nil, source: AGUI.PartSource, metadata: JSONValue? = nil) {
-            self.type = type
+        public init(id: String? = nil, source: AGUI.PartSource, metadata: JSONValue? = nil) {
             self.id = id
             self.source = source
             self.metadata = metadata
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, id, source, metadata }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "image" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: image 값만 허용")
+            }
+            self.id = try c.decodeIfPresent(String.self, forKey: .id)
+            self.source = try c.decode(AGUI.PartSource.self, forKey: .source)
+            self.metadata = try c.decodeIfPresent(JSONValue.self, forKey: .metadata)
         }
     }
 
@@ -520,31 +682,53 @@ extension AGUI {
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/MessagesSnapshotEvent
     public struct MessagesSnapshotEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "MESSAGES_SNAPSHOT"
         public var messages: [AGUI.Message]
         public var timestamp: Int64?
         public var rawEvent: JSONValue?
         public var metadata: [String: JSONValue]?
 
-        public init(type: String = "MESSAGES_SNAPSHOT", messages: [AGUI.Message], timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil) {
-            self.type = type
+        public init(messages: [AGUI.Message], timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil) {
             self.messages = messages
             self.timestamp = timestamp
             self.rawEvent = rawEvent
             self.metadata = metadata
         }
+
+        private enum CodingKeys: String, CodingKey { case type, messages, timestamp, rawEvent, metadata }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "MESSAGES_SNAPSHOT" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: MESSAGES_SNAPSHOT 값만 허용")
+            }
+            self.messages = try c.decode([AGUI.Message].self, forKey: .messages)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/MoveOperation
     public struct MoveOperation: Codable, Sendable, Equatable {
-        public var op: String
+        public let op: String = "move"
         public var from: String
         public var path: String
 
-        public init(op: String = "move", from: String, path: String) {
-            self.op = op
+        public init(from: String, path: String) {
             self.from = from
             self.path = path
+        }
+
+        private enum CodingKeys: String, CodingKey { case op, from, path }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .op) == "move" else {
+                throw DecodingError.dataCorruptedError(forKey: .op, in: c, debugDescription: "op: move 값만 허용")
+            }
+            self.from = try c.decode(String.self, forKey: .from)
+            self.path = try c.decode(String.self, forKey: .path)
         }
     }
 
@@ -580,7 +764,7 @@ extension AGUI {
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/RawEvent
     public struct RawEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "RAW"
         public var event: JSONValue
         public var source: String?
         public var timestamp: Int64?
@@ -588,8 +772,7 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "RAW", event: JSONValue, source: String? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(event: JSONValue, source: String? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.event = event
             self.source = source
             self.timestamp = timestamp
@@ -597,11 +780,26 @@ extension AGUI {
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, event, source, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "RAW" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: RAW 값만 허용")
+            }
+            self.event = try c.decode(JSONValue.self, forKey: .event)
+            self.source = try c.decodeIfPresent(String.self, forKey: .source)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ReasoningEncryptedValueEvent
     public struct ReasoningEncryptedValueEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "REASONING_ENCRYPTED_VALUE"
         public var subtype: String
         public var entityId: String
         public var encryptedValue: String
@@ -610,8 +808,7 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "REASONING_ENCRYPTED_VALUE", subtype: String, entityId: String, encryptedValue: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(subtype: String, entityId: String, encryptedValue: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.subtype = subtype
             self.entityId = entityId
             self.encryptedValue = encryptedValue
@@ -620,49 +817,91 @@ extension AGUI {
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, subtype, entityId, encryptedValue, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "REASONING_ENCRYPTED_VALUE" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: REASONING_ENCRYPTED_VALUE 값만 허용")
+            }
+            self.subtype = try c.decode(String.self, forKey: .subtype)
+            self.entityId = try c.decode(String.self, forKey: .entityId)
+            self.encryptedValue = try c.decode(String.self, forKey: .encryptedValue)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ReasoningEndEvent
     public struct ReasoningEndEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "REASONING_END"
         public var messageId: String
         public var timestamp: Int64?
         public var rawEvent: JSONValue?
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "REASONING_END", messageId: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(messageId: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.messageId = messageId
             self.timestamp = timestamp
             self.rawEvent = rawEvent
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, messageId, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "REASONING_END" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: REASONING_END 값만 허용")
+            }
+            self.messageId = try c.decode(String.self, forKey: .messageId)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ReasoningMessage
     public struct ReasoningMessage: Codable, Sendable, Equatable {
         public var id: String
-        public var role: String
+        public let role: String = "reasoning"
         public var content: String
         public var encryptedValue: String?
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(id: String, role: String = "reasoning", content: String, encryptedValue: String? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
+        public init(id: String, content: String, encryptedValue: String? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.id = id
-            self.role = role
             self.content = content
             self.encryptedValue = encryptedValue
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case id, role, content, encryptedValue, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.id = try c.decode(String.self, forKey: .id)
+            guard try c.decode(String.self, forKey: .role) == "reasoning" else {
+                throw DecodingError.dataCorruptedError(forKey: .role, in: c, debugDescription: "role: reasoning 값만 허용")
+            }
+            self.content = try c.decode(String.self, forKey: .content)
+            self.encryptedValue = try c.decodeIfPresent(String.self, forKey: .encryptedValue)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ReasoningMessageChunkEvent
     public struct ReasoningMessageChunkEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "REASONING_MESSAGE_CHUNK"
         public var messageId: String?
         public var delta: String?
         public var timestamp: Int64?
@@ -670,8 +909,7 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "REASONING_MESSAGE_CHUNK", messageId: String? = nil, delta: String? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(messageId: String? = nil, delta: String? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.messageId = messageId
             self.delta = delta
             self.timestamp = timestamp
@@ -679,11 +917,26 @@ extension AGUI {
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, messageId, delta, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "REASONING_MESSAGE_CHUNK" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: REASONING_MESSAGE_CHUNK 값만 허용")
+            }
+            self.messageId = try c.decodeIfPresent(String.self, forKey: .messageId)
+            self.delta = try c.decodeIfPresent(String.self, forKey: .delta)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ReasoningMessageContentEvent
     public struct ReasoningMessageContentEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "REASONING_MESSAGE_CONTENT"
         public var messageId: String
         public var delta: String
         public var timestamp: Int64?
@@ -691,8 +944,7 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "REASONING_MESSAGE_CONTENT", messageId: String, delta: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(messageId: String, delta: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.messageId = messageId
             self.delta = delta
             self.timestamp = timestamp
@@ -700,88 +952,163 @@ extension AGUI {
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, messageId, delta, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "REASONING_MESSAGE_CONTENT" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: REASONING_MESSAGE_CONTENT 값만 허용")
+            }
+            self.messageId = try c.decode(String.self, forKey: .messageId)
+            self.delta = try c.decode(String.self, forKey: .delta)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ReasoningMessageEndEvent
     public struct ReasoningMessageEndEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "REASONING_MESSAGE_END"
         public var messageId: String
         public var timestamp: Int64?
         public var rawEvent: JSONValue?
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "REASONING_MESSAGE_END", messageId: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(messageId: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.messageId = messageId
             self.timestamp = timestamp
             self.rawEvent = rawEvent
             self.metadata = metadata
             self.subagentRunId = subagentRunId
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, messageId, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "REASONING_MESSAGE_END" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: REASONING_MESSAGE_END 값만 허용")
+            }
+            self.messageId = try c.decode(String.self, forKey: .messageId)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
         }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ReasoningMessageStartEvent
     public struct ReasoningMessageStartEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "REASONING_MESSAGE_START"
         public var messageId: String
-        public var role: String
+        public let role: String = "reasoning"
         public var timestamp: Int64?
         public var rawEvent: JSONValue?
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "REASONING_MESSAGE_START", messageId: String, role: String = "reasoning", timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(messageId: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.messageId = messageId
-            self.role = role
             self.timestamp = timestamp
             self.rawEvent = rawEvent
             self.metadata = metadata
             self.subagentRunId = subagentRunId
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, messageId, role, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "REASONING_MESSAGE_START" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: REASONING_MESSAGE_START 값만 허용")
+            }
+            self.messageId = try c.decode(String.self, forKey: .messageId)
+            guard try c.decode(String.self, forKey: .role) == "reasoning" else {
+                throw DecodingError.dataCorruptedError(forKey: .role, in: c, debugDescription: "role: reasoning 값만 허용")
+            }
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
         }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ReasoningStartEvent
     public struct ReasoningStartEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "REASONING_START"
         public var messageId: String
         public var timestamp: Int64?
         public var rawEvent: JSONValue?
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "REASONING_START", messageId: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(messageId: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.messageId = messageId
             self.timestamp = timestamp
             self.rawEvent = rawEvent
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, messageId, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "REASONING_START" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: REASONING_START 값만 허용")
+            }
+            self.messageId = try c.decode(String.self, forKey: .messageId)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/RemoveOperation
     public struct RemoveOperation: Codable, Sendable, Equatable {
-        public var op: String
+        public let op: String = "remove"
         public var path: String
 
-        public init(op: String = "remove", path: String) {
-            self.op = op
+        public init(path: String) {
             self.path = path
+        }
+
+        private enum CodingKeys: String, CodingKey { case op, path }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .op) == "remove" else {
+                throw DecodingError.dataCorruptedError(forKey: .op, in: c, debugDescription: "op: remove 값만 허용")
+            }
+            self.path = try c.decode(String.self, forKey: .path)
         }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ReplaceOperation
     public struct ReplaceOperation: Codable, Sendable, Equatable {
-        public var op: String
+        public let op: String = "replace"
         public var path: String
         public var value: JSONValue
 
-        public init(op: String = "replace", path: String, value: JSONValue) {
-            self.op = op
+        public init(path: String, value: JSONValue) {
             self.path = path
             self.value = value
+        }
+
+        private enum CodingKeys: String, CodingKey { case op, path, value }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .op) == "replace" else {
+                throw DecodingError.dataCorruptedError(forKey: .op, in: c, debugDescription: "op: replace 값만 허용")
+            }
+            self.path = try c.decode(String.self, forKey: .path)
+            self.value = try c.decode(JSONValue.self, forKey: .value)
         }
     }
 
@@ -829,7 +1156,7 @@ extension AGUI {
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/RunErrorEvent
     public struct RunErrorEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "RUN_ERROR"
         public var message: String
         public var code: String?
         public var usage: [AGUI.TokenUsage]?
@@ -837,8 +1164,7 @@ extension AGUI {
         public var rawEvent: JSONValue?
         public var metadata: [String: JSONValue]?
 
-        public init(type: String = "RUN_ERROR", message: String, code: String? = nil, usage: [AGUI.TokenUsage]? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil) {
-            self.type = type
+        public init(message: String, code: String? = nil, usage: [AGUI.TokenUsage]? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil) {
             self.message = message
             self.code = code
             self.usage = usage
@@ -846,20 +1172,43 @@ extension AGUI {
             self.rawEvent = rawEvent
             self.metadata = metadata
         }
+
+        private enum CodingKeys: String, CodingKey { case type, message, code, usage, timestamp, rawEvent, metadata }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "RUN_ERROR" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: RUN_ERROR 값만 허용")
+            }
+            self.message = try c.decode(String.self, forKey: .message)
+            self.code = try c.decodeIfPresent(String.self, forKey: .code)
+            self.usage = try c.decodeIfPresent([AGUI.TokenUsage].self, forKey: .usage)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/RunFinishedCancelledOutcome
     public struct RunFinishedCancelledOutcome: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "cancelled"
 
-        public init(type: String = "cancelled") {
-            self.type = type
+        public init() {
+        }
+
+        private enum CodingKeys: String, CodingKey { case type }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "cancelled" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: cancelled 값만 허용")
+            }
         }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/RunFinishedEvent
     public struct RunFinishedEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "RUN_FINISHED"
         public var threadId: String
         public var runId: String
         public var result: JSONValue?
@@ -869,8 +1218,7 @@ extension AGUI {
         public var rawEvent: JSONValue?
         public var metadata: [String: JSONValue]?
 
-        public init(type: String = "RUN_FINISHED", threadId: String, runId: String, result: JSONValue? = nil, outcome: AGUI.RunFinishedOutcome? = nil, usage: [AGUI.TokenUsage]? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil) {
-            self.type = type
+        public init(threadId: String, runId: String, result: JSONValue? = nil, outcome: AGUI.RunFinishedOutcome? = nil, usage: [AGUI.TokenUsage]? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil) {
             self.threadId = threadId
             self.runId = runId
             self.result = result
@@ -880,16 +1228,42 @@ extension AGUI {
             self.rawEvent = rawEvent
             self.metadata = metadata
         }
+
+        private enum CodingKeys: String, CodingKey { case type, threadId, runId, result, outcome, usage, timestamp, rawEvent, metadata }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "RUN_FINISHED" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: RUN_FINISHED 값만 허용")
+            }
+            self.threadId = try c.decode(String.self, forKey: .threadId)
+            self.runId = try c.decode(String.self, forKey: .runId)
+            self.result = try c.decodeIfPresent(JSONValue.self, forKey: .result)
+            self.outcome = try c.decodeIfPresent(AGUI.RunFinishedOutcome.self, forKey: .outcome)
+            self.usage = try c.decodeIfPresent([AGUI.TokenUsage].self, forKey: .usage)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/RunFinishedInterruptOutcome
     public struct RunFinishedInterruptOutcome: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "interrupt"
         public var interrupts: [AGUI.Interrupt]
 
-        public init(type: String = "interrupt", interrupts: [AGUI.Interrupt]) {
-            self.type = type
+        public init(interrupts: [AGUI.Interrupt]) {
             self.interrupts = interrupts
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, interrupts }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "interrupt" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: interrupt 값만 허용")
+            }
+            self.interrupts = try c.decode([AGUI.Interrupt].self, forKey: .interrupts)
         }
     }
 
@@ -925,18 +1299,27 @@ extension AGUI {
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/RunFinishedSuccessOutcome
     public struct RunFinishedSuccessOutcome: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "success"
         public var pendingToolCallIds: [String]?
 
-        public init(type: String = "success", pendingToolCallIds: [String]? = nil) {
-            self.type = type
+        public init(pendingToolCallIds: [String]? = nil) {
             self.pendingToolCallIds = pendingToolCallIds
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, pendingToolCallIds }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "success" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: success 값만 허용")
+            }
+            self.pendingToolCallIds = try c.decodeIfPresent([String].self, forKey: .pendingToolCallIds)
         }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/RunStartedEvent
     public struct RunStartedEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "RUN_STARTED"
         public var threadId: String
         public var runId: String
         public var protocolVersion: String?
@@ -946,8 +1329,7 @@ extension AGUI {
         public var rawEvent: JSONValue?
         public var metadata: [String: JSONValue]?
 
-        public init(type: String = "RUN_STARTED", threadId: String, runId: String, protocolVersion: String? = nil, parentRunId: String? = nil, input: AGUI.RunAgentInput? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil) {
-            self.type = type
+        public init(threadId: String, runId: String, protocolVersion: String? = nil, parentRunId: String? = nil, input: AGUI.RunAgentInput? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil) {
             self.threadId = threadId
             self.runId = runId
             self.protocolVersion = protocolVersion
@@ -957,87 +1339,156 @@ extension AGUI {
             self.rawEvent = rawEvent
             self.metadata = metadata
         }
+
+        private enum CodingKeys: String, CodingKey { case type, threadId, runId, protocolVersion, parentRunId, input, timestamp, rawEvent, metadata }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "RUN_STARTED" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: RUN_STARTED 값만 허용")
+            }
+            self.threadId = try c.decode(String.self, forKey: .threadId)
+            self.runId = try c.decode(String.self, forKey: .runId)
+            self.protocolVersion = try c.decodeIfPresent(String.self, forKey: .protocolVersion)
+            self.parentRunId = try c.decodeIfPresent(String.self, forKey: .parentRunId)
+            self.input = try c.decodeIfPresent(AGUI.RunAgentInput.self, forKey: .input)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/StateDeltaEvent
     public struct StateDeltaEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "STATE_DELTA"
         public var delta: [AGUI.JsonPatchOperation]
         public var timestamp: Int64?
         public var rawEvent: JSONValue?
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "STATE_DELTA", delta: [AGUI.JsonPatchOperation], timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(delta: [AGUI.JsonPatchOperation], timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.delta = delta
             self.timestamp = timestamp
             self.rawEvent = rawEvent
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, delta, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "STATE_DELTA" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: STATE_DELTA 값만 허용")
+            }
+            self.delta = try c.decode([AGUI.JsonPatchOperation].self, forKey: .delta)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/StateSnapshotEvent
     public struct StateSnapshotEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "STATE_SNAPSHOT"
         public var snapshot: JSONValue
         public var timestamp: Int64?
         public var rawEvent: JSONValue?
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "STATE_SNAPSHOT", snapshot: JSONValue, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(snapshot: JSONValue, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.snapshot = snapshot
             self.timestamp = timestamp
             self.rawEvent = rawEvent
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, snapshot, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "STATE_SNAPSHOT" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: STATE_SNAPSHOT 값만 허용")
+            }
+            self.snapshot = try c.decode(JSONValue.self, forKey: .snapshot)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/StepFinishedEvent
     public struct StepFinishedEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "STEP_FINISHED"
         public var stepName: String
         public var timestamp: Int64?
         public var rawEvent: JSONValue?
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "STEP_FINISHED", stepName: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(stepName: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.stepName = stepName
             self.timestamp = timestamp
             self.rawEvent = rawEvent
             self.metadata = metadata
             self.subagentRunId = subagentRunId
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, stepName, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "STEP_FINISHED" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: STEP_FINISHED 값만 허용")
+            }
+            self.stepName = try c.decode(String.self, forKey: .stepName)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
         }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/StepStartedEvent
     public struct StepStartedEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "STEP_STARTED"
         public var stepName: String
         public var timestamp: Int64?
         public var rawEvent: JSONValue?
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "STEP_STARTED", stepName: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(stepName: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.stepName = stepName
             self.timestamp = timestamp
             self.rawEvent = rawEvent
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, stepName, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "STEP_STARTED" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: STEP_STARTED 값만 허용")
+            }
+            self.stepName = try c.decode(String.self, forKey: .stepName)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/SubagentErrorEvent
     public struct SubagentErrorEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "SUBAGENT_ERROR"
         public var subagentRunId: String
         public var message: String
         public var code: String?
@@ -1045,8 +1496,7 @@ extension AGUI {
         public var rawEvent: JSONValue?
         public var metadata: [String: JSONValue]?
 
-        public init(type: String = "SUBAGENT_ERROR", subagentRunId: String, message: String, code: String? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil) {
-            self.type = type
+        public init(subagentRunId: String, message: String, code: String? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil) {
             self.subagentRunId = subagentRunId
             self.message = message
             self.code = code
@@ -1054,11 +1504,26 @@ extension AGUI {
             self.rawEvent = rawEvent
             self.metadata = metadata
         }
+
+        private enum CodingKeys: String, CodingKey { case type, subagentRunId, message, code, timestamp, rawEvent, metadata }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "SUBAGENT_ERROR" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: SUBAGENT_ERROR 값만 허용")
+            }
+            self.subagentRunId = try c.decode(String.self, forKey: .subagentRunId)
+            self.message = try c.decode(String.self, forKey: .message)
+            self.code = try c.decodeIfPresent(String.self, forKey: .code)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/SubagentFinishedEvent
     public struct SubagentFinishedEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "SUBAGENT_FINISHED"
         public var subagentRunId: String
         public var result: JSONValue?
         public var outcome: AGUI.SubagentFinishedOutcome?
@@ -1066,14 +1531,28 @@ extension AGUI {
         public var rawEvent: JSONValue?
         public var metadata: [String: JSONValue]?
 
-        public init(type: String = "SUBAGENT_FINISHED", subagentRunId: String, result: JSONValue? = nil, outcome: AGUI.SubagentFinishedOutcome? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil) {
-            self.type = type
+        public init(subagentRunId: String, result: JSONValue? = nil, outcome: AGUI.SubagentFinishedOutcome? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil) {
             self.subagentRunId = subagentRunId
             self.result = result
             self.outcome = outcome
             self.timestamp = timestamp
             self.rawEvent = rawEvent
             self.metadata = metadata
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, subagentRunId, result, outcome, timestamp, rawEvent, metadata }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "SUBAGENT_FINISHED" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: SUBAGENT_FINISHED 값만 허용")
+            }
+            self.subagentRunId = try c.decode(String.self, forKey: .subagentRunId)
+            self.result = try c.decodeIfPresent(JSONValue.self, forKey: .result)
+            self.outcome = try c.decodeIfPresent(AGUI.SubagentFinishedOutcome.self, forKey: .outcome)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
         }
     }
 
@@ -1106,27 +1585,44 @@ extension AGUI {
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/SubagentFinishedSuccessOutcome
     public struct SubagentFinishedSuccessOutcome: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "success"
 
-        public init(type: String = "success") {
-            self.type = type
+        public init() {
+        }
+
+        private enum CodingKeys: String, CodingKey { case type }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "success" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: success 값만 허용")
+            }
         }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/SubagentFinishedSuspendedOutcome
     public struct SubagentFinishedSuspendedOutcome: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "suspended"
         public var interruptIds: [String]?
 
-        public init(type: String = "suspended", interruptIds: [String]? = nil) {
-            self.type = type
+        public init(interruptIds: [String]? = nil) {
             self.interruptIds = interruptIds
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, interruptIds }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "suspended" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: suspended 값만 허용")
+            }
+            self.interruptIds = try c.decodeIfPresent([String].self, forKey: .interruptIds)
         }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/SubagentStartedEvent
     public struct SubagentStartedEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "SUBAGENT_STARTED"
         public var subagentRunId: String
         public var name: String
         public var description: String?
@@ -1137,8 +1633,7 @@ extension AGUI {
         public var rawEvent: JSONValue?
         public var metadata: [String: JSONValue]?
 
-        public init(type: String = "SUBAGENT_STARTED", subagentRunId: String, name: String, description: String? = nil, parentSubagentRunId: String? = nil, parentToolCallId: String? = nil, parentMessageId: String? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil) {
-            self.type = type
+        public init(subagentRunId: String, name: String, description: String? = nil, parentSubagentRunId: String? = nil, parentToolCallId: String? = nil, parentMessageId: String? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil) {
             self.subagentRunId = subagentRunId
             self.name = name
             self.description = description
@@ -1149,11 +1644,29 @@ extension AGUI {
             self.rawEvent = rawEvent
             self.metadata = metadata
         }
+
+        private enum CodingKeys: String, CodingKey { case type, subagentRunId, name, description, parentSubagentRunId, parentToolCallId, parentMessageId, timestamp, rawEvent, metadata }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "SUBAGENT_STARTED" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: SUBAGENT_STARTED 값만 허용")
+            }
+            self.subagentRunId = try c.decode(String.self, forKey: .subagentRunId)
+            self.name = try c.decode(String.self, forKey: .name)
+            self.description = try c.decodeIfPresent(String.self, forKey: .description)
+            self.parentSubagentRunId = try c.decodeIfPresent(String.self, forKey: .parentSubagentRunId)
+            self.parentToolCallId = try c.decodeIfPresent(String.self, forKey: .parentToolCallId)
+            self.parentMessageId = try c.decodeIfPresent(String.self, forKey: .parentMessageId)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/SystemMessage
     public struct SystemMessage: Codable, Sendable, Equatable {
-        public var role: String
+        public let role: String = "system"
         public var content: String
         public var id: String
         public var name: String?
@@ -1161,8 +1674,7 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(role: String = "system", content: String, id: String, name: String? = nil, encryptedValue: String? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.role = role
+        public init(content: String, id: String, name: String? = nil, encryptedValue: String? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.content = content
             self.id = id
             self.name = name
@@ -1170,24 +1682,49 @@ extension AGUI {
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case role, content, id, name, encryptedValue, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .role) == "system" else {
+                throw DecodingError.dataCorruptedError(forKey: .role, in: c, debugDescription: "role: system 값만 허용")
+            }
+            self.content = try c.decode(String.self, forKey: .content)
+            self.id = try c.decode(String.self, forKey: .id)
+            self.name = try c.decodeIfPresent(String.self, forKey: .name)
+            self.encryptedValue = try c.decodeIfPresent(String.self, forKey: .encryptedValue)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/TestOperation
     public struct TestOperation: Codable, Sendable, Equatable {
-        public var op: String
+        public let op: String = "test"
         public var path: String
         public var value: JSONValue
 
-        public init(op: String = "test", path: String, value: JSONValue) {
-            self.op = op
+        public init(path: String, value: JSONValue) {
             self.path = path
             self.value = value
+        }
+
+        private enum CodingKeys: String, CodingKey { case op, path, value }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .op) == "test" else {
+                throw DecodingError.dataCorruptedError(forKey: .op, in: c, debugDescription: "op: test 값만 허용")
+            }
+            self.path = try c.decode(String.self, forKey: .path)
+            self.value = try c.decode(JSONValue.self, forKey: .value)
         }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/TextMessageChunkEvent
     public struct TextMessageChunkEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "TEXT_MESSAGE_CHUNK"
         public var messageId: String?
         public var role: String?
         public var delta: String?
@@ -1197,8 +1734,7 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "TEXT_MESSAGE_CHUNK", messageId: String? = nil, role: String? = nil, delta: String? = nil, name: String? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(messageId: String? = nil, role: String? = nil, delta: String? = nil, name: String? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.messageId = messageId
             self.role = role
             self.delta = delta
@@ -1208,11 +1744,28 @@ extension AGUI {
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, messageId, role, delta, name, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "TEXT_MESSAGE_CHUNK" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: TEXT_MESSAGE_CHUNK 값만 허용")
+            }
+            self.messageId = try c.decodeIfPresent(String.self, forKey: .messageId)
+            self.role = try c.decodeIfPresent(String.self, forKey: .role)
+            self.delta = try c.decodeIfPresent(String.self, forKey: .delta)
+            self.name = try c.decodeIfPresent(String.self, forKey: .name)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/TextMessageContentEvent
     public struct TextMessageContentEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "TEXT_MESSAGE_CONTENT"
         public var messageId: String
         public var delta: String
         public var timestamp: Int64?
@@ -1220,8 +1773,7 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "TEXT_MESSAGE_CONTENT", messageId: String, delta: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(messageId: String, delta: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.messageId = messageId
             self.delta = delta
             self.timestamp = timestamp
@@ -1229,30 +1781,58 @@ extension AGUI {
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, messageId, delta, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "TEXT_MESSAGE_CONTENT" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: TEXT_MESSAGE_CONTENT 값만 허용")
+            }
+            self.messageId = try c.decode(String.self, forKey: .messageId)
+            self.delta = try c.decode(String.self, forKey: .delta)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/TextMessageEndEvent
     public struct TextMessageEndEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "TEXT_MESSAGE_END"
         public var messageId: String
         public var timestamp: Int64?
         public var rawEvent: JSONValue?
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "TEXT_MESSAGE_END", messageId: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(messageId: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.messageId = messageId
             self.timestamp = timestamp
             self.rawEvent = rawEvent
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, messageId, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "TEXT_MESSAGE_END" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: TEXT_MESSAGE_END 값만 허용")
+            }
+            self.messageId = try c.decode(String.self, forKey: .messageId)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/TextMessageStartEvent
     public struct TextMessageStartEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "TEXT_MESSAGE_START"
         public var messageId: String
         public var role: String?
         public var name: String?
@@ -1261,8 +1841,7 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "TEXT_MESSAGE_START", messageId: String, role: String? = nil, name: String? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(messageId: String, role: String? = nil, name: String? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.messageId = messageId
             self.role = role
             self.name = name
@@ -1271,20 +1850,47 @@ extension AGUI {
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, messageId, role, name, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "TEXT_MESSAGE_START" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: TEXT_MESSAGE_START 값만 허용")
+            }
+            self.messageId = try c.decode(String.self, forKey: .messageId)
+            self.role = try c.decodeIfPresent(String.self, forKey: .role)
+            self.name = try c.decodeIfPresent(String.self, forKey: .name)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/TextPart
     public struct TextPart: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "text"
         public var id: String?
         public var text: String
         public var metadata: JSONValue?
 
-        public init(type: String = "text", id: String? = nil, text: String, metadata: JSONValue? = nil) {
-            self.type = type
+        public init(id: String? = nil, text: String, metadata: JSONValue? = nil) {
             self.id = id
             self.text = text
             self.metadata = metadata
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, id, text, metadata }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "text" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: text 값만 허용")
+            }
+            self.id = try c.decodeIfPresent(String.self, forKey: .id)
+            self.text = try c.decode(String.self, forKey: .text)
+            self.metadata = try c.decodeIfPresent(JSONValue.self, forKey: .metadata)
         }
     }
 
@@ -1329,23 +1935,35 @@ extension AGUI {
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ToolCall
     public struct ToolCall: Codable, Sendable, Equatable {
         public var id: String
-        public var type: String
+        public let type: String = "function"
         public var function: AGUI.FunctionCall
         public var encryptedValue: String?
         public var metadata: [String: JSONValue]?
 
-        public init(id: String, type: String = "function", function: AGUI.FunctionCall, encryptedValue: String? = nil, metadata: [String: JSONValue]? = nil) {
+        public init(id: String, function: AGUI.FunctionCall, encryptedValue: String? = nil, metadata: [String: JSONValue]? = nil) {
             self.id = id
-            self.type = type
             self.function = function
             self.encryptedValue = encryptedValue
             self.metadata = metadata
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, type, function, encryptedValue, metadata }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.id = try c.decode(String.self, forKey: .id)
+            guard try c.decode(String.self, forKey: .type) == "function" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: function 값만 허용")
+            }
+            self.function = try c.decode(AGUI.FunctionCall.self, forKey: .function)
+            self.encryptedValue = try c.decodeIfPresent(String.self, forKey: .encryptedValue)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
         }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ToolCallArgsEvent
     public struct ToolCallArgsEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "TOOL_CALL_ARGS"
         public var toolCallId: String
         public var delta: String
         public var timestamp: Int64?
@@ -1353,8 +1971,7 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "TOOL_CALL_ARGS", toolCallId: String, delta: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(toolCallId: String, delta: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.toolCallId = toolCallId
             self.delta = delta
             self.timestamp = timestamp
@@ -1362,11 +1979,26 @@ extension AGUI {
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, toolCallId, delta, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "TOOL_CALL_ARGS" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: TOOL_CALL_ARGS 값만 허용")
+            }
+            self.toolCallId = try c.decode(String.self, forKey: .toolCallId)
+            self.delta = try c.decode(String.self, forKey: .delta)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ToolCallChunkEvent
     public struct ToolCallChunkEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "TOOL_CALL_CHUNK"
         public var toolCallId: String?
         public var toolCallName: String?
         public var parentMessageId: String?
@@ -1376,8 +2008,7 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "TOOL_CALL_CHUNK", toolCallId: String? = nil, toolCallName: String? = nil, parentMessageId: String? = nil, delta: String? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(toolCallId: String? = nil, toolCallName: String? = nil, parentMessageId: String? = nil, delta: String? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.toolCallId = toolCallId
             self.toolCallName = toolCallName
             self.parentMessageId = parentMessageId
@@ -1387,30 +2018,60 @@ extension AGUI {
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, toolCallId, toolCallName, parentMessageId, delta, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "TOOL_CALL_CHUNK" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: TOOL_CALL_CHUNK 값만 허용")
+            }
+            self.toolCallId = try c.decodeIfPresent(String.self, forKey: .toolCallId)
+            self.toolCallName = try c.decodeIfPresent(String.self, forKey: .toolCallName)
+            self.parentMessageId = try c.decodeIfPresent(String.self, forKey: .parentMessageId)
+            self.delta = try c.decodeIfPresent(String.self, forKey: .delta)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ToolCallEndEvent
     public struct ToolCallEndEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "TOOL_CALL_END"
         public var toolCallId: String
         public var timestamp: Int64?
         public var rawEvent: JSONValue?
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "TOOL_CALL_END", toolCallId: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(toolCallId: String, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.toolCallId = toolCallId
             self.timestamp = timestamp
             self.rawEvent = rawEvent
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, toolCallId, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "TOOL_CALL_END" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: TOOL_CALL_END 값만 허용")
+            }
+            self.toolCallId = try c.decode(String.self, forKey: .toolCallId)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ToolCallResultEvent
     public struct ToolCallResultEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "TOOL_CALL_RESULT"
         public var messageId: String
         public var toolCallId: String
         public var content: AGUI.ToolCallResultEventContent
@@ -1420,8 +2081,7 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "TOOL_CALL_RESULT", messageId: String, toolCallId: String, content: AGUI.ToolCallResultEventContent, role: String? = "tool", timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(messageId: String, toolCallId: String, content: AGUI.ToolCallResultEventContent, role: String? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.messageId = messageId
             self.toolCallId = toolCallId
             self.content = content
@@ -1430,6 +2090,26 @@ extension AGUI {
             self.rawEvent = rawEvent
             self.metadata = metadata
             self.subagentRunId = subagentRunId
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, messageId, toolCallId, content, role, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "TOOL_CALL_RESULT" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: TOOL_CALL_RESULT 값만 허용")
+            }
+            self.messageId = try c.decode(String.self, forKey: .messageId)
+            self.toolCallId = try c.decode(String.self, forKey: .toolCallId)
+            self.content = try c.decode(AGUI.ToolCallResultEventContent.self, forKey: .content)
+            self.role = try c.decodeIfPresent(String.self, forKey: .role)
+            if let v = self.role, v != "tool" {
+                throw DecodingError.dataCorruptedError(forKey: .role, in: c, debugDescription: "role: tool 값만 허용")
+            }
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
         }
     }
 
@@ -1455,7 +2135,7 @@ extension AGUI {
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ToolCallStartEvent
     public struct ToolCallStartEvent: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "TOOL_CALL_START"
         public var toolCallId: String
         public var toolCallName: String
         public var parentMessageId: String?
@@ -1464,8 +2144,7 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(type: String = "TOOL_CALL_START", toolCallId: String, toolCallName: String, parentMessageId: String? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.type = type
+        public init(toolCallId: String, toolCallName: String, parentMessageId: String? = nil, timestamp: Int64? = nil, rawEvent: JSONValue? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.toolCallId = toolCallId
             self.toolCallName = toolCallName
             self.parentMessageId = parentMessageId
@@ -1474,12 +2153,28 @@ extension AGUI {
             self.metadata = metadata
             self.subagentRunId = subagentRunId
         }
+
+        private enum CodingKeys: String, CodingKey { case type, toolCallId, toolCallName, parentMessageId, timestamp, rawEvent, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "TOOL_CALL_START" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: TOOL_CALL_START 값만 허용")
+            }
+            self.toolCallId = try c.decode(String.self, forKey: .toolCallId)
+            self.toolCallName = try c.decode(String.self, forKey: .toolCallName)
+            self.parentMessageId = try c.decodeIfPresent(String.self, forKey: .parentMessageId)
+            self.timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp)
+            self.rawEvent = try c.decodeIfPresent(JSONValue.self, forKey: .rawEvent)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
+        }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/ToolMessage
     public struct ToolMessage: Codable, Sendable, Equatable {
         public var id: String
-        public var role: String
+        public let role: String = "tool"
         public var content: AGUI.ToolMessageContent
         public var toolCallId: String
         public var error: String?
@@ -1487,15 +2182,30 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(id: String, role: String = "tool", content: AGUI.ToolMessageContent, toolCallId: String, error: String? = nil, encryptedValue: String? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
+        public init(id: String, content: AGUI.ToolMessageContent, toolCallId: String, error: String? = nil, encryptedValue: String? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.id = id
-            self.role = role
             self.content = content
             self.toolCallId = toolCallId
             self.error = error
             self.encryptedValue = encryptedValue
             self.metadata = metadata
             self.subagentRunId = subagentRunId
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, role, content, toolCallId, error, encryptedValue, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.id = try c.decode(String.self, forKey: .id)
+            guard try c.decode(String.self, forKey: .role) == "tool" else {
+                throw DecodingError.dataCorruptedError(forKey: .role, in: c, debugDescription: "role: tool 값만 허용")
+            }
+            self.content = try c.decode(AGUI.ToolMessageContent.self, forKey: .content)
+            self.toolCallId = try c.decode(String.self, forKey: .toolCallId)
+            self.error = try c.decodeIfPresent(String.self, forKey: .error)
+            self.encryptedValue = try c.decodeIfPresent(String.self, forKey: .encryptedValue)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
         }
     }
 
@@ -1521,20 +2231,30 @@ extension AGUI {
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/UrlSource
     public struct UrlSource: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "url"
         public var value: String
         public var mimeType: String?
 
-        public init(type: String = "url", value: String, mimeType: String? = nil) {
-            self.type = type
+        public init(value: String, mimeType: String? = nil) {
             self.value = value
             self.mimeType = mimeType
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, value, mimeType }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "url" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: url 값만 허용")
+            }
+            self.value = try c.decode(String.self, forKey: .value)
+            self.mimeType = try c.decodeIfPresent(String.self, forKey: .mimeType)
         }
     }
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/UserMessage
     public struct UserMessage: Codable, Sendable, Equatable {
-        public var role: String
+        public let role: String = "user"
         public var content: AGUI.UserMessageContent
         public var id: String
         public var name: String?
@@ -1542,14 +2262,28 @@ extension AGUI {
         public var metadata: [String: JSONValue]?
         public var subagentRunId: String?
 
-        public init(role: String = "user", content: AGUI.UserMessageContent, id: String, name: String? = nil, encryptedValue: String? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
-            self.role = role
+        public init(content: AGUI.UserMessageContent, id: String, name: String? = nil, encryptedValue: String? = nil, metadata: [String: JSONValue]? = nil, subagentRunId: String? = nil) {
             self.content = content
             self.id = id
             self.name = name
             self.encryptedValue = encryptedValue
             self.metadata = metadata
             self.subagentRunId = subagentRunId
+        }
+
+        private enum CodingKeys: String, CodingKey { case role, content, id, name, encryptedValue, metadata, subagentRunId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .role) == "user" else {
+                throw DecodingError.dataCorruptedError(forKey: .role, in: c, debugDescription: "role: user 값만 허용")
+            }
+            self.content = try c.decode(AGUI.UserMessageContent.self, forKey: .content)
+            self.id = try c.decode(String.self, forKey: .id)
+            self.name = try c.decodeIfPresent(String.self, forKey: .name)
+            self.encryptedValue = try c.decodeIfPresent(String.self, forKey: .encryptedValue)
+            self.metadata = try c.decodeIfPresent([String: JSONValue].self, forKey: .metadata)
+            self.subagentRunId = try c.decodeIfPresent(String.self, forKey: .subagentRunId)
         }
     }
 
@@ -1575,16 +2309,27 @@ extension AGUI {
 
     /// proto/vendor/ag-ui/1.0/schema.json#/$defs/VideoPart
     public struct VideoPart: Codable, Sendable, Equatable {
-        public var type: String
+        public let type: String = "video"
         public var id: String?
         public var source: AGUI.PartSource
         public var metadata: JSONValue?
 
-        public init(type: String = "video", id: String? = nil, source: AGUI.PartSource, metadata: JSONValue? = nil) {
-            self.type = type
+        public init(id: String? = nil, source: AGUI.PartSource, metadata: JSONValue? = nil) {
             self.id = id
             self.source = source
             self.metadata = metadata
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, id, source, metadata }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "video" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: video 값만 허용")
+            }
+            self.id = try c.decodeIfPresent(String.self, forKey: .id)
+            self.source = try c.decode(AGUI.PartSource.self, forKey: .source)
+            self.metadata = try c.decodeIfPresent(JSONValue.self, forKey: .metadata)
         }
     }
 }
