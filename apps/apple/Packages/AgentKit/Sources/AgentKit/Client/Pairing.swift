@@ -42,7 +42,7 @@ public struct PairingLink: Sendable, Equatable, CustomStringConvertible, CustomR
     }
 
     /// `<이름>.ts.net`이고 DNS 이름 글자만(영문 소문자·숫자·`-`·`.`). 포트·경로·사용자 정보·IPv6 괄호를 끼워 다른 곳으로 보내지 못하게 한다.
-    private static func isHostName(_ s: String) -> Bool {
+    static func isHostName(_ s: String) -> Bool {
         s.hasSuffix(".ts.net") && s.utf8.count <= 253 && !s.hasPrefix(".") && !s.hasPrefix("-") && !s.contains("..")
             && s.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" || $0 == "." }
     }
