@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -34,6 +35,21 @@ func TestPeerFrom(t *testing.T) {
 	}
 }
 
+func TestIsLocal(t *testing.T) {
+	own := []netip.Addr{netip.MustParseAddr("100.64.0.9")}
+	for addr, want := range map[string]bool{
+		"100.64.0.9:443":        true,  // 커넥터 tsnet 주소
+		"127.0.0.1:5000":        true,  // 이 맥 인터페이스(lo0)
+		"[::ffff:127.0.0.1]:80": true,  // IPv4-mapped
+		"100.64.0.7:5000":       false, // 다른 tailnet 기기
+		"garbage":               true,  // 모르면 거절 쪽
+	} {
+		if got := isLocal(addr, own); got != want {
+			t.Errorf("isLocal(%s) = %v", addr, got)
+		}
+	}
+}
+
 func TestOwner(t *testing.T) {
 	users := map[tailcfg.UserID]tailcfg.UserProfile{7: {LoginName: "me@github"}}
 	tags := views.SliceOf([]string{"tag:antee"})
@@ -61,14 +77,18 @@ func TestPairCommand(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	sock := sockPath(dir)
+	os.MkdirAll(filepath.Dir(sock), 0o755)
 	os.WriteFile(sock, nil, 0o600) // 지난 실행이 남긴 파일
-	ln, err := listenPairing(sock)
+	ln, err := listenPairing(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
 	if st, _ := os.Stat(sock); st.Mode().Perm() != 0o600 {
 		t.Errorf("소켓 권한 %v", st.Mode())
+	}
+	if st, _ := os.Stat(filepath.Dir(sock)); st.Mode().Perm() != 0o700 {
+		t.Errorf("소켓 폴더 권한 %v(이미 있던 0755도 0700으로)", st.Mode())
 	}
 	go servePairing(ln, func() string { return pairURL("antee.tail1234.ts.net", "tok") })
 

@@ -15,10 +15,11 @@ import (
 	"rsc.io/qr"
 )
 
-// sockFile은 설정 폴더 안의 페어링 소켓이다. 같은 macOS 계정만 연결할 수 있다(0600).
-const sockFile = "connector.sock"
+// 페어링 소켓은 설정 폴더의 run/(0700) 안에 둔다. 소켓을 만든 직후 chmod 전 잠깐 umask 권한이어도 폴더가 다른 사용자를 막는다.
+// 같은 macOS 계정(에이전트 포함)은 연결할 수 있다: 그래서 페어링 요청은 커넥터가 도는 맥 자신에서 오면 거절한다(auth.Peer.Local).
+const sockDir, sockFile = "run", "connector.sock"
 
-func sockPath(home string) string { return filepath.Join(home, sockFile) }
+func sockPath(home string) string { return filepath.Join(home, sockDir, sockFile) }
 
 // pairURL은 페어링 QR 내용이다. 커넥터 MagicDNS 이름과 1회용 토큰뿐이다(Hermes 키·장기 비밀은 넣지 않음, ADR-017).
 func pairURL(host, token string) string {
@@ -26,7 +27,15 @@ func pairURL(host, token string) string {
 }
 
 // listenPairing은 페어링 소켓을 연다. 남은 소켓 파일은 지운다: 커넥터가 둘 뜨는 일은 inbox 잠금이 먼저 막는다.
-func listenPairing(path string) (net.Listener, error) {
+func listenPairing(home string) (net.Listener, error) {
+	dir := filepath.Join(home, sockDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil { // 이미 있던 폴더도
+		return nil, err
+	}
+	path := sockPath(home)
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}

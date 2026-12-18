@@ -96,11 +96,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if ctx.Err() != nil {
 		return nil // 준비 중에 종료 신호
 	}
+	// runCtx는 이 실행의 수명이다. 어느 길로 돌아가든 Wait들 전에 취소되도록 cancelRun을 Wait보다 늦게 defer한다(defer는 거꾸로 돈다).
+	runCtx, cancelRun := context.WithCancel(ctx)
 	// 도구 점검은 이벤트 처리 경로 밖, 백그라운드에서 한다. 종료할 때는 ctx 취소로 요청을 끊고 끝나길 기다린다.
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	defer cancelRun()
 	for id, c := range clients {
-		wg.Go(func() { checkPhrases(ctx, log.With("agent", id), c, table) })
+		wg.Go(func() { checkPhrases(runCtx, log.With("agent", id), c, table) })
 	}
 
 	inbox, err := server.OpenInbox(filepath.Join(home, "inbox.jsonl")) // 잠금: 커넥터가 둘 뜨지 않게 가장 먼저
@@ -108,7 +111,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	defer inbox.Close()
-	ts, lc, st, err := joinTailnet(ctx, home, cfg.Node.Hostname, os.Stderr)
+	ts, lc, st, err := joinTailnet(runCtx, home, cfg.Node.Hostname, os.Stderr)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil // 로그인을 기다리다 종료
@@ -117,7 +120,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	defer ts.Close()
 	host := st.CertDomains[0]
-	gate, err := auth.Open(filepath.Join(home, "devices.json"), append(owner(st), cfg.Auth.AllowUsers...), resolver(lc), time.Now)
+	users := append(owner(st), cfg.Auth.AllowUsers...)
+	if len(users) == 0 {
+		log.Warn("허용 사용자가 없어 아무 기기도 페어링할 수 없음: 태그 노드면 auth.allow_users를 적을 것")
+	}
+	gate, err := auth.Open(filepath.Join(home, "devices.json"), users, resolver(lc, st.TailscaleIPs), time.Now)
 	if err != nil {
 		return err
 	}
@@ -129,9 +136,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		drivers[a.ID] = hermes.NewDriver(a.ID, clients[a.ID], table, time.Now)
 		agents = append(agents, protocol.Agent{ID: a.ID, Kind: a.Kind})
 	}
-	// 어느 길로 돌아가든 Pump·도구 점검이 끝나도록 Wait 전에 실행 ctx를 취소한다(defer는 거꾸로 돈다).
-	ctx, cancelRun := context.WithCancel(ctx)
-	mgr := session.New(ctx, hub.Publish, drivers, log)
+	mgr := session.New(runCtx, hub.Publish, drivers, log)
 	defer mgr.Wait()
 	defer cancelRun()
 	files, err := os.OpenRoot(sharedFolder)
@@ -149,11 +154,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	ln, err := ts.ListenTLS("tcp", ":443") // 인증서는 tsnet이 MagicDNS 이름으로 받는다
+	// 인증서는 tsnet이 MagicDNS 이름으로 받는다. ListenTLS는 안에서 Up(Background)을 다시 부르지만 이미 올라와 있어 바로 돌아온다.
+	ln, err := ts.ListenTLS("tcp", ":443")
 	if err != nil {
 		return err
 	}
-	sock, err := listenPairing(sockPath(home))
+	sock, err := listenPairing(home)
 	if err != nil {
 		ln.Close()
 		return err
@@ -166,14 +172,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 		// 요청 ctx가 커넥터 수명을 따르게 한다: 종료 신호에 열린 SSE가 끝나 Shutdown이 막히지 않는다.
-		BaseContext: func(net.Listener) context.Context { return ctx },
+		BaseContext: func(net.Listener) context.Context { return runCtx },
 	}
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(ln) }()
 	log.Info("커넥터 시작", "url", "https://"+host, "agents", len(agents))
 
 	select {
-	case <-ctx.Done():
+	case <-runCtx.Done():
 	case err := <-served:
 		return err // 리스너가 죽음. defer들이 ctx 취소 → 정리
 	}
@@ -181,7 +187,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 	defer cancel()
 	// 순서: HTTP를 먼저 멈춰 새 프레임이 처리기(새 Pump)를 띄우지 않게 한 뒤 defer로 mgr.Wait → 소켓·노드·inbox 닫기.
 	if err := hs.Shutdown(sctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Warn("HTTP 종료가 늦음", "err", err)
+		log.Warn("HTTP 종료가 늦어 연결을 끊음", "err", err)
+		hs.Close() // 남은 처리기가 곧 닫을 inbox·노드를 쓰지 않게
 	}
 	return nil
 }

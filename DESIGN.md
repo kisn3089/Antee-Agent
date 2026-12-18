@@ -139,7 +139,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - 상대 경로는 설정 폴더 기준(`~`는 펼치지 않고 거절). API 키 파일은 그룹·다른 사용자 권한이 있으면 시작 실패(0600, ADR-017).
 - 시작 순서: 설정 → 문구 표(`summary.Load`, 설정 폴더의 `tool-phrases.json`) → 키 파일 → 클라이언트. 하나라도 틀리면 아무것도 띄우지 않고 실패. 그 뒤 에이전트마다 백그라운드로 도구 목록을 받아 문구 표와 대조한다(PROTOCOL.md §3.3 "도구 진행 문구"). Hermes가 꺼져 있어도 시작은 막지 않는다. 이어서 수신함(`inbox.jsonl`, 잠금으로 커넥터가 둘 뜨는 것을 막음) → tsnet 노드(처음이면 로그인 URL을 링크·QR로 터미널에 띄우고 기다림) → 기기 목록(`devices.json`) → 세션·전송 → HTTPS `:443` + 페어링 소켓(`connector.sock`). 종료는 HTTP를 먼저 멈춘 뒤 실행 펌프·노드를 닫는다.
 - 허용 사용자: 커넥터 노드를 로그인한 tailnet 사용자는 늘 허용, 그 밖은 `auth.allow_users`(로그인 이름). 태그 노드는 사람이 아니라 거절한다(2026-12-18 결정).
-- 폴더 나눔: 설정·상태·비밀(`connector.json`, `tool-phrases.json`, `secrets/`, `tsnet/`, `devices.json`, `inbox.jsonl`, `connector.sock`, `connector.db`, `backup/`)은 `~/.antee`(0700 권장: 노드 키·소켓이 있다), 큰 데이터(아바타 외형, 에이전트 Chrome 프로필)는 `~/Library/Application Support/antee`.
+- 폴더 나눔: 설정·상태·비밀(`connector.json`, `tool-phrases.json`, `secrets/`, `tsnet/`, `devices.json`, `inbox.jsonl`, `run/connector.sock`, `connector.db`, `backup/`)은 `~/.antee`(0700 권장: 노드 키·소켓이 있다), 큰 데이터(아바타 외형, 에이전트 Chrome 프로필)는 `~/Library/Application Support/antee`.
 
 ```json
 {

@@ -69,6 +69,10 @@ func newServer(c Config, beat time.Duration) (http.Handler, error) {
 		return nil, errors.New("server: Identify·Hub·Inbox·Log 필요")
 	}
 	c.Welcome.Type = protocol.MsgWelcome
+	c.Hosts = slices.Clone(c.Hosts)
+	for i, h := range c.Hosts {
+		c.Hosts[i] = strings.TrimSuffix(strings.ToLower(h), ".") // 요청 Host와 같은 모양으로
+	}
 	if c.Welcome.Agents == nil {
 		c.Welcome.Agents = []protocol.Agent{} // nil은 JSON null이 되어 스키마를 어긴다
 	}

@@ -20,7 +20,9 @@ var peers = map[string]Peer{
 	"laptop":  {NodeID: "n-laptop", User: "me@github", Name: "mac"},
 	"friend":  {NodeID: "n-friend", User: "friend@github", Name: "other"},
 	"tagged":  {NodeID: "n-tag", User: "tagged-devices", Name: "server", Tagged: true},
-	"shared":  {NodeID: "n-phone", User: "friend@github", Name: "iphone"}, // 같은 노드가 다른 사용자 것이 됨
+	"shared":  {NodeID: "n-phone", User: "friend@github", Name: "iphone"},           // 같은 노드가 다른 사용자 것이 됨
+	"mini":    {NodeID: "n-mini", User: "me@github", Name: "mac-mini", Local: true}, // 커넥터가 도는 맥(에이전트가 닿음)
+	"spoofed": {NodeID: "n-phone", User: "me@github", Name: "iphone", Local: true},  // devices.json에 있는 id라도
 	"unknown": {},
 }
 
@@ -75,6 +77,7 @@ func TestPairAndIdentify(t *testing.T) {
 		{"phone", `{"token":"x","name":"evil"}`, 400}, // 기기 이름은 본문에서 받지 않음
 		{"friend", `{"token":"` + tok + `"}`, 403},    // 허용 사용자 아님 → 토큰은 그대로
 		{"tagged", `{"token":"` + tok + `"}`, 403},
+		{"mini", `{"token":"` + tok + `"}`, 403}, // 같은 맥의 에이전트가 소켓에서 받은 토큰
 		{"down", `{"token":"` + tok + `"}`, 503},
 		{"phone", `{"token":"` + tok + `"}`, 204},
 		{"laptop", `{"token":"` + tok + `"}`, 403}, // 1회용
@@ -86,7 +89,8 @@ func TestPairAndIdentify(t *testing.T) {
 	if id, err := identify(g, "phone"); err != nil || id != "n-phone" {
 		t.Errorf("페어링 뒤 = %q, %v", id, err)
 	}
-	for from, want := range map[string]error{"laptop": server.ErrForbidden, "shared": server.ErrForbidden, "tagged": server.ErrForbidden, "unknown": server.ErrForbidden} {
+	for from, want := range map[string]error{"laptop": server.ErrForbidden, "shared": server.ErrForbidden, "tagged": server.ErrForbidden, "unknown": server.ErrForbidden,
+		"spoofed": server.ErrForbidden} {
 		if _, err := identify(g, from); !errors.Is(err, want) {
 			t.Errorf("%s = %v", from, err)
 		}

@@ -3,6 +3,7 @@
 //
 // 규칙:
 //   - 허용 사용자: 커넥터 노드를 로그인한 tailnet 사용자(owner) + 설정 auth.allow_users. 태그 노드는 사람이 아니라 거절.
+//   - 커넥터가 도는 맥 자신에서 온 요청(Peer.Local)은 늘 거절: 같은 계정의 에이전트가 스스로 페어링하지 못하게.
 //   - 요청은 허용 사용자 **그리고** 페어링한 노드일 때만 받는다. 노드 주인이 바뀌면(다른 사용자) 거절.
 //   - 페어링: 10분·1회용 토큰 + 허용 사용자. 앱 본문 값(기기 이름 등)은 믿지 않고 WhoIs 값만 기록한다.
 package auth
@@ -34,6 +35,9 @@ type Peer struct {
 	User   string // 로그인 이름(예: alice@github). 태그 노드면 의미 없음
 	Name   string // 노드 이름(표시용)
 	Tagged bool
+	// Local은 커넥터가 도는 맥 자신에서 온 요청이다. 에이전트가 같은 맥·같은 계정이라 페어링 소켓·devices.json에
+	// 닿으므로, 이 맥의 노드는 페어링도 접속도 받지 않는다(스스로 기기가 되어 승인하는 길을 막음).
+	Local bool
 }
 
 // Resolver는 원격 주소의 tailnet 신원을 찾는다. 실패는 일시 장애로 본다(→ 503).
@@ -91,7 +95,9 @@ func Open(path string, users []string, resolve Resolver, now func() time.Time) (
 	return g, nil
 }
 
-func (g *Gate) allowed(p Peer) bool { return !p.Tagged && p.NodeID != "" && g.users[p.User] }
+func (g *Gate) allowed(p Peer) bool {
+	return !p.Local && !p.Tagged && p.NodeID != "" && g.users[p.User]
+}
 
 // Identify는 server.Config.Identify다. 기기 id는 StableNodeID.
 func (g *Gate) Identify(r *http.Request) (string, error) {
