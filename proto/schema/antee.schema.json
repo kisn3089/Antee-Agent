@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antee.local/proto/schema/antee.schema.json",
+  "title": "Antee 확장 메시지 (ch=antee의 body)",
+  "description": "AG-UI·상태 레코드로 표현할 수 없는 메시지 (PROTOCOL.md §6). type으로 구분한다. 구현된 메시지만 정의하고 나머지는 구현할 때 추가한다.",
+  "oneOf": [
+    { "$ref": "#/$defs/Hello" },
+    { "$ref": "#/$defs/Welcome" },
+    { "$ref": "#/$defs/Error" }
+  ],
+  "$defs": {
+    "Hello": {
+      "type": "object",
+      "description": "앱→커넥터. 응답은 welcome. 기기 식별은 전송 계층 신원(WhoIs)으로 하고 deviceId로 인가하지 않는다",
+      "properties": {
+        "type": { "const": "hello" },
+        "appVersion": { "type": "string", "minLength": 1 },
+        "deviceId": { "type": "string", "minLength": 1, "description": "앱이 만든 기기 id (참고용)" },
+        "agui": { "type": "string", "description": "지원하는 AG-UI 버전" },
+        "status": { "type": "string", "description": "지원하는 상태 의미 체계 버전" }
+      },
+      "required": ["type", "appVersion", "deviceId"],
+      "additionalProperties": false
+    },
+    "Welcome": {
+      "type": "object",
+      "description": "커넥터→앱. hello의 응답이자, 이어받을 수 없는 스트림의 첫 이벤트. 서버 시각은 봉투 ts",
+      "properties": {
+        "type": { "const": "welcome" },
+        "connectorVersion": { "type": "string", "minLength": 1 },
+        "agui": { "type": "string", "minLength": 1 },
+        "status": { "type": "string", "minLength": 1 },
+        "agents": { "type": "array", "items": { "$ref": "#/$defs/Agent" } }
+      },
+      "required": ["type", "connectorVersion", "agui", "status", "agents"],
+      "additionalProperties": false
+    },
+    "Agent": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "description": "봉투 agentId와 같은 값" },
+        "kind": { "type": "string", "minLength": 1, "description": "어댑터 종류 (예: hermes)" }
+      },
+      "required": ["id", "kind"],
+      "additionalProperties": false
+    },
+    "Error": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "error" },
+        "code": { "type": "string", "minLength": 1 },
+        "message": { "type": "string" },
+        "requestId": { "type": "string", "description": "원인이 된 앱 프레임의 봉투 id. 봉투를 읽지 못했으면 없음" }
+      },
+      "required": ["type", "code", "message"],
+      "additionalProperties": false
+    }
+  }
+}

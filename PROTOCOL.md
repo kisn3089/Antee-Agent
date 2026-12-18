@@ -33,9 +33,15 @@ Claude Agent SDK ───┤▶ (AG-UI 네이티브)        │                
 ## 2. 전송과 봉투
 
 - 전송: tailnet 위 **HTTP, 내려받기는 SSE, 올려보내기는 POST** (DESIGN.md ADR-016). AG-UI HTTP+SSE 바인딩, Hermes Runs API와 같은 모양이다. 매 요청마다 커넥터가 `WhoIs`로 상대를 확인한다.
-  - **커넥터→앱** `GET /v1/stream` (SSE): SSE 이벤트 하나 = 봉투 하나(`data:` 한 줄 JSON). SSE `id:`는 커넥터가 기기별로 단조 증가시키는 `seq`. 재연결 시 앱이 `Last-Event-ID`를 보내면 그 뒤부터 다시 보낸다. 커넥터 보관 범위(링 버퍼) 밖이면 `welcome` + 스냅샷(상태 레코드 `snapshot`, 열린 surface, `MESSAGES_SNAPSHOT`)부터 다시 보낸다. 15초마다 SSE 주석(`:`)으로 연결을 유지한다.
+  - **커넥터→앱** `GET /v1/stream` (SSE): SSE 이벤트 하나 = 봉투 하나(`data:` 한 줄 JSON). SSE `id:`는 단조 증가하는 `seq`(모든 기기가 같은 이벤트를 받으므로 순번·링 버퍼 하나를 함께 쓴다. 커넥터 시작 시각의 마이크로초부터 세어 재시작 전 순번과 겹치지 않는다). 재연결 시 앱이 `Last-Event-ID`를 보내면 그 뒤부터 다시 보낸다. 커넥터 보관 범위(링 버퍼) 밖이면 `welcome` + 스냅샷(상태 레코드 `snapshot`, 열린 surface, `MESSAGES_SNAPSHOT`)부터 다시 보낸다. 처음 연결할 때도 같다. 스냅샷은 마지막 이벤트에만 `id:`를 붙여, 받다가 끊기면 처음부터 다시 받는다. 15초마다 SSE 주석(`:`)으로 연결을 유지한다. 현재 구현된 스냅샷은 상태 레코드뿐이다(`MESSAGES_SNAPSHOT`은 세션 저장과 함께, 열린 surface는 §6A 구현 때).
   - **앱→커넥터** `POST /v1/frames`: 본문은 봉투 하나. **2xx는 커넥터가 영속 저장했다는 뜻**이고 앱은 이때 오프라인 큐에서 지운다. 같은 `id`를 다시 보내면 처음 결과를 그대로 돌려준다(멱등). 요청-응답이 자연스러운 메시지(`hello`→`welcome`, `file.list`, `error`)는 응답 본문에 봉투로 돌려준다.
-  - **파일 바이트** `GET /v1/files/{경로}`: `Range` 지원. 허용 폴더·경로 검증은 커넥터(§6 `file.read`와 같은 규칙).
+    - 응답 코드: `200`(본문에 응답 봉투) · `204`(저장함) / `4xx`(`error` 봉투. 다시 보내도 결과가 같으므로 앱은 재시도하지 않고 사용자에게 알린다: `400 invalid_frame`, `403 forbidden`, `413 too_large`(1 MiB 초과), `422 unsupported`) / `5xx`·연결 실패(저장 못 함. 앱이 큐에 두고 다시 보낸다).
+    - 멱등 키는 (전송 계층이 확인한 기기, 봉투 `id`)다. `hello`는 상태를 바꾸지 않아 저장하지 않고 매번 답한다.
+    - 저장한 뒤 처리를 끝내기 전에 커넥터가 죽으면 다음 시작 때 다시 처리한다. 그래서 처리기는 같은 프레임으로 두 번 불려도 되게 만든다.
+    - 신원 확인 자체가 일시 실패하면 `403`이 아니라 `503 identify_failed`다(앱이 다시 보낸다).
+    - 다른 출처의 웹페이지가 보낸 요청(`Origin`이 다름)은 거절한다. tailnet 신원은 기기 단위라 그 기기의 브라우저도 같은 신원을 갖기 때문이다.
+    - **포트를 열 때(tsnet 작업) 함께 할 일:** ① `Host`가 커넥터의 MagicDNS 이름·tailnet IP일 때만 받는다(DNS 리바인딩은 `Origin` 검사로 못 막음) ② `http.Server.BaseContext`에 종료용 ctx를 넣는다(열린 SSE가 `Shutdown`을 막지 않게).
+  - **파일 바이트** `GET /v1/files/{경로}`: `Range` 지원. 허용 폴더·경로 검증은 커넥터(§6 `file.read`와 같은 규칙). 경로는 공유 작업 폴더 기준 상대 경로다(허용 폴더를 여러 개 받게 되면 주소 형식을 다시 정한다). 폴더 밖·일반 파일 아님·없음은 모두 `404`, 크기 제한(`files.max_file_bytes`) 초과는 `413`. 구현: `connector/server`.
 - 모든 프레임은 공통 봉투를 가진다.
 
 ```json
@@ -57,7 +63,7 @@ Claude Agent SDK ───┤▶ (AG-UI 네이티브)        │                
 | `body` | `ch=agui`면 AG-UI 이벤트, `ch=a2ui`면 A2UI v1.0 메시지를 **수정 없이** 그대로. 나머지는 각 채널 스키마 |
 | `id` | 앱→커넥터 프레임은 멱등 처리 키 |
 
-스키마 단일 원천(ADR-006): `proto/schema/`에 Antee 봉투·확장 스키마를 두고, AG-UI 1.0이 배포하는 JSON Schema를 `proto/vendor/ag-ui/`에 고정 버전으로 포함해 Go·Swift 타입을 함께 생성한다. 현재: `proto/schema/envelope.schema.json`·`status.schema.json`, `proto/vendor/ag-ui/1.0/schema.json`(출처·커밋은 같은 폴더 README). Go 타입(`connector/protocol`)은 아직 손으로 쓰고 테스트로 스키마와 필드 이름을 대조하며, 어댑터 계약 테스트(`agenttest`)가 내보내는 모든 봉투를 스키마 전체와 재귀 대조한다(표준 라이브러리로 쓴 JSON Schema 2020-12 부분 검사기: `$ref`·`allOf`·`oneOf`·`anyOf`·`not`·`type`·`const`·`enum`·`required`·`properties`·`additionalProperties`·`unevaluatedProperties:false`·`items`·`minItems`/`maxItems`·`minLength`/`maxLength`·`minimum`/`maximum`·`pattern`. `format`·`contentEncoding`은 주석으로만 보고 검사하지 않는다. 구현하지 않은 키워드가 스키마에 나오면 테스트가 실패한다). 생성은 Swift 쪽과 함께 도입.
+스키마 단일 원천(ADR-006): `proto/schema/`에 Antee 봉투·확장 스키마를 두고, AG-UI 1.0이 배포하는 JSON Schema를 `proto/vendor/ag-ui/`에 고정 버전으로 포함해 Go·Swift 타입을 함께 생성한다. 현재: `proto/schema/envelope.schema.json`·`status.schema.json`·`antee.schema.json`(구현된 확장 메시지: `hello`·`welcome`·`error`), `proto/vendor/ag-ui/1.0/schema.json`(출처·커밋은 같은 폴더 README). Go 타입(`connector/protocol`)은 아직 손으로 쓰고 테스트로 스키마와 필드 이름을 대조하며, 어댑터 계약 테스트(`agenttest`)가 내보내는 모든 봉투를 스키마 전체와 재귀 대조한다(표준 라이브러리로 쓴 JSON Schema 2020-12 부분 검사기: `$ref`·`allOf`·`oneOf`·`anyOf`·`not`·`type`·`const`·`enum`·`required`·`properties`·`additionalProperties`·`unevaluatedProperties:false`·`items`·`minItems`/`maxItems`·`minLength`/`maxLength`·`minimum`/`maximum`·`pattern`. `format`·`contentEncoding`은 주석으로만 보고 검사하지 않는다. 구현하지 않은 키워드가 스키마에 나오면 테스트가 실패한다). 생성은 Swift 쪽과 함께 도입.
 
 ## 3. AG-UI 채널 (`ch: "agui"`)
 
@@ -376,7 +382,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 | 방향 | type | 설명 |
 |---|---|---|
 | 앱→커넥터 | `hello` | 앱 버전, 기기 id, 지원 기능(지원 AG-UI 버전, 상태 프로토콜 버전, A2UI 버전과 `a2uiRendererCapabilities.supportedCatalogIds`) |
-| 커넥터→앱 | `welcome` | 커넥터 버전, 에이전트 목록, 서버 시각, 지원 기능 |
+| 커넥터→앱 | `welcome` | 커넥터 버전, 에이전트 목록, 지원 버전(`agui`·`status`). 서버 시각은 봉투 `ts` |
 | 앱→커넥터 | `device.register` | APNs 토큰 + 기기 공개키 |
 | 앱→커넥터 | `run.start` | 사용자 메시지로 실행 시작 (AG-UI RunAgentInput 형식을 body에 포함) |
 | 앱→커넥터 | `run.resume` | interrupt 응답(승인·수정·거절)으로 재개 |

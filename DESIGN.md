@@ -128,7 +128,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - 파일 목록/읽기 (허용 폴더만).
 - 승인 요청 생성·대기·타임아웃 처리.
 - 푸시 발송: 등록된 기기 토큰·공개키로 알림 payload 암호화 후 게이트웨이 호출.
-- 상태 보관: SQLite (세션, 메시지, 루틴, 이벤트, 기기 등록).
+- 상태 보관: SQLite (세션, 메시지, 루틴, 이벤트, 기기 등록). 앱이 보낸 프레임의 수신함은 지금 줄 단위 JSON 파일(`server.FileInbox`, 한 줄마다 fsync)이다. Go 표준 라이브러리에 SQLite 드라이버가 없어 의존성을 들이지 않았고, `server.Inbox` 계약 뒤에 두어 SQLite를 들일 때 바꾼다.
 
 하지 않는 것: 에이전트 자체의 추론·도구 실행 (그건 Hermes 등의 몫).
 
@@ -646,7 +646,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
   - 운영: Antee 환경에서 `browser_vault`는 **끈 채로 둔다.** `antee setup`이 켜진 것을 발견하면 경고한다(ADR-017).
 
 ### ADR-016 앱↔커넥터 전송은 SSE + POST (WebSocket 아님)
-- 결정: 커넥터→앱은 `GET /v1/stream` SSE(`id:` = 기기별 `seq`, `Last-Event-ID`로 재개), 앱→커넥터는 봉투 하나당 `POST /v1/frames`(2xx = 영속 저장, `id`로 멱등), 파일 바이트는 `GET /v1/files/…`(Range). 상세: `docs/PROTOCOL.md` §2.
+- 결정: 커넥터→앱은 `GET /v1/stream` SSE(`id:` = 단조 증가 `seq`, `Last-Event-ID`로 재개), 앱→커넥터는 봉투 하나당 `POST /v1/frames`(2xx = 영속 저장, `id`로 멱등), 파일 바이트는 `GET /v1/files/…`(Range). 상세: `docs/PROTOCOL.md` §2.
 - 근거:
   - **유실 금지 규칙과 맞는다.** 오프라인 큐는 "보냈다"가 아니라 "커넥터가 받았다"를 알아야 지울 수 있다. POST는 2xx가 곧 확인이라 별도 ack 프레임·재전송 타이머가 필요 없다. WebSocket이면 같은 ack 체계를 직접 만들어야 한다.
   - **재개가 표준에 있다.** SSE `Last-Event-ID`가 끊긴 지점부터 다시 받기를 정의한다. WebSocket이면 seq·재개 핸드셰이크를 Antee가 정의해야 한다. 어느 쪽이든 커넥터의 링 버퍼는 필요하다.

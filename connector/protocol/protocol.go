@@ -17,6 +17,7 @@ const Version = 1
 const (
 	ChAGUI   = "agui"
 	ChStatus = "status"
+	ChAntee  = "antee"
 )
 
 // Envelope는 모든 프레임의 공통 봉투다 (proto/schema/envelope.schema.json).
@@ -180,8 +181,12 @@ type ToolSummary struct {
 	Summary    string `json:"summary"`
 }
 
-// 상태 프레임 op(§4.7). 지금은 upsert만 보낸다.
-const OpUpsert = "upsert"
+// 상태 프레임 op(§4.7).
+const (
+	OpUpsert   = "upsert"
+	OpClear    = "clear"
+	OpSnapshot = "snapshot"
+)
 
 // 상태 값(§4.2)과 blocked의 kind.
 const (
@@ -202,7 +207,7 @@ const SourceHermes = "hermes"
 type StatusBody struct {
 	Op      string         `json:"op"`
 	Record  *StatusRecord  `json:"record,omitempty"`
-	Records []StatusRecord `json:"records,omitempty"`
+	Records []StatusRecord `json:"records,omitzero"` // omitzero: nil만 빼고 빈 목록은 []로 보낸다(snapshot의 "레코드 없음")
 }
 
 // StatusRecord는 OSC 7501 의미 체계의 상태 레코드다(§4.3). 갱신은 전체 교체라 매번 모든 키를 채운다.
@@ -220,4 +225,44 @@ type StatusRecord struct {
 	UpdatedAt  string  `json:"updatedAt,omitempty"`
 	SeenAt     *string `json:"seenAt,omitempty"`
 	ApprovalID string  `json:"approvalId,omitempty"`
+}
+
+// Antee 확장 메시지(ch=antee) body의 type 값 (§6, proto/schema/antee.schema.json).
+const (
+	MsgHello   = "hello"
+	MsgWelcome = "welcome"
+	MsgError   = "error"
+)
+
+// StatusVersion은 welcome에 싣는 상태 의미 체계 버전이다(§8).
+const StatusVersion = "osc7501-0.4"
+
+// Hello는 앱이 연결할 때 보내는 첫 메시지다.
+type Hello struct {
+	Type       string `json:"type"`
+	AppVersion string `json:"appVersion"`
+	DeviceID   string `json:"deviceId"`
+	AGUI       string `json:"agui,omitempty"`
+	Status     string `json:"status,omitempty"`
+}
+
+// Welcome은 hello의 응답이자 이어받을 수 없는 스트림의 첫 이벤트다. 서버 시각은 봉투 ts다.
+type Welcome struct {
+	Type             string  `json:"type"`
+	ConnectorVersion string  `json:"connectorVersion"`
+	AGUI             string  `json:"agui"`
+	Status           string  `json:"status"`
+	Agents           []Agent `json:"agents"`
+}
+
+type Agent struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+}
+
+type Error struct {
+	Type      string `json:"type"`
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	RequestID string `json:"requestId,omitempty"`
 }

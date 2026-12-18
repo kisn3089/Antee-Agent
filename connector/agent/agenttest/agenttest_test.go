@@ -91,7 +91,7 @@ func TestValidatorCoversSchemaKeywords(t *testing.T) {
 			}
 		}
 	}
-	for _, rel := range []string{"schema/envelope.schema.json", "schema/status.schema.json", "vendor/ag-ui/1.0/schema.json"} {
+	for _, rel := range []string{"schema/envelope.schema.json", "schema/status.schema.json", "schema/antee.schema.json", "vendor/ag-ui/1.0/schema.json"} {
 		root, err := load(rel)
 		if err != nil {
 			t.Fatal(err)
