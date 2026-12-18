@@ -274,6 +274,25 @@ type Error struct {
 	RequestID string `json:"requestId,omitempty"`
 }
 
+// approval.respond의 decision 값. always(영구 허용)는 없다: Hermes는 경로가 아니라 규칙 패턴 전체를 영구 허용한다(§6).
+const (
+	DecisionOnce    = "once"
+	DecisionSession = "session"
+	DecisionDeny    = "deny"
+)
+
+// 커넥터가 앱에 보내는 error 코드(§6 "세션 경계").
+const (
+	CodeInvalidBody    = "invalid_body"
+	CodeUnknownAgent   = "unknown_agent"
+	CodeUnknownRun     = "unknown_run"
+	CodeUnknownPrompt  = "unknown_prompt" // 이미 답했거나 시간 초과된 요청 포함
+	CodeBadDecision    = "bad_decision"
+	CodeAgentFailed    = "agent_failed"
+	CodeApprovalHidden = "approval_hidden" // 앱에 보여 줄 수 없는 승인이라 커넥터가 거절함
+	CodeClarifyHidden  = "clarify_hidden"  // 앱에 보여 줄 수 없는 질문이라 커넥터가 건너뜀
+)
+
 // RunStart는 사용자 메시지로 실행을 시작한다. runId는 에이전트가 정하고 RUN_STARTED로 알린다.
 type RunStart struct {
 	Type     string `json:"type"`

@@ -108,6 +108,7 @@ func (r *Run[In]) envelope(ch, ts string, body any) protocol.Envelope {
 // Driver는 에이전트 하나(설정의 agents[] 항목)를 세션 관리자가 다루는 제네릭이 아닌 경계다.
 // Run[In]은 원본 타입(In)마다 다른 타입이라 한 지도에 담을 수 없으므로, 어댑터마다 이 계약으로 감싼다.
 // 구현: hermes.Driver. 실패는 앱에 error로 알릴 수 있게 에러로 돌려준다.
+// shortcut: 계약 테스트는 hermes/driver_test.go에만 있다, 두 번째 Driver를 붙일 때 agenttest의 공용 스위트로 옮긴다.
 type Driver interface {
 	// Start는 실행을 접수하고 runId를 돌려준다. 이벤트는 Pump로 받는다.
 	Start(ctx context.Context, threadID, input string) (runID string, err error)
@@ -123,6 +124,6 @@ type Driver interface {
 var (
 	// ErrUnknownPrompt는 이 에이전트가 기다리는 승인·되묻기가 아닌 approvalId다(이미 답했거나 시간 초과 포함).
 	ErrUnknownPrompt = errors.New("agent: 기다리는 요청이 아님")
-	// ErrBadDecision은 그 승인 요청이 받지 않는 decision이다(always는 항상, session은 제시되지 않았을 때).
+	// ErrBadDecision은 그 승인 요청에 제시되지 않은 decision이다(deny는 늘 받음).
 	ErrBadDecision = errors.New("agent: 받을 수 없는 승인 선택")
 )

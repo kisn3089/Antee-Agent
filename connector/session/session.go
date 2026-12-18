@@ -26,16 +26,6 @@ const callTimeout = 30 * time.Second
 // keepFinished는 에이전트마다 남겨 둘 끝난 실행 레코드 수다. 넘으면 오래된 것부터 지운다(레코드 상한 256, §4.3).
 const keepFinished = 16
 
-// 앱에 보내는 error 코드.
-const (
-	CodeInvalidBody   = "invalid_body"
-	CodeUnknownAgent  = "unknown_agent"
-	CodeUnknownRun    = "unknown_run"
-	CodeUnknownPrompt = "unknown_prompt" // 이미 답했거나 시간 초과된 요청 포함
-	CodeBadDecision   = "bad_decision"
-	CodeAgentFailed   = "agent_failed"
-)
-
 type Manager struct {
 	ctx     context.Context
 	publish func(...protocol.Envelope) error
@@ -64,7 +54,11 @@ func (m *Manager) Handlers() map[string]server.Handler {
 	}
 }
 
-// Wait는 진행 중인 Pump가 모두 돌아올 때까지 기다린다(ctx 취소 뒤 부른다).
+// Wait는 진행 중인 Pump가 모두 돌아올 때까지 기다린다. ctx를 취소하고 HTTP 서버를 먼저 멈춘 뒤 부른다
+// (처리기가 Wait와 겹쳐 새 Pump를 띄우면 WaitGroup 오용이다).
+//
+// shortcut: 진행 중인 실행·기다리는 승인은 메모리에만 있다. 재시작하면 Hermes 실행은 계속 돌지만 다시 붙지 않아
+// 보이지 않고, 그 승인 응답은 unknown_prompt가 된다. 진행 중인 runId를 Inbox처럼 디스크에 두고 시작할 때 Pump를 다시 붙일 때 해결.
 func (m *Manager) Wait() { m.wg.Wait() }
 
 // start는 실행 접수까지만 기다리고 이벤트는 고루틴에서 받는다. 접수 전에 커넥터가 죽으면 프레임이 다시 오고(server 재전달),
@@ -72,12 +66,12 @@ func (m *Manager) Wait() { m.wg.Wait() }
 func (m *Manager) start(_ string, f protocol.Envelope) {
 	var b protocol.RunStart
 	if err := decode(f.Body, &b); err != nil || b.AgentID == "" || b.Input == "" {
-		m.fail(f, CodeInvalidBody, "run.start에는 agentId와 input이 필요합니다", err)
+		m.fail(f, protocol.CodeInvalidBody, "run.start에는 agentId와 input이 필요합니다", err)
 		return
 	}
 	d, ok := m.drivers[b.AgentID]
 	if !ok {
-		m.fail(f, CodeUnknownAgent, "모르는 agentId: "+b.AgentID, nil)
+		m.fail(f, protocol.CodeUnknownAgent, "모르는 agentId: "+b.AgentID, nil)
 		return
 	}
 	thread := b.ThreadID
@@ -88,7 +82,7 @@ func (m *Manager) start(_ string, f protocol.Envelope) {
 	defer cancel()
 	runID, err := d.Start(ctx, thread, b.Input)
 	if err != nil {
-		m.fail(f, CodeAgentFailed, "실행을 시작하지 못했습니다", err)
+		m.fail(f, protocol.CodeAgentFailed, "실행을 시작하지 못했습니다", err)
 		return
 	}
 	m.mu.Lock()
@@ -103,27 +97,33 @@ func (m *Manager) start(_ string, f protocol.Envelope) {
 func (m *Manager) cancel(_ string, f protocol.Envelope) {
 	var b protocol.RunCancel
 	if err := decode(f.Body, &b); err != nil || b.RunID == "" {
-		m.fail(f, CodeInvalidBody, "run.cancel에는 runId가 필요합니다", err)
+		m.fail(f, protocol.CodeInvalidBody, "run.cancel에는 runId가 필요합니다", err)
 		return
 	}
 	m.mu.Lock()
 	agentID, ok := m.runs[b.RunID]
 	m.mu.Unlock()
 	if !ok {
-		m.fail(f, CodeUnknownRun, "진행 중인 실행이 아닙니다: "+b.RunID, nil)
+		m.fail(f, protocol.CodeUnknownRun, "진행 중인 실행이 아닙니다: "+b.RunID, nil)
 		return
 	}
 	ctx, cancel := context.WithTimeout(m.ctx, callTimeout)
 	defer cancel()
 	if err := m.drivers[agentID].Cancel(ctx, b.RunID); err != nil {
-		m.fail(f, CodeAgentFailed, "실행을 중단하지 못했습니다", err)
+		m.fail(f, protocol.CodeAgentFailed, "실행을 중단하지 못했습니다", err)
 	}
 }
 
 func (m *Manager) approve(_ string, f protocol.Envelope) {
 	var b protocol.ApprovalRespond
 	if err := decode(f.Body, &b); err != nil || b.ApprovalID == "" || b.Decision == "" {
-		m.fail(f, CodeInvalidBody, "approval.respond에는 approvalId와 decision이 필요합니다", err)
+		m.fail(f, protocol.CodeInvalidBody, "approval.respond에는 approvalId와 decision이 필요합니다", err)
+		return
+	}
+	switch b.Decision {
+	case protocol.DecisionOnce, protocol.DecisionSession, protocol.DecisionDeny:
+	default: // always 등은 어떤 에이전트든 여기서 막는다(§6). Driver는 그 요청에 제시된 선택인지만 본다
+		m.fail(f, protocol.CodeBadDecision, "고를 수 없는 선택입니다: "+b.Decision, nil)
 		return
 	}
 	m.respond(f, b.ApprovalID, func(ctx context.Context, d agent.Driver) error { return d.Approve(ctx, b.ApprovalID, b.Decision) })
@@ -132,7 +132,7 @@ func (m *Manager) approve(_ string, f protocol.Envelope) {
 func (m *Manager) clarify(_ string, f protocol.Envelope) {
 	var b protocol.ClarifyRespond
 	if err := decode(f.Body, &b); err != nil || b.ApprovalID == "" {
-		m.fail(f, CodeInvalidBody, "clarify.respond에는 approvalId와 answer가 필요합니다", err)
+		m.fail(f, protocol.CodeInvalidBody, "clarify.respond에는 approvalId와 answer가 필요합니다", err)
 		return
 	}
 	m.respond(f, b.ApprovalID, func(ctx context.Context, d agent.Driver) error { return d.Clarify(ctx, b.ApprovalID, b.Answer) })
@@ -150,13 +150,13 @@ func (m *Manager) respond(f protocol.Envelope, id string, call func(context.Cont
 		case errors.Is(err, agent.ErrUnknownPrompt):
 			continue
 		case errors.Is(err, agent.ErrBadDecision):
-			m.fail(f, CodeBadDecision, "이 요청에 고를 수 없는 선택입니다", err)
+			m.fail(f, protocol.CodeBadDecision, "이 요청에 고를 수 없는 선택입니다", err)
 		default:
-			m.fail(f, CodeAgentFailed, "응답을 전달하지 못했습니다", err)
+			m.fail(f, protocol.CodeAgentFailed, "응답을 전달하지 못했습니다", err)
 		}
 		return
 	}
-	m.fail(f, CodeUnknownPrompt, "기다리는 요청이 아닙니다(이미 답했거나 시간 초과): "+id, nil)
+	m.fail(f, protocol.CodeUnknownPrompt, "기다리는 요청이 아닙니다(이미 답했거나 시간 초과): "+id, nil)
 }
 
 func (m *Manager) emit(envs ...protocol.Envelope) {

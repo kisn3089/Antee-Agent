@@ -1,6 +1,7 @@
 package hermes_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -19,6 +20,11 @@ import (
 // pump은 Driver.Pump를 고루틴으로 돌리고, 봉투를 하나씩 받는 채널과 끝남 채널을 돌려준다.
 func pump(t *testing.T, srv *hermestest.Server, scenario string) (*hermes.Driver, <-chan protocol.Envelope, <-chan struct{}) {
 	t.Helper()
+	return pumpCtx(t, ctx(t), srv)
+}
+
+func pumpCtx(t *testing.T, pctx context.Context, srv *hermestest.Server) (*hermes.Driver, <-chan protocol.Envelope, <-chan struct{}) {
+	t.Helper()
 	c, err := hermes.NewClient(srv.URL, hermestest.Key, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +37,7 @@ func pump(t *testing.T, srv *hermestest.Server, scenario string) (*hermes.Driver
 	out, done := make(chan protocol.Envelope, 1024), make(chan struct{})
 	go func() {
 		defer close(done)
-		d.Pump(ctx(t), "s", runID, func(envs ...protocol.Envelope) {
+		d.Pump(pctx, "s", runID, func(envs ...protocol.Envelope) {
 			for _, e := range envs {
 				out <- e
 			}
@@ -81,8 +87,7 @@ func TestDriverApproval(t *testing.T) {
 		id, decision string
 		want         error
 	}{
-		{rec.ApprovalID, "always", agent.ErrBadDecision}, // 규칙 패턴 전체 영구 허용은 받지 않음
-		{rec.ApprovalID, "maybe", agent.ErrBadDecision},
+		{rec.ApprovalID, "maybe", agent.ErrBadDecision}, // always 거절은 session의 공통 규칙(session_test)
 		{"nope", "once", agent.ErrUnknownPrompt},
 	} {
 		if err := d.Approve(ctx(t), c.id, c.decision); !errors.Is(err, c.want) {
@@ -146,40 +151,97 @@ func TestDriverCancel(t *testing.T) {
 	wait(t, done)
 }
 
-// 1 MiB를 넘는 승인 요청은 앱에 띄우지 않으므로 300초 기다리지 않고 바로 deny하고 error로 알린다.
-func TestDriverHiddenApprovalDenied(t *testing.T) {
-	const sc = "run-approval-deny"
+// fixture는 캡처 시나리오를 임시 폴더에 복사하며 edit로 고친다(없는 파일은 건너뜀).
+func fixture(t *testing.T, sc string, edit func(name, body string) string) string {
+	t.Helper()
 	dir := t.TempDir()
 	for _, f := range []string{".create.json", ".status.json", ".events.sse"} {
 		b, err := os.ReadFile(filepath.Join("testdata", sc+f))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if f == ".events.sse" {
-			big := `"command": "rm -rf /tmp/` + strings.Repeat("a", protocol.MaxBlockingRaw) + `"`
-			b = []byte(strings.Replace(string(b), `"command": "rm -rf /Users/Shared/antee-workspace/scratch/fixture-trash-deny"`, big, 1))
-		}
-		if err := os.WriteFile(filepath.Join(dir, sc+f), b, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, sc+f), []byte(edit(f, string(b))), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
+	return dir
+}
+
+// 변환기가 앱에 띄우지 않는 요청(1 MiB 초과, 명령 없음)은 300초 기다리지 않고 바로 거절·건너뛰고 error로 알린다.
+func TestDriverHiddenPrompts(t *testing.T) {
+	const deny = `"command": "rm -rf /Users/Shared/antee-workspace/scratch/fixture-trash-deny"`
+	question := `"question": "\uba54\ubaa8`
+	for _, c := range []struct {
+		name, sc, old, new, code, field, want string
+	}{
+		{"1 MiB 넘는 승인", "run-approval-deny", deny, `"command": "rm -rf /tmp/` + strings.Repeat("a", protocol.MaxBlockingRaw) + `"`, protocol.CodeApprovalHidden, "choice", "deny"},
+		{"명령 없는 승인", "run-approval-deny", deny, `"command": ""`, protocol.CodeApprovalHidden, "choice", "deny"},
+		{"1 MiB 넘는 질문", "run-clarify-tool", question, `"question": "` + strings.Repeat("a", protocol.MaxBlockingRaw) + `\uba54\ubaa8`, protocol.CodeClarifyHidden, "answer", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := fixture(t, c.sc, func(name, b string) string {
+				if name == ".events.sse" {
+					if !strings.Contains(b, c.old) {
+						t.Fatalf("캡처에 %q 없음", c.old)
+					}
+					b = strings.Replace(b, c.old, c.new, 1)
+				}
+				return b
+			})
+			srv := hermestest.NewServer(t, dir, c.sc)
+			_, out, done := pump(t, srv, c.sc)
+			var notice protocol.Error
+			var blocked bool
+			for e := range collect(out, done) {
+				var b protocol.StatusBody
+				if e.Ch == protocol.ChStatus && json.Unmarshal(e.Body, &b) == nil && b.Record.State == protocol.StateBlocked {
+					blocked = true
+				}
+				if e.Ch == protocol.ChAntee {
+					json.Unmarshal(e.Body, &notice)
+				}
+			}
+			var sent map[string]any
+			json.Unmarshal(<-srv.Requests, &sent)
+			if blocked || notice.Code != c.code || sent[c.field] != c.want {
+				t.Errorf("blocked=%v notice=%+v sent=%v", blocked, notice, sent)
+			}
+		})
+	}
+}
+
+// 스트림이 종료 이벤트 없이 끊기고 실행 상태도 실패가 아니면 "에이전트 응답 없음"으로 닫는다.
+func TestDriverStreamCut(t *testing.T) {
+	const sc = "run-basic"
+	dir := fixture(t, sc, func(name, b string) string {
+		switch name {
+		case ".events.sse":
+			return b[:strings.Index(b, "id: 2\n")]
+		case ".status.json":
+			return strings.Replace(b, `"status": "completed"`, `"status": "running"`, 1)
+		}
+		return b
+	})
 	srv := hermestest.NewServer(t, dir, sc)
 	_, out, done := pump(t, srv, sc)
-	var notice protocol.Error
-	var blocked bool
+	if rec := next(t, out, state(protocol.StateError)); rec.Msg != hermes.MsgUnavailable {
+		t.Errorf("msg %q", rec.Msg)
+	}
+	wait(t, done)
+}
+
+// 커넥터 종료(ctx 취소)로 끊긴 실행은 error로 닫지 않는다: Hermes에서는 계속 돌고 있다.
+func TestDriverShutdownLeavesRunOpen(t *testing.T) {
+	srv := hermestest.NewServer(t, "testdata", "run-approval-once")
+	pctx, cancel := context.WithCancel(ctx(t))
+	_, out, done := pumpCtx(t, pctx, srv)
+	next(t, out, state(protocol.StateBlocked))
+	cancel()
 	for e := range collect(out, done) {
 		var b protocol.StatusBody
-		if e.Ch == protocol.ChStatus && json.Unmarshal(e.Body, &b) == nil && b.Record.State == protocol.StateBlocked {
-			blocked = true
+		if e.Ch == protocol.ChStatus && json.Unmarshal(e.Body, &b) == nil && b.Record.State == protocol.StateError {
+			t.Errorf("종료 때 error로 닫음: %+v", b.Record)
 		}
-		if e.Ch == protocol.ChAntee {
-			json.Unmarshal(e.Body, &notice)
-		}
-	}
-	var sent map[string]any
-	json.Unmarshal(<-srv.Requests, &sent)
-	if blocked || notice.Code != "approval_hidden" || sent["choice"] != "deny" {
-		t.Errorf("blocked=%v notice=%+v sent=%v", blocked, notice, sent)
 	}
 }
 

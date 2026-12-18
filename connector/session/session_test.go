@@ -101,7 +101,7 @@ func TestRunStartAndApprove(t *testing.T) {
 	id := b.Record.ApprovalID
 
 	m.send(frame("f2", protocol.ApprovalRespond{Type: protocol.MsgApprovalRespond, ApprovalID: id, Decision: "always"}))
-	if c := code(t, next(t, out, errorFor("f2"))); c != CodeBadDecision {
+	if c := code(t, next(t, out, errorFor("f2"))); c != protocol.CodeBadDecision {
 		t.Errorf("always → %s", c)
 	}
 	m.send(frame("f3", protocol.ApprovalRespond{Type: protocol.MsgApprovalRespond, ApprovalID: id, Decision: "once"}))
@@ -128,12 +128,12 @@ func TestFrameErrors(t *testing.T) {
 		body any
 		want string
 	}{
-		{map[string]any{"type": "run.start", "agentId": "mini", "input": "x", "extra": 1}, CodeInvalidBody},
-		{protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini"}, CodeInvalidBody},
-		{protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "other", Input: "x"}, CodeUnknownAgent},
-		{protocol.RunCancel{Type: protocol.MsgRunCancel, RunID: "r"}, CodeUnknownRun},
-		{protocol.ApprovalRespond{Type: protocol.MsgApprovalRespond, ApprovalID: "p", Decision: "once"}, CodeUnknownPrompt},
-		{protocol.ClarifyRespond{Type: protocol.MsgClarifyRespond, ApprovalID: "p"}, CodeUnknownPrompt},
+		{map[string]any{"type": "run.start", "agentId": "mini", "input": "x", "extra": 1}, protocol.CodeInvalidBody},
+		{protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini"}, protocol.CodeInvalidBody},
+		{protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "other", Input: "x"}, protocol.CodeUnknownAgent},
+		{protocol.RunCancel{Type: protocol.MsgRunCancel, RunID: "r"}, protocol.CodeUnknownRun},
+		{protocol.ApprovalRespond{Type: protocol.MsgApprovalRespond, ApprovalID: "p", Decision: "once"}, protocol.CodeUnknownPrompt},
+		{protocol.ClarifyRespond{Type: protocol.MsgClarifyRespond, ApprovalID: "p"}, protocol.CodeUnknownPrompt},
 	} {
 		b, _ := json.Marshal(c.body)
 		m.send(frame(string(b), c.body))

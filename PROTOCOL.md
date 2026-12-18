@@ -274,7 +274,7 @@ OSC 7501의 키를 그대로 쓰고, Antee에 필요한 필드만 덧붙인다.
   - AG-UI `STEP_STARTED` → 자식 레코드 `step/<stepName>` (설정으로 표시 여부 선택)
   - 터미널 에이전트의 OSC 7501 자식 레코드 → 그대로
 - UI: 아바타는 **루트 레코드**를 표현하고, 상세 화면에서 자식 트리를 펼쳐 보여준다. 자식 중 하나라도 `blocked`이면 루트에 배지를 단다.
-- **실행별 레코드(구현: `agent.Run`, `server.Hub`, `status.Summarize`):** 에이전트 실행은 자식 레코드 `run/<runId>`에 쓴다. 루트는 커넥터가 그 에이전트의 실행 레코드들로 만든 요약이다: 가장 급한 상태(`blocked` > `error` > `working` > `done` > `idle`), 같으면 최근 갱신. 그래서 실행 둘이 동시에 돌아도 A의 `blocked`가 B의 `done`에 가려지지 않는다(2026-12-18 결정). 실행 레코드가 바뀔 때마다 Hub가 루트를 다시 계산해 바로 뒤 순번으로 보내고, 실행이 하나도 남지 않으면 루트는 `idle`이다.
+- **실행별 레코드(구현: `agent.Run`, `server.Hub`, `status.Summarize`):** 에이전트 실행은 자식 레코드 `run/<runId>`에 쓴다. 루트는 커넥터가 그 에이전트의 실행 레코드들로 만든 요약이다: 가장 급한 상태(`blocked` > `error` > `working` > `done` > `idle`), 같으면 최근 갱신. 그래서 실행 둘이 동시에 돌아도 A의 `blocked`가 B의 `done`에 가려지지 않는다(2026-12-18 결정). 실행 레코드가 바뀔 때마다 Hub가 루트를 다시 계산해 바로 뒤 순번으로 보내고, 실행이 하나도 남지 않으면 루트는 `idle`이다. `run/`으로 시작하는 id는 커넥터가 쓰는 자리다: 터미널 에이전트(OSC 7501)의 자식 레코드를 붙일 때 이 접두사와 겹치지 않게 한다.
 - 끝난 실행 레코드는 에이전트마다 최근 16개만 남기고 오래된 것부터 `clear`한다(`session.keepFinished`). `status.seen`은 아직 없다.
 
 ### 4.5 입력별 정규화 규칙
@@ -410,11 +410,11 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 
 - 목적: 앱 프레임으로 에이전트 실행을 시작·중단하고 사람 응답을 넘긴다. 대상: 커넥터(에이전트 계정)와 tailnet의 앱. 제약: 응답에 필요한 에이전트 내부 값(`execution_generation`)은 앱에 노출하지 않는다, 앱이 보낸 값은 커넥터가 다시 검증한다. 성공 기준: 가짜 Hermes(캡처 재생)로 시작→승인·되묻기→완료·중단·실패 흐름이 테스트로 돈다. 범위 밖: 포트 열기·기기 인증(tsnet), `status.seen`, `run.resume`, 경로 단위 영구 허용 정책.
 - 처리 실패는 HTTP 응답이 아니라(204 = 저장됨) 원 프레임 봉투 id를 `requestId`로 단 `error`로 모든 기기에 보낸다. 코드: `invalid_body`, `unknown_agent`, `unknown_run`, `unknown_prompt`(이미 답했거나 시간 초과 포함), `bad_decision`, `agent_failed`.
-- **승인 선택지:** 커넥터는 에이전트가 그 요청에 제시한 선택지만 받는다(Hermes는 요청마다 다르다: 위험 터미널 명령은 4개, 보호 파일 쓰기는 once·deny만, 메모리 저장·smart 거절은 always 없음 — Hermes `approval_transport.py`). 단, **`always`는 항상 거절한다.** Hermes의 always는 경로가 아니라 규칙 패턴 전체(예: 모든 `rm -r`)를 `config.yaml` `command_allowlist`에 영구 허용하기 때문이다. 영구 허용이 필요하면 경로 단위의 Antee 정책으로 따로 설계한다(2026-12-18 결정).
+- **승인 선택지:** 커넥터는 에이전트가 그 요청에 제시한 선택지만 받는다(Hermes는 요청마다 다르다: 위험 터미널 명령은 4개, 보호 파일 쓰기는 once·deny만, 메모리 저장·smart 거절은 always 없음 — Hermes `approval_transport.py`). 단, **`always`는 항상 거절한다**(어댑터와 무관하게 `session`에서, decision이 `once`·`session`·`deny`가 아니면 `bad_decision`). `deny`는 제시 여부와 상관없이 늘 받는다. Hermes의 always는 경로가 아니라 규칙 패턴 전체(예: 모든 `rm -r`)를 `config.yaml` `command_allowlist`에 영구 허용하기 때문이다. 영구 허용이 필요하면 경로 단위의 Antee 정책으로 따로 설계한다(2026-12-18 결정).
 - 결제·민감정보 인증은 Hermes 승인 종류에 없다(Hermes는 브라우저 클릭이 결제인지 모른다). 이 둘은 브로커(ADR-015, 매번 아이폰 승인)와 커넥터 정책(`floor: ask`, PERMISSIONS.md)으로 once·deny만 쓴다.
-- **볼 수 없는 요청은 바로 거절:** 변환기가 승인 요청으로 띄우지 않는 승인(원본 1 MiB 초과, 명령 없음)은 Hermes가 300초 기다리게 두지 않고 바로 `deny`하고, 1 MiB를 넘는 되묻기는 건너뛴다(`""`). 앱에는 `error`(`approval_hidden`·`clarify_hidden`, requestId 없음)로 알린다.
+- **볼 수 없는 요청은 바로 거절:** 변환기가 `blocked` 레코드를 내지 않은 승인(원본 1 MiB 초과, 명령 없음 등. 판정은 변환 결과 한 곳)은 Hermes가 300초 기다리게 두지 않고 바로 `deny`하고, 1 MiB를 넘는 되묻기는 건너뛴다(`""`). 앱에는 `error`(`approval_hidden`·`clarify_hidden`, requestId 없음)로 알린다.
 - 이벤트 스트림이 `RUN_FINISHED`·`RUN_ERROR` 없이 끊기면 `GET /v1/runs/{id}`로 확인해 `RUN_ERROR`로 닫는다(§4.5). 커넥터 종료로 끊긴 것이면 닫지 않는다.
-- 알려진 한계: `run.start`를 Hermes가 접수한 뒤 저장소에 처리 완료를 적기 전에 커넥터가 죽으면 다시 시작할 때 같은 입력으로 실행이 한 번 더 시작될 수 있다(Hermes에 멱등 키를 넘길 방법이 없음). 스트림만 끊기고 Hermes 실행이 계속 도는 경우도 error로 닫는다(스트림 재개 방식 미확인).
+- 알려진 한계: `run.start`를 Hermes가 접수한 뒤 저장소에 처리 완료를 적기 전에 커넥터가 죽으면 다시 시작할 때 같은 입력으로 실행이 한 번 더 시작될 수 있다(Hermes에 멱등 키를 넘길 방법이 없음). 스트림만 끊기고 Hermes 실행이 계속 도는 경우도 error로 닫는다(스트림 재개 방식 미확인). 진행 중인 실행·기다리는 승인은 메모리에만 있어서, 커넥터가 재시작하면 Hermes 실행은 계속 돌지만 다시 붙지 않아 보이지 않고, 저장만 된 채 남은 `approval.respond`는 `unknown_prompt`가 된다(거절 쪽으로 닫히므로 승인 우회는 아니다). Hub 순번도 새로 시작하므로 그 `error`는 앱이 받지 못할 수 있다. 진행 중인 runId를 디스크에 두고 시작할 때 다시 붙이는 일은 후속 작업이다.
 
 ## 6A. 생성형 UI 채널 (`ch: "a2ui"`)
 
