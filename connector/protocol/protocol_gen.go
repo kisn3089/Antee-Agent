@@ -225,3 +225,8 @@ type ClarifyRespond struct {
 	ApprovalID string `json:"approvalId"`
 	Answer     string `json:"answer"`
 }
+
+// PairRequest는 proto/schema/pair.schema.json에서 생성했다.
+type PairRequest struct {
+	Token string `json:"token"`
+}

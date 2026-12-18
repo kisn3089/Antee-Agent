@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antee.local/proto/schema/pair.schema.json",
+  "title": "PairRequest",
+  "description": "POST /v1/pair 본문(봉투 아님). 페어링 QR의 1회용 토큰. 기기 정보는 본문이 아니라 WhoIs로 정한다 (PROTOCOL.md §2)",
+  "type": "object",
+  "properties": {
+    "token": { "type": "string", "minLength": 1 }
+  },
+  "required": ["token"],
+  "additionalProperties": false
+}

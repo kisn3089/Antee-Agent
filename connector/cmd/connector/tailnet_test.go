@@ -1,0 +1,98 @@
+package main
+
+import (
+	"bytes"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"tailscale.com/client/tailscale/apitype"
+	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
+	"tailscale.com/types/views"
+
+	"antee/connector/auth"
+)
+
+func TestPeerFrom(t *testing.T) {
+	cases := []struct {
+		in   *apitype.WhoIsResponse
+		want auth.Peer
+	}{
+		{&apitype.WhoIsResponse{Node: &tailcfg.Node{StableID: "n1", ComputedName: "iphone"}, UserProfile: &tailcfg.UserProfile{LoginName: "me@github"}},
+			auth.Peer{NodeID: "n1", Name: "iphone", User: "me@github"}},
+		{&apitype.WhoIsResponse{Node: &tailcfg.Node{StableID: "n2", Tags: []string{"tag:server"}}, UserProfile: &tailcfg.UserProfile{LoginName: "tagged-devices"}},
+			auth.Peer{NodeID: "n2", User: "tagged-devices", Tagged: true}},
+		{&apitype.WhoIsResponse{}, auth.Peer{}}, // 빈 응답 → 허용되지 않는 빈 신원
+	}
+	for _, c := range cases {
+		if got := peerFrom(c.in); got != c.want {
+			t.Errorf("%+v, %+v여야 함", got, c.want)
+		}
+	}
+}
+
+func TestOwner(t *testing.T) {
+	users := map[tailcfg.UserID]tailcfg.UserProfile{7: {LoginName: "me@github"}}
+	tags := views.SliceOf([]string{"tag:antee"})
+	for name, c := range map[string]struct {
+		self *ipnstate.PeerStatus
+		want string
+	}{
+		"사용자 노드":  {&ipnstate.PeerStatus{UserID: 7}, "me@github"},
+		"태그 노드":   {&ipnstate.PeerStatus{UserID: 7, Tags: &tags}, ""},
+		"Self 없음": {nil, ""},
+		"모르는 사용자": {&ipnstate.PeerStatus{UserID: 8}, ""},
+	} {
+		got := strings.Join(owner(&ipnstate.Status{Self: c.self, User: users}), ",")
+		if got != c.want {
+			t.Errorf("%s: %q, %q여야 함", name, got, c.want)
+		}
+	}
+}
+
+// 실행 중인 커넥터(소켓)에서 토큰을 받아 QR과 링크를 출력한다.
+func TestPairCommand(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "antee") // macOS 소켓 경로 104바이트 제한: t.TempDir()은 길다
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := sockPath(dir)
+	os.WriteFile(sock, nil, 0o600) // 지난 실행이 남긴 파일
+	ln, err := listenPairing(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	if st, _ := os.Stat(sock); st.Mode().Perm() != 0o600 {
+		t.Errorf("소켓 권한 %v", st.Mode())
+	}
+	go servePairing(ln, func() string { return pairURL("antee.tail1234.ts.net", "tok") })
+
+	var out bytes.Buffer
+	if err := pairCmd(sock, &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	link := lines[len(lines)-1]
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme != "antee" || u.Query().Get("host") != "antee.tail1234.ts.net" || u.Query().Get("token") != "tok" {
+		t.Errorf("링크 %q", link)
+	}
+	qr := lines[1 : len(lines)-1]
+	width := len([]rune(qr[0]))
+	for _, l := range qr {
+		if len([]rune(l)) != width || strings.Trim(l, "█▀▄ ") != "" {
+			t.Fatalf("QR 줄 모양 이상: %q", l)
+		}
+	}
+	if len(qr) != (width+1)/2 { // 정사각형: 한 줄에 두 행
+		t.Errorf("QR %d줄, 너비 %d", len(qr), width)
+	}
+	if err := pairCmd(filepath.Join(dir, "none.sock"), &out); err == nil {
+		t.Error("커넥터 없이 성공함")
+	}
+}

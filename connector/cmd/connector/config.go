@@ -15,9 +15,23 @@ import (
 const configFile = "connector.json"
 
 // config는 connector.json이다. 지금 쓰는 키만 정의하고 모르는 키는 거절한다(오타가 조용히 무시되지 않게).
-// 나머지 키(node·auth·files …)는 그 기능이 생길 때 추가한다.
+// 나머지 키(files …)는 그 기능이 생길 때 추가한다.
 type config struct {
+	Node   nodeConfig    `json:"node"`
+	Auth   authConfig    `json:"auth"`
 	Agents []agentConfig `json:"agents"`
+}
+
+// defaultHostname은 커넥터의 tailnet 노드 이름 기본값이다(MagicDNS: antee.<tailnet>.ts.net).
+const defaultHostname = "antee"
+
+type nodeConfig struct {
+	Hostname string `json:"hostname"` // 없으면 defaultHostname
+}
+
+// authConfig.AllowUsers는 페어링할 수 있는 tailnet 사용자(로그인 이름)다. 커넥터 노드를 로그인한 사용자는 적지 않아도 늘 허용.
+type authConfig struct {
+	AllowUsers []string `json:"allow_users"`
 }
 
 type agentConfig struct {
@@ -53,6 +67,17 @@ func loadConfig(home string) (*config, error) {
 	if err := d.Decode(new(json.RawMessage)); err != io.EOF {
 		return nil, fmt.Errorf("%s: JSON 값 뒤에 데이터가 더 있음", configFile)
 	}
+	if c.Node.Hostname == "" {
+		c.Node.Hostname = defaultHostname
+	}
+	if !validHostname(c.Node.Hostname) {
+		return nil, fmt.Errorf("%s: node.hostname은 영문 소문자·숫자·-로 63자 이하: %q", configFile, c.Node.Hostname)
+	}
+	for i, u := range c.Auth.AllowUsers {
+		if strings.TrimSpace(u) != u || u == "" {
+			return nil, fmt.Errorf("%s: auth.allow_users[%d]가 비었거나 앞뒤 공백: %q", configFile, i, u)
+		}
+	}
 	if len(c.Agents) == 0 {
 		return nil, fmt.Errorf("%s: agents가 비었음", configFile)
 	}
@@ -69,6 +94,19 @@ func loadConfig(home string) (*config, error) {
 		seen[a.ID] = true
 	}
 	return &c, nil
+}
+
+// validHostname은 DNS 레이블 하나인지 본다(MagicDNS 이름의 첫 칸).
+func validHostname(h string) bool {
+	if len(h) > 63 || h[0] == '-' || h[len(h)-1] == '-' {
+		return false
+	}
+	for _, r := range h {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // readKey는 API 키 파일을 읽는다. 그룹·다른 사용자가 읽을 수 있는 파일은 거절한다.

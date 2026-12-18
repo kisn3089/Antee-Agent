@@ -1,29 +1,70 @@
 // connector는 맥미니 에이전트 계정에 상주하는 Antee 커넥터 데몬이다.
-// 지금(P0)은 설정·문구 표를 읽고 검증한 뒤 에이전트 도구 목록을 점검하고 종료 신호를 기다린다.
-// 전송 계층(connector/server)은 아직 포트에 연결하지 않았다. 상대를 확인할 tsnet WhoIs가 생길 때 함께 연다.
+// 설정·문구 표·키를 검증하고, tsnet으로 tailnet에 노드로 참가해 HTTPS :443에서 앱 전송(connector/server)을 연다.
+// 상대는 매 요청 WhoIs + 페어링한 기기 목록으로 확인한다(connector/auth).
+//
+//	connector        데몬 실행
+//	connector pair   실행 중인 커넥터에서 페어링 QR 받기(10분·1회용)
 package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
 
 	"antee/connector/adapters/hermes"
+	"antee/connector/agent"
+	"antee/connector/auth"
+	"antee/connector/protocol"
+	"antee/connector/server"
+	"antee/connector/session"
 	"antee/connector/summary"
+)
+
+// version은 welcome의 connectorVersion이다. 배포 빌드에서 -ldflags "-X main.version=..."으로 바꾼다.
+var version = "dev"
+
+const (
+	hubBytes        = 8 << 20                         // 재연결 때 이어 보낼 최근 이벤트 보관량
+	maxFile         = 1 << 30                         // 파일 하나의 상한
+	sharedFolder    = "/Users/Shared/antee-workspace" // 기본 허용 폴더(AGENTS.md)
+	shutdownTimeout = 5 * time.Second
 )
 
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if len(os.Args) > 1 {
+		if err := command(os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, log); err != nil {
 		log.Error("시작 실패", "err", err)
 		os.Exit(1)
 	}
+}
+
+func command(args []string) error {
+	if len(args) != 1 || args[0] != "pair" {
+		return errors.New("사용법: connector [pair]")
+	}
+	home, err := anteeHome()
+	if err != nil {
+		return err
+	}
+	return pairCmd(sockPath(home), os.Stdout)
 }
 
 func run(ctx context.Context, log *slog.Logger) error {
@@ -39,8 +80,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	// 키·주소 검사는 모두 끝낸 뒤 점검을 띄운다. 하나라도 틀리면 아무것도 시작하지 않고 실패한다.
-	clients := map[string]toolLister{}
+	// 키·주소 검사는 모두 끝낸 뒤 무엇이든 띄운다. 하나라도 틀리면 아무것도 시작하지 않고 실패한다.
+	clients := map[string]*hermes.Client{}
 	for _, a := range cfg.Agents {
 		key, err := readKey(home, a.APIKeyFile)
 		if err != nil {
@@ -52,14 +93,96 @@ func run(ctx context.Context, log *slog.Logger) error {
 		}
 		clients[a.ID] = c
 	}
+	if ctx.Err() != nil {
+		return nil // 준비 중에 종료 신호
+	}
 	// 도구 점검은 이벤트 처리 경로 밖, 백그라운드에서 한다. 종료할 때는 ctx 취소로 요청을 끊고 끝나길 기다린다.
 	var wg sync.WaitGroup
+	defer wg.Wait()
 	for id, c := range clients {
 		wg.Go(func() { checkPhrases(ctx, log.With("agent", id), c, table) })
 	}
-	log.Info("커넥터 시작", "home", home, "agents", len(clients))
-	<-ctx.Done()
-	wg.Wait()
+
+	inbox, err := server.OpenInbox(filepath.Join(home, "inbox.jsonl")) // 잠금: 커넥터가 둘 뜨지 않게 가장 먼저
+	if err != nil {
+		return err
+	}
+	defer inbox.Close()
+	ts, lc, st, err := joinTailnet(ctx, home, cfg.Node.Hostname, os.Stderr)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil // 로그인을 기다리다 종료
+		}
+		return err
+	}
+	defer ts.Close()
+	host := st.CertDomains[0]
+	gate, err := auth.Open(filepath.Join(home, "devices.json"), append(owner(st), cfg.Auth.AllowUsers...), resolver(lc), time.Now)
+	if err != nil {
+		return err
+	}
+
+	hub := server.NewHub(hubBytes)
+	drivers := map[string]agent.Driver{}
+	agents := []protocol.Agent{}
+	for _, a := range cfg.Agents {
+		drivers[a.ID] = hermes.NewDriver(a.ID, clients[a.ID], table, time.Now)
+		agents = append(agents, protocol.Agent{ID: a.ID, Kind: a.Kind})
+	}
+	// 어느 길로 돌아가든 Pump·도구 점검이 끝나도록 Wait 전에 실행 ctx를 취소한다(defer는 거꾸로 돈다).
+	ctx, cancelRun := context.WithCancel(ctx)
+	mgr := session.New(ctx, hub.Publish, drivers, log)
+	defer mgr.Wait()
+	defer cancelRun()
+	files, err := os.OpenRoot(sharedFolder)
+	if err != nil {
+		log.Warn("공유 작업 폴더를 열지 못해 파일 전송을 끔", "dir", sharedFolder, "err", err)
+		files = nil
+	} else {
+		defer files.Close()
+	}
+	h, err := server.New(server.Config{
+		Identify: gate.Identify, Hub: hub, Inbox: inbox, Handlers: mgr.Handlers(), Files: files, MaxFile: maxFile, Log: log,
+		Welcome: protocol.Welcome{ConnectorVersion: version, AGUI: protocol.AGUIVersion, Status: protocol.StatusVersion, Agents: agents},
+		Pair:    gate, Hosts: []string{host},
+	})
+	if err != nil {
+		return err
+	}
+	ln, err := ts.ListenTLS("tcp", ":443") // 인증서는 tsnet이 MagicDNS 이름으로 받는다
+	if err != nil {
+		return err
+	}
+	sock, err := listenPairing(sockPath(home))
+	if err != nil {
+		ln.Close()
+		return err
+	}
+	defer sock.Close()
+	go servePairing(sock, func() string { return pairURL(host, gate.Issue()) })
+
+	hs := &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		// 요청 ctx가 커넥터 수명을 따르게 한다: 종료 신호에 열린 SSE가 끝나 Shutdown이 막히지 않는다.
+		BaseContext: func(net.Listener) context.Context { return ctx },
+	}
+	served := make(chan error, 1)
+	go func() { served <- hs.Serve(ln) }()
+	log.Info("커넥터 시작", "url", "https://"+host, "agents", len(agents))
+
+	select {
+	case <-ctx.Done():
+	case err := <-served:
+		return err // 리스너가 죽음. defer들이 ctx 취소 → 정리
+	}
+	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	// 순서: HTTP를 먼저 멈춰 새 프레임이 처리기(새 Pump)를 띄우지 않게 한 뒤 defer로 mgr.Wait → 소켓·노드·inbox 닫기.
+	if err := hs.Shutdown(sctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Warn("HTTP 종료가 늦음", "err", err)
+	}
 	return nil
 }
 
