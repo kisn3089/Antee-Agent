@@ -6,7 +6,11 @@
   "oneOf": [
     { "$ref": "#/$defs/Hello" },
     { "$ref": "#/$defs/Welcome" },
-    { "$ref": "#/$defs/Error" }
+    { "$ref": "#/$defs/Error" },
+    { "$ref": "#/$defs/RunStart" },
+    { "$ref": "#/$defs/RunCancel" },
+    { "$ref": "#/$defs/ApprovalRespond" },
+    { "$ref": "#/$defs/ClarifyRespond" }
   ],
   "$defs": {
     "Hello": {
@@ -53,6 +57,50 @@
         "requestId": { "type": "string", "description": "원인이 된 앱 프레임의 봉투 id. 봉투를 읽지 못했으면 없음" }
       },
       "required": ["type", "code", "message"],
+      "additionalProperties": false
+    },
+    "RunStart": {
+      "type": "object",
+      "description": "앱→커넥터. 사용자 메시지로 실행을 시작한다. runId는 에이전트가 정하고 스트림의 RUN_STARTED로 알린다. 실패는 requestId를 단 error",
+      "properties": {
+        "type": { "const": "run.start" },
+        "agentId": { "type": "string", "minLength": 1, "description": "welcome.agents[].id" },
+        "threadId": { "type": "string", "minLength": 1, "description": "이어갈 대화. 없으면 커넥터가 새로 만든다 (Hermes session_id)" },
+        "input": { "type": "string", "minLength": 1, "description": "사용자 메시지" }
+      },
+      "required": ["type", "agentId", "input"],
+      "additionalProperties": false
+    },
+    "RunCancel": {
+      "type": "object",
+      "description": "앱→커넥터. 실행 중단. 결과는 RUN_FINISHED(outcome cancelled)와 상태 idle",
+      "properties": {
+        "type": { "const": "run.cancel" },
+        "runId": { "type": "string", "minLength": 1 }
+      },
+      "required": ["type", "runId"],
+      "additionalProperties": false
+    },
+    "ApprovalRespond": {
+      "type": "object",
+      "description": "앱→커넥터. 상태 레코드 blocked(kind=permission)의 approvalId에 답한다. always(영구 허용)는 받지 않는다: Hermes는 경로가 아니라 규칙 패턴 전체를 영구 허용한다 (PROTOCOL.md §6)",
+      "properties": {
+        "type": { "const": "approval.respond" },
+        "approvalId": { "type": "string", "minLength": 1 },
+        "decision": { "enum": ["once", "session", "deny"], "description": "session은 에이전트가 그 요청에 제시했을 때만 받는다" }
+      },
+      "required": ["type", "approvalId", "decision"],
+      "additionalProperties": false
+    },
+    "ClarifyRespond": {
+      "type": "object",
+      "description": "앱→커넥터. 상태 레코드 blocked(kind=question)의 approvalId에 답한다",
+      "properties": {
+        "type": { "const": "clarify.respond" },
+        "approvalId": { "type": "string", "minLength": 1 },
+        "answer": { "type": "string", "description": "보기 원문 또는 자유 입력. 다중 선택은 JSON 배열 문자열, 건너뛰기는 빈 문자열" }
+      },
+      "required": ["type", "approvalId", "answer"],
       "additionalProperties": false
     }
   }

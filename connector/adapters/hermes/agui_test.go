@@ -268,7 +268,7 @@ func TestConverterRawCaps(t *testing.T) {
 func TestConverterApprovalEndToEnd(t *testing.T) {
 	const sc = "run-approval-once"
 	srv, c := newClient(t, sc)
-	run := hermes.NewRun(sessionID(t, sc), srv.RunID, fixedNow)
+	run := hermes.NewRun(hermes.Name, sessionID(t, sc), srv.RunID, fixedNow)
 	var all []protocol.Envelope
 	err := c.Events(ctx(t), srv.RunID, func(e hermes.RunEvent) error {
 		envs, err := run.Convert(e)
@@ -493,7 +493,7 @@ func TestConverterWithSummarizer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	envs, err := hermes.NewRun("s", "r1", fixedNow, hermes.WithSummarizer(fixedSum{})).Convert(e)
+	envs, err := hermes.NewRun(hermes.Name, "s", "r1", fixedNow, hermes.WithSummarizer(fixedSum{})).Convert(e)
 	if err != nil {
 		t.Fatal(err)
 	}

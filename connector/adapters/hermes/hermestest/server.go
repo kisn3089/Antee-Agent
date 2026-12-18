@@ -40,7 +40,8 @@ func NewServer(t testing.TB, dir, scenario string) *Server {
 	var created struct {
 		RunID string `json:"run_id"`
 	}
-	if err := json.Unmarshal(read(t, dir, scenario+".create.json"), &created); err != nil || created.RunID == "" {
+	body, _, _ := bytes.Cut(read(t, dir, scenario+".create.json"), []byte("\n")) // 상태 코드가 다음 줄에 붙은 캡처도 있다
+	if err := json.Unmarshal(body, &created); err != nil || created.RunID == "" {
 		t.Fatalf("hermestest: %s.create.json에 run_id 없음: %v", scenario, err)
 	}
 	s := &Server{

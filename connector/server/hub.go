@@ -2,11 +2,14 @@ package server
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"antee/connector/protocol"
+	norm "antee/connector/status" // 테스트의 status() 도우미와 이름이 겹쳐 별칭
 )
 
 // event는 이미 JSON으로 만든 봉투 하나와 그 순번이다.
@@ -41,6 +44,7 @@ func NewHub(maxBytes int) *Hub {
 }
 
 // Publish는 봉투들을 순서대로 모든 스트림에 보낸다. 하나라도 JSON으로 만들 수 없으면 아무것도 보내지 않는다.
+// 실행별 레코드(run/<runId>)가 바뀌면 그 에이전트의 루트 레코드를 norm.Summarize로 다시 만들어 바로 뒤에 보낸다.
 func (h *Hub) Publish(envs ...protocol.Envelope) error {
 	evs := make([]event, len(envs))
 	bodies := make([]protocol.StatusBody, len(envs))
@@ -72,11 +76,13 @@ func (h *Hub) Publish(envs ...protocol.Envelope) error {
 			} else {
 				h.records[k] = *r
 			}
+			h.append(ev.data)
+			if !k.root && strings.HasPrefix(k.id, norm.RunPrefix) {
+				h.summarize(r.AgentID)
+			}
+			continue
 		}
-		h.seq++
-		ev.seq = h.seq
-		h.events = append(h.events, ev)
-		h.size += len(ev.data)
+		h.append(ev.data)
 	}
 	for h.size > h.max && len(h.events) > 1 { // 방금 온 이벤트 하나는 상한보다 커도 남긴다
 		h.size -= len(h.events[0].data)
@@ -86,6 +92,35 @@ func (h *Hub) Publish(envs ...protocol.Envelope) error {
 	close(h.changed)
 	h.changed = make(chan struct{})
 	return nil
+}
+
+func (h *Hub) append(data []byte) {
+	h.seq++
+	h.events = append(h.events, event{seq: h.seq, data: data})
+	h.size += len(data)
+}
+
+// summarize는 에이전트의 루트 레코드를 실행별 레코드들의 요약으로 바꾸고, 바뀌었으면 이벤트로 보낸다.
+// 실행이 하나도 남지 않으면 루트는 idle이다.
+func (h *Hub) summarize(agent string) {
+	var runs []protocol.StatusRecord
+	for k, r := range h.records {
+		if k.agent == agent && !k.root && strings.HasPrefix(k.id, norm.RunPrefix) {
+			runs = append(runs, r)
+		}
+	}
+	root, ok := norm.Summarize(runs)
+	if !ok {
+		root = protocol.StatusRecord{AgentID: agent, State: protocol.StateIdle, UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	}
+	k := recordKey{agent: agent, root: true}
+	if old, had := h.records[k]; had && (reflect.DeepEqual(old, root) || !ok && old.State == protocol.StateIdle) {
+		return
+	}
+	h.records[k] = root
+	env := protocol.NewEnvelope(protocol.ChStatus, protocol.StatusBody{Op: protocol.OpUpsert, Record: &root})
+	env.AgentID = agent
+	h.append(marshal(env))
 }
 
 // since는 last 뒤의 이벤트들을 돌려준다. 보관 범위 밖이면 ok=false(스냅숏부터 다시 보내야 함).

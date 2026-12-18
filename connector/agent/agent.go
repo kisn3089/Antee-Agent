@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,11 +53,13 @@ type Meta struct {
 }
 
 // Run은 어댑터 하나와 실행 하나를 묶는다: 원본 → 어댑터 → AG-UI 봉투(ch=agui) + 정규화된 상태 봉투(ch=status).
+// 상태 레코드 id는 run/<runId>다(실행별 자식 레코드, §4.4). 루트는 server.Hub가 자식들을 요약해 만든다.
 // 동시에 여러 고루틴(가벼운 스레드)에서 부르지 않는다.
 type Run[In any] struct {
-	a Adapter[In]
-	m Meta
-	n int // 이 실행에서 만든 봉투 수 → 봉투 id
+	a      Adapter[In]
+	m      Meta
+	n      int // 이 실행에서 만든 봉투 수 → 봉투 id
+	closed bool
 }
 
 func NewRun[In any](a Adapter[In], m Meta) *Run[In] { return &Run[In]{a: a, m: m} }
@@ -70,13 +73,21 @@ func (r *Run[In]) Convert(in In) ([]protocol.Envelope, error) {
 // Fail은 실행을 실패로 닫는다(Adapter.Fail).
 func (r *Run[In]) Fail(message string) []protocol.Envelope { return r.wrap(r.a.Fail(message)) }
 
+// Closed는 RUN_FINISHED·RUN_ERROR를 냈는가다. 원본 스트림이 이것 없이 끝나면 호출자가 Fail로 닫는다.
+func (r *Run[In]) Closed() bool { return r.closed }
+
 func (r *Run[In]) wrap(evs []Event) []protocol.Envelope {
 	var out []protocol.Envelope
 	for _, ev := range evs {
+		switch ev.AGUI.(type) {
+		case protocol.RunFinished, protocol.RunError:
+			r.closed = true
+		}
 		ts := time.UnixMilli(ev.AGUI.EventBase().Timestamp).UTC().Format("2006-01-02T15:04:05.000Z07:00") // Go 날짜 형식은 예시 시각으로 쓴다
 		out = append(out, r.envelope(protocol.ChAGUI, ts, ev.AGUI))
 		if rec, ok := status.Normalize(ev.AGUI, ev.Hint); ok {
-			rec.AgentID, rec.App, rec.Source, rec.UpdatedAt = r.m.AgentID, r.m.App, r.m.Source, ts
+			id := status.RunPrefix + r.m.RunID
+			rec.ID, rec.AgentID, rec.App, rec.Source, rec.UpdatedAt = &id, r.m.AgentID, r.m.App, r.m.Source, ts
 			out = append(out, r.envelope(protocol.ChStatus, ts, protocol.StatusBody{Op: protocol.OpUpsert, Record: &rec}))
 		}
 	}
@@ -93,3 +104,25 @@ func (r *Run[In]) envelope(ch, ts string, body any) protocol.Envelope {
 	r.n++
 	return env
 }
+
+// Driver는 에이전트 하나(설정의 agents[] 항목)를 세션 관리자가 다루는 제네릭이 아닌 경계다.
+// Run[In]은 원본 타입(In)마다 다른 타입이라 한 지도에 담을 수 없으므로, 어댑터마다 이 계약으로 감싼다.
+// 구현: hermes.Driver. 실패는 앱에 error로 알릴 수 있게 에러로 돌려준다.
+type Driver interface {
+	// Start는 실행을 접수하고 runId를 돌려준다. 이벤트는 Pump로 받는다.
+	Start(ctx context.Context, threadID, input string) (runID string, err error)
+	// Pump는 실행이 닫힐 때까지 이벤트를 봉투로 바꿔 emit에 넘긴다. 원본 스트림이 닫힘 없이 끊기면
+	// RUN_ERROR로 닫는다(§4.5 "커넥터가 에이전트와 연결 끊김"). ctx 취소(커넥터 종료)면 닫지 않고 돌아온다.
+	Pump(ctx context.Context, threadID, runID string, emit func(...protocol.Envelope))
+	// Approve·Clarify는 상태 레코드의 approvalId로 사람 응답을 넘긴다. 모르는 id는 ErrUnknownPrompt.
+	Approve(ctx context.Context, approvalID, decision string) error
+	Clarify(ctx context.Context, approvalID, answer string) error
+	Cancel(ctx context.Context, runID string) error
+}
+
+var (
+	// ErrUnknownPrompt는 이 에이전트가 기다리는 승인·되묻기가 아닌 approvalId다(이미 답했거나 시간 초과 포함).
+	ErrUnknownPrompt = errors.New("agent: 기다리는 요청이 아님")
+	// ErrBadDecision은 그 승인 요청이 받지 않는 decision이다(always는 항상, session은 제시되지 않았을 때).
+	ErrBadDecision = errors.New("agent: 받을 수 없는 승인 선택")
+)

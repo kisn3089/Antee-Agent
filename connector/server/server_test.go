@@ -542,3 +542,40 @@ func TestHandlerPanicKeepsFrame(t *testing.T) {
 		t.Errorf("처리 시도 %d번, want 2(첫 POST, 재시작)", runs)
 	}
 }
+
+// 실행별 레코드가 바뀔 때마다 루트가 요약으로 바뀌고, 그 이벤트가 바로 뒤에 순번을 받는다(§4.4).
+func TestHubSummarizesRoot(t *testing.T) {
+	h := NewHub(1 << 20)
+	run := func(op, id, state, at string) protocol.Envelope {
+		id = "run/" + id
+		return protocol.Envelope{V: 1, ID: id + state, Ch: protocol.ChStatus, TS: at, AgentID: "hermes",
+			Body: marshal(protocol.StatusBody{Op: op, Record: &protocol.StatusRecord{ID: &id, State: state, UpdatedAt: at}})}
+	}
+	root := func() string {
+		recs, _ := h.snapshot()
+		for _, r := range recs {
+			if r.ID == nil {
+				return r.State
+			}
+		}
+		return ""
+	}
+	steps := []struct {
+		env       protocol.Envelope
+		root      string
+		published int // 이 단계에서 늘어난 이벤트 수(루트가 그대로면 1)
+	}{
+		{run(protocol.OpUpsert, "a", "blocked", "2026-12-18T00:00:01.000Z"), "blocked", 2},
+		{run(protocol.OpUpsert, "b", "done", "2026-12-18T00:00:02.000Z"), "blocked", 1}, // 뒤에 끝난 실행이 승인 대기를 가리지 않음
+		{run(protocol.OpClear, "a", "idle", "2026-12-18T00:00:03.000Z"), "done", 2},
+		{run(protocol.OpClear, "b", "idle", "2026-12-18T00:00:04.000Z"), "idle", 2},
+	}
+	for i, s := range steps {
+		_, before := h.snapshot()
+		publish(t, h, s.env)
+		_, after := h.snapshot()
+		if got := root(); got != s.root || after-before != int64(s.published) {
+			t.Errorf("#%d 루트 %q·이벤트 +%d, %q·+%d이어야 함", i, got, after-before, s.root, s.published)
+		}
+	}
+}

@@ -5,7 +5,6 @@ package server
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +26,8 @@ const (
 	writeTimeout  = 30 * time.Second // 사라진 기기에 쓰다 멈춘 스트림을 끊는다
 )
 
-// Handler는 저장한 앱 프레임 하나를 처리한다. 빨리 돌아와야 한다(앱이 응답을 기다린다).
+// Handler는 저장한 앱 프레임 하나를 처리한다. 빨리 돌아와야 한다(앱이 응답을 기다린다). 처리 실패는 돌려주지 않고
+// requestId를 단 error 봉투로 스트림에 알린다(구현: connector/session).
 // 처리 도중 커넥터가 죽으면 다음 시작 때 같은 프레임으로 다시 불리므로, 두 번 불려도 되게 만든다.
 type Handler func(device string, frame protocol.Envelope)
 
@@ -127,9 +127,9 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request, _ string) {
 		evs, ok, changed := s.Hub.since(last)
 		if !ok {
 			recs, seq := s.Hub.snapshot()
-			snap := s.envelope(protocol.ChStatus, protocol.StatusBody{Op: protocol.OpSnapshot, Records: recs})
+			snap := protocol.NewEnvelope(protocol.ChStatus, protocol.StatusBody{Op: protocol.OpSnapshot, Records: recs})
 			// id는 마지막 이벤트에만 붙인다. 중간에 끊기면 앱의 Last-Event-ID가 그대로라 스냅숏을 처음부터 다시 받는다.
-			if write("data: %s\n\n", marshal(s.envelope(protocol.ChAntee, s.Welcome))) != nil ||
+			if write("data: %s\n\n", marshal(protocol.NewEnvelope(protocol.ChAntee, s.Welcome))) != nil ||
 				write("id: %d\ndata: %s\n\n", seq, marshal(snap)) != nil {
 				return
 			}
@@ -294,12 +294,7 @@ func (s *server) fail(w http.ResponseWriter, status int, code, msg, requestID st
 func (s *server) reply(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	w.Write(marshal(s.envelope(protocol.ChAntee, body)))
-}
-
-func (s *server) envelope(ch string, body any) protocol.Envelope {
-	return protocol.Envelope{V: protocol.Version, ID: rand.Text(), Ch: ch,
-		TS: time.Now().UTC().Format(time.RFC3339Nano), Body: marshal(body)}
+	w.Write(marshal(protocol.NewEnvelope(protocol.ChAntee, body)))
 }
 
 func marshal(v any) []byte {
