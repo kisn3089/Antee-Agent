@@ -101,14 +101,31 @@ func (c *Client) Run(ctx context.Context, runID string) (RunStatus, error) {
 	return st, err
 }
 
+// ErrNotResolved는 200이지만 status가 [캡처]된 "resolved"가 아닌 응답이다. Hermes 소스상 다른 쪽이 먼저 답하면
+// 409가 아니라 200 already_resolved가 올 수 있다(캡처 없음). 내 응답이 반영됐다고 볼 수 없으므로 실패로 본다.
+var ErrNotResolved = errors.New("hermes: 응답이 반영되지 않음")
+
 // Approve는 approval.request에 답한다(choice: once·deny·session·always).
 func (c *Client) Approve(ctx context.Context, runID string, r ApprovalResponse) error {
-	return c.do(ctx, http.MethodPost, "/v1/runs/"+url.PathEscape(runID)+"/approval", r, nil)
+	return c.answer(ctx, "/v1/runs/"+url.PathEscape(runID)+"/approval", r)
 }
 
 // Clarify는 clarify.request에 답한다. 건너뛰기는 Answer "".
 func (c *Client) Clarify(ctx context.Context, runID string, r ClarifyResponse) error {
-	return c.do(ctx, http.MethodPost, "/v1/runs/"+url.PathEscape(runID)+"/clarify", r, nil)
+	return c.answer(ctx, "/v1/runs/"+url.PathEscape(runID)+"/clarify", r)
+}
+
+func (c *Client) answer(ctx context.Context, path string, in any) error {
+	var res struct {
+		Status string `json:"status"`
+	}
+	if err := c.do(ctx, http.MethodPost, path, in, &res); err != nil {
+		return err
+	}
+	if res.Status != "resolved" {
+		return fmt.Errorf("%w: status %q", ErrNotResolved, res.Status)
+	}
+	return nil
 }
 
 // Stop은 실행을 중단한다. 결과는 이벤트 스트림의 run.cancelled로 온다.

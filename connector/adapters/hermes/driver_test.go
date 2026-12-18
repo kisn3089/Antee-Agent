@@ -281,22 +281,35 @@ func noBreach(t *testing.T) func(*hermes.Driver) {
 // 커넥터가 답하지 않은 요청이 처리되면(같은 uid의 에이전트가 키로 스스로 승인) Breach를 부른다.
 func TestDriverBreach(t *testing.T) {
 	for _, c := range []struct {
-		name    string
-		release bool // true: settled가 온다. false: 스트림은 멈춘 채 커넥터 응답이 409
+		name      string
+		release   bool   // true: settled가 온다. false: 스트림은 멈춘 채 커넥터 응답이 Duplicate
+		duplicate string // hermestest.Server.Duplicate
+		breach    bool
 	}{
-		{"앱 밖 응답 뒤 settled", true},
-		{"앱 밖 응답 뒤 커넥터 응답 409", false},
+		{"앱 밖 응답 뒤 settled", true, "", true},
+		{"앱 밖 응답 뒤 커넥터 응답 409", false, "", true},
+		{"앱 밖 응답 뒤 커넥터 응답 already_resolved", false, "already_resolved", true},
+		{"stale_generation은 침입 아님", false, "stale_generation", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			srv := hermestest.NewServer(t, "testdata", "run-approval-once")
+			srv.Duplicate = c.duplicate
 			breaches := make(chan string, 4)
 			d, out, _ := pump(t, srv, "run-approval-once", func(d *hermes.Driver) { d.Breach = func(r string) { breaches <- r } })
 			rec := next(t, out, state(protocol.StateBlocked))
 			srv.Bypass(rec.ApprovalID, c.release)
 			if !c.release {
-				if err := d.Approve(ctx(t), rec.ApprovalID, "once"); !errors.Is(err, agent.ErrUnknownPrompt) {
-					t.Errorf("409 뒤 Approve = %v", err)
+				if err := d.Approve(ctx(t), rec.ApprovalID, "once"); err == nil {
+					t.Error("이미 처리된 요청에 Approve 성공")
 				}
+			}
+			if !c.breach {
+				select {
+				case r := <-breaches:
+					t.Errorf("오판한 Breach: %s", r)
+				case <-time.After(100 * time.Millisecond):
+				}
+				return
 			}
 			select {
 			case r := <-breaches:
@@ -351,4 +364,28 @@ func TestDriverHaltResume(t *testing.T) {
 	if b, _ := os.ReadFile(log); string(b) != "gateway stop\ngateway start\n" {
 		t.Errorf("부른 명령 %q", b)
 	}
+}
+
+// 사용자가 승인 대기 중에 실행을 취소하면 Hermes가 그 요청을 settled로 정리한다. 앱 밖 응답이 아니다.
+func TestDriverCancelDuringApproval(t *testing.T) {
+	const sc = "run-approval-once"
+	dir := fixture(t, sc, func(_, b string) string { return b })
+	stop, err := os.ReadFile(filepath.Join("testdata", "run-stop.stop-response.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, sc+".stop-response.json"), stop, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := hermestest.NewServer(t, dir, sc)
+	d, out, done := pump(t, srv, sc, noBreach(t))
+	rec := next(t, out, state(protocol.StateBlocked))
+	if err := d.Cancel(ctx(t), srv.RunID); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Approve(ctx(t), rec.ApprovalID, "once"); !errors.Is(err, agent.ErrUnknownPrompt) {
+		t.Errorf("취소한 실행의 승인 = %v", err)
+	}
+	srv.Bypass(rec.ApprovalID, true) // Hermes가 중단하며 내는 settled
+	wait(t, done)
 }

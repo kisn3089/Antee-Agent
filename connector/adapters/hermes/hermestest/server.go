@@ -34,8 +34,12 @@ type Server struct {
 	// Requests는 approval·clarify로 받은 본문 원본이다(테스트가 보낸 값 확인용).
 	Requests chan []byte
 
+	// Duplicate는 이미 답한 request_id에 다시 답할 때의 응답이다. ""면 [소스] 409 approval_not_pending,
+	// "stale_generation"이면 409 stale_generation, "already_resolved"면 200 {"status":"already_resolved"}.
+	Duplicate string
+
 	mu   sync.Mutex
-	done map[string]bool // 이미 답한 request_id. 다시 답하면 409 approval_not_pending(PROTOCOL.md §3.3)
+	done map[string]bool // 이미 답한 request_id
 }
 
 // Bypass는 커넥터를 거치지 않고 요청 id에 답한 것처럼 한다(같은 uid의 에이전트가 키를 읽어 스스로 승인하는 경우).
@@ -147,8 +151,16 @@ func (s *Server) respond(w http.ResponseWriter, r *http.Request, field, invalid 
 	s.mu.Unlock()
 	if again {
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusConflict)
-		fmt.Fprint(w, `{"error": {"code": "approval_not_pending", "message": "not pending"}}`)
+		switch s.Duplicate {
+		case "already_resolved":
+			fmt.Fprintf(w, `{"run_id": %q, "status": "already_resolved", "prompt_id": %q}`, s.RunID, reqID)
+		case "":
+			w.WriteHeader(http.StatusConflict)
+			fmt.Fprint(w, `{"error": {"code": "approval_not_pending", "message": "not pending"}}`)
+		default:
+			w.WriteHeader(http.StatusConflict)
+			fmt.Fprintf(w, `{"error": {"code": %q, "message": "x"}}`, s.Duplicate)
+		}
 		return
 	}
 	s.Requests <- raw

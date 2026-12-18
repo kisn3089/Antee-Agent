@@ -255,3 +255,18 @@ func TestBreachHalts(t *testing.T) {
 		t.Errorf("게이트웨이 호출 %q", got)
 	}
 }
+
+// 게이트웨이를 내리지 못하면 halt 레코드에 그렇게 적는다: 사용자가 멈췄다고 잘못 믿지 않게.
+func TestHaltReportsFailure(t *testing.T) {
+	dir := t.TempDir()
+	m, out, _ := newManagerIn(t, "run-basic", dir)
+	if err := os.WriteFile(filepath.Join(dir, "hermes"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m.Halt("테스트")
+	var b protocol.StatusBody
+	json.Unmarshal(next(t, out, haltRecord(protocol.OpUpsert)).Body, &b)
+	if !strings.Contains(b.Record.Msg, "정지 실패") {
+		t.Errorf("msg %q", b.Record.Msg)
+	}
+}

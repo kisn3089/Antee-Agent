@@ -14,6 +14,8 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -37,6 +39,7 @@ type Manager struct {
 	wg      sync.WaitGroup
 
 	haltPath string
+	ctl      sync.Mutex // Halt와 resume을 차례로: 재개 도중 들어온 감지가 지워지지 않게
 
 	mu       sync.Mutex
 	runs     map[string]string // 진행 중인 runId → agentId
@@ -62,6 +65,9 @@ func New(ctx context.Context, publish func(...protocol.Envelope) error, drivers 
 	var h haltState
 	if err != nil || json.Unmarshal(b, &h) != nil || h.Reason == "" {
 		h = haltState{Reason: "킬 스위치 상태 파일을 읽지 못함", At: now()} // 놓치는 쪽보다 멈추는 쪽
+	}
+	if _, err := time.Parse(time.RFC3339, h.At); err != nil {
+		h.At = now()
 	}
 	m.halted = &h
 	m.stop(h, nil)
@@ -193,6 +199,8 @@ func (m *Manager) respond(f protocol.Envelope, id string, call func(context.Cont
 // 상태 레코드 halt(error)와 error(halted)를 보낸다. 이미 켜져 있으면 아무것도 하지 않는다.
 // 앱의 agent.halt와 Driver의 앱 밖 응답 감지(hermes.Driver.Breach)가 부른다. 재개는 앱의 agent.resume으로만 한다.
 func (m *Manager) Halt(reason string) {
+	m.ctl.Lock()
+	defer m.ctl.Unlock()
 	m.mu.Lock()
 	if m.halted != nil {
 		m.mu.Unlock()
@@ -203,32 +211,74 @@ func (m *Manager) Halt(reason string) {
 	runs := maps.Clone(m.runs)
 	m.mu.Unlock()
 	m.log.Error("킬 스위치 작동", "reason", reason)
-	if b, err := json.Marshal(h); err != nil {
-		m.log.Error("킬 스위치 상태 저장 실패", "err", err)
-	} else if err := os.WriteFile(m.haltPath, b, 0o600); err != nil {
+	if err := writeHalt(m.haltPath, h); err != nil {
 		m.log.Error("킬 스위치 상태 저장 실패(재시작하면 풀림)", "err", err) // 이번 수명 동안은 메모리 상태로 막는다
 	}
 	m.stop(h, runs)
 }
 
-// stop은 실행을 취소하고 런타임을 내린 뒤 앱에 알린다. 런타임을 내리면 실행도 끝나지만, 취소를 먼저 보내
-// Hermes가 실행을 cancelled로 정리할 기회를 준다.
+// writeHalt는 상태 파일을 임시 파일 + rename으로 원자적으로 쓴다(0600).
+func writeHalt(path string, h haltState) error {
+	b, err := json.Marshal(h)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".halted-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name()) // rename 뒤에는 없는 파일이라 무해
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+// haltCtx는 킬 스위치 단계 하나의 시간 예산이다. 커넥터가 종료 중이어도(m.ctx 취소) 정지는 끝까지 시도한다.
+func (m *Manager) haltCtx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(m.ctx), callTimeout)
+}
+
+// stop은 런타임을 먼저 내리고 앱에 알린다. 런타임이 멈추면 실행도 끝나므로(스트림이 끊겨 RUN_ERROR) 취소는
+// 런타임을 내리지 못한 에이전트의 실행에만 보낸다. 단계마다 예산을 따로 둬 한 단계가 멈춰도 다음이 돈다.
+// 정지에 실패한 에이전트는 레코드 msg에 적는다: 사용자가 멈췄다고 잘못 믿지 않게.
 func (m *Manager) stop(h haltState, runs map[string]string) {
-	ctx, cancel := context.WithTimeout(m.ctx, callTimeout)
-	defer cancel()
+	var failed []string
+	for agentID, d := range m.drivers {
+		ctx, cancel := m.haltCtx()
+		if err := d.Halt(ctx); err != nil {
+			m.log.Error("킬 스위치: 에이전트 런타임을 내리지 못함", "agent", agentID, "err", err)
+			failed = append(failed, agentID)
+		}
+		cancel()
+	}
 	for runID, agentID := range runs {
+		if !slices.Contains(failed, agentID) {
+			continue
+		}
+		ctx, cancel := m.haltCtx()
 		if err := m.drivers[agentID].Cancel(ctx, runID); err != nil {
 			m.log.Warn("킬 스위치: 실행 취소 실패", "run", runID, "err", err)
 		}
+		cancel()
 	}
-	envs := []protocol.Envelope{protocol.NewEnvelope(protocol.ChAntee, protocol.Error{Type: protocol.MsgError, Code: protocol.CodeHalted, Message: "킬 스위치 작동: " + h.Reason})}
-	for agentID, d := range m.drivers {
-		if err := d.Halt(ctx); err != nil {
-			m.log.Error("킬 스위치: 에이전트 런타임을 내리지 못함", "agent", agentID, "err", err)
+	msg := "킬 스위치 작동: " + h.Reason
+	if len(failed) > 0 {
+		msg += " / 정지 실패: " + fmt.Sprint(failed) + " — 맥미니에서 직접 확인 필요"
+	}
+	envs := []protocol.Envelope{protocol.NewEnvelope(protocol.ChAntee, protocol.Error{Type: protocol.MsgError, Code: protocol.CodeHalted, Message: msg})}
+	for agentID := range m.drivers {
+		text := "킬 스위치: " + h.Reason
+		if slices.Contains(failed, agentID) {
+			text = "정지 실패(맥미니에서 직접 확인 필요) — " + text
 		}
 		id := status.HaltID
 		env := protocol.NewEnvelope(protocol.ChStatus, protocol.StatusBody{Op: protocol.OpUpsert, Record: &protocol.StatusRecord{
-			AgentID: agentID, ID: &id, State: protocol.StateError, Msg: status.Truncate("킬 스위치: "+h.Reason, status.MaxMsg), UpdatedAt: h.At}})
+			AgentID: agentID, ID: &id, State: protocol.StateError, Msg: status.Truncate(text, status.MaxMsg), UpdatedAt: h.At}})
 		env.AgentID = agentID
 		envs = append(envs, env)
 	}
@@ -250,26 +300,40 @@ func (m *Manager) haltFrame(_ string, f protocol.Envelope) {
 	m.Halt("사용자가 앱에서 정지함")
 }
 
-// resume은 런타임을 다시 켜고 상태 파일과 halt 레코드를 지운다. 하나라도 켜지 못하면 정지 상태를 유지한다.
+// resume은 런타임을 다시 켜고 상태 파일과 halt 레코드를 지운다. 하나라도 실패하면 이미 켠 런타임을 다시 내리고
+// 정지 상태를 유지한다(켜진 런타임과 "정지됨" 표시가 어긋나지 않게).
 func (m *Manager) resume(_ string, f protocol.Envelope) {
 	var b protocol.AgentResume
 	if err := decode(f.Body, &b); err != nil {
 		m.fail(f, protocol.CodeInvalidBody, "agent.resume 본문이 잘못되었습니다", err)
 		return
 	}
+	m.ctl.Lock()
+	defer m.ctl.Unlock()
 	if !m.isHalted() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, callTimeout)
-	defer cancel()
+	undo := func(msg string, err error) {
+		for agentID, d := range m.drivers {
+			ctx, cancel := m.haltCtx()
+			if herr := d.Halt(ctx); herr != nil {
+				m.log.Error("재개 실패 뒤 다시 내리지 못함", "agent", agentID, "err", herr)
+			}
+			cancel()
+		}
+		m.fail(f, protocol.CodeAgentFailed, msg, err)
+	}
 	for _, d := range m.drivers {
-		if err := d.Resume(ctx); err != nil {
-			m.fail(f, protocol.CodeAgentFailed, "에이전트를 다시 켜지 못했습니다", err)
+		ctx, cancel := context.WithTimeout(m.ctx, callTimeout)
+		err := d.Resume(ctx)
+		cancel()
+		if err != nil {
+			undo("에이전트를 다시 켜지 못했습니다", err)
 			return
 		}
 	}
 	if err := os.Remove(m.haltPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		m.fail(f, protocol.CodeAgentFailed, "킬 스위치 상태 파일을 지우지 못했습니다", err)
+		undo("킬 스위치 상태 파일을 지우지 못했습니다", err)
 		return
 	}
 	m.mu.Lock()

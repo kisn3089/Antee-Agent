@@ -124,8 +124,12 @@ func (d *Driver) track(ctx context.Context, e RunEvent, envs []protocol.Envelope
 				p.choices = r.Choices
 			}
 			id := r.PromptID
+			ttl := d.PromptTimeout
+			if ttl <= 0 {
+				ttl = DefaultPromptTimeout
+			}
 			d.mu.Lock()
-			p.timer = time.AfterFunc(d.PromptTimeout, func() { d.expire(id) })
+			p.timer = time.AfterFunc(ttl, func() { d.expire(id) })
 			d.prompts[id] = p
 			d.mu.Unlock()
 			return nil
@@ -229,11 +233,15 @@ func (d *Driver) release(id string) {
 	}
 }
 
-// conflict는 커넥터가 보낸 응답이 Hermes 409(approval_not_pending·stale_generation)인지 보고, 그러면 킬 스위치를 당긴다.
-// 커넥터는 한 요청에 한 번만 답하므로(claim) 409는 앱 밖 응답이 먼저 처리됐다는 뜻이다.
+// conflict는 커넥터가 보낸 응답이 "이미 다른 쪽이 답함"(409 approval_not_pending 등, 200 already_resolved)인지 보고,
+// 그러면 킬 스위치를 당긴다. 커넥터는 한 요청에 한 번만 답하므로(claim) 앱 밖 응답이 먼저 처리됐다는 뜻이다.
+// 409 stale_generation은 실행이 중단·재시작됐다는 뜻이라(사용자의 run.cancel 포함) 침입 증거로 보지 않는다.
 func (d *Driver) conflict(runID, id string, err error) bool {
 	var ae *APIError
-	if !errors.As(err, &ae) || ae.Status != http.StatusConflict {
+	switch {
+	case errors.Is(err, ErrNotResolved):
+	case errors.As(err, &ae) && ae.Status == http.StatusConflict && ae.Code != "stale_generation":
+	default:
 		return false
 	}
 	d.breach(runID, id)
@@ -292,7 +300,27 @@ func (d *Driver) Clarify(ctx context.Context, approvalID, answer string) error {
 	return d.sent(p, approvalID, d.c.Clarify(ctx, p.runID, ClarifyResponse{RequestID: approvalID, ExecutionGeneration: p.gen, Answer: answer}))
 }
 
-func (d *Driver) Cancel(ctx context.Context, runID string) error { return d.c.Stop(ctx, runID) }
+// Cancel은 실행을 중단한다. Hermes는 중단된 실행의 대기 요청을 settled로 정리하므로, 보내기 전에 그 요청들을
+// 커넥터가 답한 것으로 표시한다(사용자의 취소가 킬 스위치를 당기지 않게). 실패하면 표시를 푼다.
+func (d *Driver) Cancel(ctx context.Context, runID string) error {
+	var ids []string
+	d.mu.Lock()
+	for id, p := range d.prompts {
+		if p.runID == runID && !p.answered {
+			p.answered = true
+			d.prompts[id] = p
+			ids = append(ids, id)
+		}
+	}
+	d.mu.Unlock()
+	err := d.c.Stop(ctx, runID)
+	if err != nil {
+		for _, id := range ids {
+			d.release(id)
+		}
+	}
+	return err
+}
 
 // Halt는 Hermes 게이트웨이를 내린다. 실행 취소(Cancel)와 달리 앱 밖에서 시작된 실행·다른 플랫폼 세션도 멈춘다.
 // shortcut: 도구가 띄운 백그라운드 프로세스(nohup 등)는 남고, 같은 uid라 에이전트 쪽에서 게이트웨이를 다시 켤 수 있다,

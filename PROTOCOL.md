@@ -420,17 +420,17 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 - **승인 선택지:** 커넥터는 에이전트가 그 요청에 제시한 선택지만 받는다(Hermes는 요청마다 다르다: 위험 터미널 명령은 4개, 보호 파일 쓰기는 once·deny만, 메모리 저장·smart 거절은 always 없음 — Hermes `approval_transport.py`). 단, **`always`는 항상 거절한다**(어댑터와 무관하게 `session`에서, decision이 `once`·`session`·`deny`가 아니면 `bad_decision`). `deny`는 제시 여부와 상관없이 늘 받는다. Hermes의 always는 경로가 아니라 규칙 패턴 전체(예: 모든 `rm -r`)를 `config.yaml` `command_allowlist`에 영구 허용하기 때문이다. 영구 허용이 필요하면 경로 단위의 Antee 정책으로 따로 설계한다(2026-12-18 결정).
 - 결제·민감정보 인증은 Hermes 승인 종류에 없다(Hermes는 브라우저 클릭이 결제인지 모른다). 이 둘은 브로커(ADR-015, 매번 아이폰 승인)와 커넥터 정책(`floor: ask`, PERMISSIONS.md)으로 once·deny만 쓴다.
 - **볼 수 없는 요청은 바로 거절:** 변환기가 `blocked` 레코드를 내지 않은 승인(원본 1 MiB 초과, 명령 없음 등. 판정은 변환 결과 한 곳)은 Hermes가 300초 기다리게 두지 않고 바로 `deny`하고, 1 MiB를 넘는 되묻기는 건너뛴다(`""`). 앱에는 `error`(`approval_hidden`·`clarify_hidden`, requestId 없음)로 알린다.
-- **답 없는 요청은 280초에 커넥터가 정리:** 앱에서 답이 없으면 Hermes 시간 초과(300초)보다 먼저 커넥터가 `deny`(되묻기는 `""`)를 보낸다. 킬 스위치가 `settled`를 앱 밖 응답으로 오판하지 않게 하려는 것이다.
+- **답 없는 요청은 280초에 커넥터가 정리:** 앱에서 답이 없으면 Hermes 시간 초과(300초)보다 먼저 커넥터가 `deny`(되묻기는 `""`)를 보낸다. 킬 스위치가 `settled`를 앱 밖 응답으로 오판하지 않게 하려는 것이다. 그래서 Hermes 대기 시간은 280초보다 길어야 한다: 되묻기 기본값은 90초이므로 `agent.clarify_timeout: 300`이 필수다(SETUP-MACMINI.md §5-1, `antee setup`도 설정). 짧으면 답 없는 되묻기마다 거짓 정지가 난다. 요청 이벤트의 `timeout_s`(소스에만 있고 캡처에 없음)를 쓰는 것은 캡처 후 검토.
 - 이벤트 스트림이 `RUN_FINISHED`·`RUN_ERROR` 없이 끊기면 `GET /v1/runs/{id}`로 확인해 `RUN_ERROR`로 닫는다(§4.5). 커넥터 종료로 끊긴 것이면 닫지 않는다.
 - 알려진 한계: `run.start`를 Hermes가 접수한 뒤 저장소에 처리 완료를 적기 전에 커넥터가 죽으면 다시 시작할 때 같은 입력으로 실행이 한 번 더 시작될 수 있다(Hermes에 멱등 키를 넘길 방법이 없음). 스트림만 끊기고 Hermes 실행이 계속 도는 경우도 error로 닫는다(스트림 재개 방식 미확인). 진행 중인 실행·기다리는 승인은 메모리에만 있어서, 커넥터가 재시작하면 Hermes 실행은 계속 돌지만 다시 붙지 않아 보이지 않고, 저장만 된 채 남은 `approval.respond`는 `unknown_prompt`가 된다(거절 쪽으로 닫히므로 승인 우회는 아니다). Hub 순번도 새로 시작하므로 그 `error`는 앱이 받지 못할 수 있다. 진행 중인 runId를 디스크에 두고 시작할 때 다시 붙이는 일은 후속 작업이다.
 
 **킬 스위치 (구현: `session.Manager.Halt`, `hermes.Driver`, 2026-12-18, DESIGN.md ADR-023)**
 
-- **자동 감지:** 커넥터가 답하지 않은 승인·되묻기가 `settled`되거나, 커넥터 응답이 Hermes 409(이미 처리됨)를 받으면 앱 밖 응답(에이전트가 키를 읽어 스스로 승인)으로 보고 정지한다. 커넥터는 한 요청에 한 번만 답한다: 두 기기가 함께 답하면 늦은 쪽은 커넥터에서 `unknown_prompt`가 된다.
+- **자동 감지:** 커넥터가 답하지 않은 승인·되묻기가 `settled`되거나, 커넥터 응답이 "이미 처리됨"(409 `approval_not_pending` 등, 또는 200인데 `status`가 `resolved`가 아님 — [소스] `already_resolved`)이면 앱 밖 응답(에이전트가 키를 읽어 스스로 승인)으로 보고 정지한다. 409 `stale_generation`은 실행이 중단·재시작됐다는 뜻이라 제외한다. 커넥터는 한 요청에 한 번만 답한다: 두 기기가 함께 답하면 늦은 쪽은 커넥터에서 `unknown_prompt`가 된다. `run.cancel`은 Stop을 보내기 전에 그 실행의 대기 요청을 커넥터가 답한 것으로 표시한다(Hermes가 중단하며 내는 `settled`를 오판하지 않게).
 - **수동:** 앱의 `agent.halt`.
-- **정지:** 진행 중인 실행 취소 → 모든 에이전트 게이트웨이 정지(`hermes gateway stop`, 설정 `agents[].hermes_bin`) → `error(halted)`(requestId 없음) + 에이전트마다 상태 레코드 `{id: "halt", state: "error", msg: "킬 스위치: <이유>"}`. `halt` 레코드는 실행 레코드와 함께 루트 요약에 들어간다(§4.4). 이미 정지 중이면 아무것도 하지 않는다.
+- **정지:** 모든 에이전트 게이트웨이 정지(`hermes gateway stop`, 설정 `agents[].hermes_bin`, 단계마다 30초, 커넥터 종료 중에도 시도) → 정지에 실패한 에이전트의 실행만 취소 → `error(halted)`(requestId 없음) + 에이전트마다 상태 레코드 `{id: "halt", state: "error", msg: "킬 스위치: <이유>"}`. 정지에 실패한 에이전트는 msg 앞에 "정지 실패(맥미니에서 직접 확인 필요)"를 붙인다. 정지와 재개는 차례로만 돈다. `halt` 레코드는 실행 레코드와 함께 루트 요약에 들어간다(§4.4). 이미 정지 중이면 아무것도 하지 않는다.
 - **유지:** 정지 상태는 `~/.antee/halted.json`에 남는다. 커넥터가 재시작해도(파일을 읽지 못해도) 정지 상태로 시작하고 게이트웨이를 다시 내린다. 정지 중 `run.start`는 `error(halted)`.
-- **재개:** 앱의 `agent.resume`만. 게이트웨이 시작 → 파일 삭제 → `halt` 레코드 `clear`. 시작에 실패하면 `error(agent_failed)`이고 정지 상태는 그대로다.
+- **재개:** 앱의 `agent.resume`만. 게이트웨이 시작 → 파일 삭제 → `halt` 레코드 `clear`. 어느 단계든 실패하면 이미 켠 게이트웨이를 다시 내리고 `error(agent_failed)`, 정지 상태는 그대로다.
 - 한계: 승인된 첫 명령은 이미 실행된 뒤다. 도구가 띄운 백그라운드 프로세스는 남고, 같은 uid의 에이전트가 게이트웨이를 다시 켤 수 있다. 푸시는 푸시 게이트웨이가 생기면 `halt` 레코드로 보낸다.
 
 ## 6A. 생성형 UI 채널 (`ch: "a2ui"`)
