@@ -387,7 +387,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 │   ├── vendor/ag-ui/      # AG-UI 1.0 JSON Schema (고정 버전)
 │   ├── vendor/a2ui/       # A2UI v1.0 JSON Schema (고정 버전)
 │   ├── catalogs/          # Antee A2UI 카탈로그 (apple-v1, apple-watch-v1)
-│   └── gen.sh             # Go/Swift 코드 생성 스크립트
+│   └── gen.sh             # Go/Swift 코드 생성 스크립트 (생성기: connector/cmd/protogen)
 ├── connector/             # Go
 │   ├── cmd/connector/
 │   ├── internal/
@@ -495,6 +495,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 ### ADR-006 프로토콜 스키마 단일 원천 = JSON Schema
 - 결정: `proto/`의 JSON Schema에서 Go·Swift 타입을 생성한다.
 - 근거: 언어가 둘이라 타입 공유가 불가능하다. 수작업 동기화는 버그의 원천이다.
+- 생성기 (2026-12-18): 표준 라이브러리만 쓰는 자체 Go 생성기 `connector/cmd/protogen`, 실행은 `proto/gen.sh`. 이유: 외부 의존성 0, 커넥터의 기존 Go 이름 유지(이름표를 생성기 설정에 둠), `oneOf` 유니언을 모르는 값에 강한 Swift 연관값 enum(`.unknown`)으로 직접 제어. 모르는 스키마 키워드는 무시하지 않고 실패한다.
 
 ### ADR-007 앱 이름: Antee
 - 결정: 앱 이름은 **Antee**(발음 "앤티")로 한다. 코드·번들 ID 등 식별자는 소문자 `antee`.
