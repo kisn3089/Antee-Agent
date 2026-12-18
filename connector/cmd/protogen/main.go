@@ -68,7 +68,7 @@ var goOverride = map[string]string{
 
 // goConsts는 스키마의 enum·판별 값을 Go 상수로 낸다(손으로 쓴 상수가 스키마와 어긋나지 않게).
 // 이름 = prefix + 값의 CamelCase, Go 약어 규칙 적용(run.start → MsgRunStart, agui → SourceAGUI). prop이 비면 def(oneOf)의 판별 값들이다.
-var goConsts = []struct{ prefix, file, def, prop, doc string }{
+var goConsts = []constSpec{
 	{"Op", schemaStatus, rootKey, "op", "상태 프레임 op(§4.7)"},
 	{"State", schemaStatus, "StatusRecord", "state", "상태 값(§4.2)"},
 	{"Kind", schemaStatus, "StatusRecord", "kind", "state=blocked의 kind"},
@@ -121,8 +121,17 @@ func generate(root string) (map[string][]byte, error) {
 			return nil, err
 		}
 	}
+	for _, k := range slices.Sorted(maps.Keys(refSiblingOK)) {
+		if !refSiblingUsed[k] {
+			return nil, fmt.Errorf("refSiblingOK[%q]가 어떤 스키마에도 쓰이지 않음", k)
+		}
+	}
+	taken, err := handWrittenNames(filepath.Join(root, filepath.Dir(goOut)), filepath.Base(goOut))
+	if err != nil {
+		return nil, err
+	}
 	out := map[string][]byte{}
-	g, err := genGo(files)
+	g, err := genGo(files, taken)
 	if err != nil {
 		return nil, err
 	}

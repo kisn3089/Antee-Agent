@@ -2,8 +2,12 @@ package main
 
 import (
 	"fmt"
+	"go/ast"
 	"go/format"
+	"go/parser"
+	"go/token"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -13,7 +17,8 @@ import (
 // 필드 규칙: required는 태그에 omitempty 없음. 선택 필드는 omitempty, 단 배열은 omitzero(nil만 빼고 빈 목록은 []로 보냄).
 // 선택 정수·실수·불리언과 선택 객체는 포인터(0·false를 "없음"과 구분), 선택 문자열은 값(빈 문자열 = 없음).
 // type에 null이 들어가면 포인터(nil = JSON null). 아무 JSON 값·열린 객체는 json.RawMessage.
-func genGo(files map[string]*file) ([]byte, error) {
+// taken은 이미 쓰인 Go 이름(손으로 쓴 protocol/*.go 선언) → 출처다. 생성 상수가 겹치면 실패한다.
+func genGo(files map[string]*file, taken map[string]string) ([]byte, error) {
 	type key struct{ file, def string }
 	names := map[key]string{}
 	for _, t := range goTypes {
@@ -76,17 +81,15 @@ func genGo(files map[string]*file) ([]byte, error) {
 		}
 		b.WriteString("}\n\n")
 	}
-	for _, gc := range goConsts {
-		vals, err := enumValues(files[gc.file], gc.def, gc.prop)
-		if err != nil {
-			return nil, fmt.Errorf("goConsts %s: %w", gc.prefix, err)
-		}
-		fmt.Fprintf(&b, "// %s (%s).\nconst (\n", gc.doc, gc.file)
-		for _, v := range vals {
-			fmt.Fprintf(&b, "\t%s = %q\n", gc.prefix+goField(caseName(v)), v)
-		}
-		b.WriteString(")\n\n")
+	taken = maps.Clone(taken)
+	for _, gt := range goTypes {
+		taken[gt.name] = "goTypes"
 	}
+	consts, err := constDecls(goConsts, files, taken)
+	if err != nil {
+		return nil, err
+	}
+	b.WriteString(consts)
 	for _, k := range slices.Sorted(maps.Keys(goOverride)) {
 		if !used[k] {
 			return nil, fmt.Errorf("goOverride[%q]가 어떤 필드에도 쓰이지 않음", k)
@@ -184,4 +187,71 @@ func enumValues(f *file, def, prop string) ([]string, error) {
 		vals = append(vals, str)
 	}
 	return vals, nil
+}
+
+type constSpec struct{ prefix, file, def, prop, doc string }
+
+// constDecls는 specs를 Go const 블록으로 만든다. 이름이 비거나(값 "" → 접두사만) 서로·taken과 겹치면 실패한다
+// (예: run.start와 run_start는 둘 다 RunStart가 된다).
+func constDecls(specs []constSpec, files map[string]*file, taken map[string]string) (string, error) {
+	var b strings.Builder
+	for _, gc := range specs {
+		vals, err := enumValues(files[gc.file], gc.def, gc.prop)
+		if err != nil {
+			return "", fmt.Errorf("goConsts %s: %w", gc.prefix, err)
+		}
+		fmt.Fprintf(&b, "// %s (%s).\nconst (\n", gc.doc, gc.file)
+		for _, v := range vals {
+			where := fmt.Sprintf("%s %s.%s 값 %q", gc.file, gc.def, gc.prop, v)
+			if v == "" {
+				return "", fmt.Errorf("%s: 빈 값은 상수 이름을 만들 수 없음", where)
+			}
+			name := gc.prefix + goField(caseName(v))
+			if prev, dup := taken[name]; dup {
+				return "", fmt.Errorf("상수 이름 %s가 겹침: %s / %s", name, prev, where)
+			}
+			taken[name] = where
+			fmt.Fprintf(&b, "\t%s = %q\n", name, v)
+		}
+		b.WriteString(")\n\n")
+	}
+	return b.String(), nil
+}
+
+// handWrittenNames는 dir의 손으로 쓴 Go 파일(생성 파일·테스트 제외)의 최상위 선언 이름 → 파일이다.
+func handWrittenNames(dir, genFile string) (map[string]string, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, p := range paths {
+		if filepath.Base(p) == genFile || strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), p, nil, 0)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range f.Decls {
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				if d.Recv == nil { // 메서드는 타입 안의 이름이라 겹치지 않는다
+					out[d.Name.Name] = p
+				}
+			case *ast.GenDecl:
+				for _, sp := range d.Specs {
+					switch sp := sp.(type) {
+					case *ast.ValueSpec:
+						for _, n := range sp.Names {
+							out[n.Name] = p
+						}
+					case *ast.TypeSpec:
+						out[sp.Name.Name] = p
+					}
+				}
+			}
+		}
+	}
+	return out, nil
 }

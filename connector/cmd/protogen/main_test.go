@@ -43,6 +43,7 @@ func TestRejectsUnsupported(t *testing.T) {
 		"다른 파일 참조":    {`{"type":"object","properties":{"a":{"$ref":"other.json#/x"}}}`, "같은 파일의 #/$defs/만"},
 		"판별 불가 oneOf": {`{"oneOf":[{"type":"string"},{"type":"string","minLength":1}]}`, "판별할 수 없는 oneOf"},
 		"$ref 옆 키워드":  {`{"type":"object","properties":{"a":{"$ref":"#/$defs/X","type":"string"}},"$defs":{"X":{"type":"string"}}}`, "$ref 옆 키워드"},
+		"$ref 옆 값 검사": {`{"type":"object","properties":{"a":{"$ref":"#/$defs/X","maximum":5}},"$defs":{"X":{"type":"integer"}}}`, "$ref 옆 키워드"},
 		"인라인 객체":      {`{"type":"object","properties":{"a":{"type":"object","properties":{"b":{"type":"string"}}}}}`, "인라인 객체"},
 	} {
 		f, err := parseFile("t.json", []byte(c.schema))
@@ -91,5 +92,38 @@ func TestIntWidthAndUnionOrder(t *testing.T) {
 	b, i, n, s := strings.Index(src, "decode(Bool.self)"), strings.Index(src, "decode(Int64.self)"), strings.Index(src, "decode(Double.self)"), strings.Index(src, "decode(String.self)")
 	if !(b < i && i < n && n < s) {
 		t.Errorf("유니언 시도 순서가 Bool < Int64 < Double < String이 아님:\n%s", src)
+	}
+}
+
+// 생성 상수 이름이 비거나, 서로 또는 손으로 쓴 이름과 겹치면 실패한다.
+func TestConstNameCollisions(t *testing.T) {
+	hw, err := handWrittenNames("../../protocol", "protocol_gen.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hw["StatusVersion"] == "" || hw["CapRaw"] == "" || hw["OpUpsert"] != "" {
+		t.Errorf("손으로 쓴 이름 수집이 어긋남: StatusVersion=%q CapRaw=%q OpUpsert=%q", hw["StatusVersion"], hw["CapRaw"], hw["OpUpsert"])
+	}
+	for name, c := range map[string]struct {
+		enum  string
+		taken map[string]string
+		want  string
+	}{
+		"값끼리 겹침":   {`["run.start","run_start"]`, nil, "MsgRunStart가 겹침"},
+		"빈 값":      {`["a",""]`, nil, "빈 값"},
+		"손 상수와 겹침": {`["version"]`, map[string]string{"MsgVersion": "protocol.go"}, "MsgVersion가 겹침: protocol.go"},
+	} {
+		f, err := parseFile("t.json", []byte(`{"type":"object","properties":{"m":{"enum":`+c.enum+`}}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		taken := map[string]string{}
+		for k, v := range c.taken {
+			taken[k] = v
+		}
+		_, err = constDecls([]constSpec{{"Msg", "t.json", rootKey, "m", "doc"}}, map[string]*file{"t.json": f}, taken)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: 오류 %v, want %q", name, err, c.want)
+		}
 	}
 }

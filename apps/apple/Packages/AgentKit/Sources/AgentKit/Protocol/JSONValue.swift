@@ -3,6 +3,8 @@
 /// 아무 JSON 값. 채널마다 모양이 다른 JSON을 잃지 않고 보존한다.
 /// 숫자는 Int64로 읽히면 .integer, 아니면 .number(Double)다. Double은 2^53을 넘는 정수를 깎으므로
 /// (9007199254740993 → …992) 정수를 먼저 시도한다. 1.0처럼 정수로 읽히는 실수는 .integer(1)이 된다(같은 JSON 숫자).
+/// - Int64 범위(±2^63) 밖의 정수는 .number(Double)로 떨어져 정밀도를 잃는다.
+/// - .integer(1)과 .number(1.0)은 같은 JSON 숫자지만 ==는 false다. 숫자를 비교할 때는 두 케이스를 함께 볼 것.
 public enum JSONValue: Codable, Sendable, Equatable {
     case null
     case bool(Bool)
