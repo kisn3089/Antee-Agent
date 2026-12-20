@@ -1,9 +1,12 @@
 // 앱에 내장한 tailnet 노드(ADR-025). TailscaleKit을 쓰는 코드는 이 파일에만 둔다:
-// AgentKit은 TailscaleKit 없이 macOS `swift test`로 돌아야 하고, 노드는 iOS 앱 프로세스 하나에서만 산다(위젯·NSE는 참가하지 않음).
+// AgentKit은 TailscaleKit 없이 macOS `swift test`로 돌아야 하고, 노드는 앱 프로세스 하나에서만 산다(위젯·NSE는 참가하지 않음).
+// iOS 앱과 macOS 앱(연결 탭, ADR-028)이 함께 쓴다. 플랫폼 차이는 호스트 이름과 상태 폴더 위치·보호뿐이다.
 import AgentKit
 import Foundation
 import TailscaleKit
+#if os(iOS)
 import UIKit
+#endif
 
 /// 노드 수명: 시작 → 로그인 단계 조회 → 연결되면 노드를 거치는 URLSession을 내준다. 시스템 Tailscale 앱(VPN)은 쓰지 않는다.
 /// 노드 키가 든 상태 폴더는 백업에서 뺀다. 로거를 넘기지 않아(nil) 앱 로그에 남기지 않고,
@@ -117,16 +120,33 @@ final class Tailnet {
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw URLError(.badServerResponse) }
     }
 
+    #if os(iOS)
     /// Tailscale이 같은 이름을 자동으로 구분한다(antee-iphone-1 …). UIDevice.name은 entitlement 없이는 "iPhone"뿐이라 쓰지 않는다.
     private static var hostName: String { UIDevice.current.userInterfaceIdiom == .pad ? "antee-ipad" : "antee-iphone" }
 
     private static let stateDir = URL.applicationSupportDirectory.appending(path: "tailscale", directoryHint: .isDirectory)
+    #else
+    /// 서버 맥의 커넥터 노드(기본 `antee`)와 겹치지 않는 이름.
+    private static let hostName = "antee-mac"
+
+    /// macOS 앱은 샌드박스가 없어(ADR-028) Application Support가 모든 앱이 함께 쓰는 폴더다. 번들 ID 폴더 안에 둔다.
+    /// 커넥터 노드 상태(~/.antee/tsnet)와는 다른 폴더라, 서버를 켠 맥에서도 두 노드가 섞이지 않는다.
+    private static let stateDir = URL.applicationSupportDirectory
+        .appending(path: Bundle.main.bundleIdentifier ?? "com.antee.mac", directoryHint: .isDirectory)
+        .appending(path: "tailscale", directoryHint: .isDirectory)
+    #endif
 
     /// 노드 개인 키가 든다(비밀). 기기 잠금 후 첫 해제 전에는 읽을 수 없게 하고(안의 새 파일은 폴더의 보호 등급을 물려받음),
     /// iCloud·기기 백업에 넣지 않는다(다른 기기에서 복원되면 같은 노드 키를 두 기기가 쓰게 된다).
+    /// macOS에는 파일 보호 등급이 없어 대신 0700으로 다른 사용자를 막는다(Time Machine 백업 제외는 같다).
     private static func prepareStateDir() throws -> URL {
+        #if os(iOS)
         try FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true,
                                                 attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        #else
+        try FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stateDir.path(percentEncoded: false))
+        #endif
         var dir = stateDir
         var values = URLResourceValues()
         values.isExcludedFromBackup = true

@@ -1,5 +1,5 @@
 #!/bin/sh
-# TailscaleKit.xcframework(기기 + 시뮬레이터)를 libtailscale 소스에서 만든다(ADR-025). 릴리스·Package.swift가 없어 직접 빌드한다.
+# TailscaleKit.xcframework(iOS 기기 + 시뮬레이터 + macOS arm64)를 libtailscale 소스에서 만든다(ADR-025). 릴리스·Package.swift가 없어 직접 빌드한다.
 # 결과: apps/apple/Vendor/TailscaleKit.xcframework (커밋하지 않음). 필요: Xcode, Go(libtailscale go.mod 버전).
 # 사용: sh apps/apple/scripts/build-tailscalekit.sh  → 그다음 cd apps/apple && xcodegen generate
 set -eu
@@ -10,7 +10,9 @@ SHA=6e39932dde8ba75d13a79281cb0792d78e74e79f
 IOS_TARGET=17.0
 # ts_omit_logtail: tsnet이 진단 로그를 log.tailscale.com으로 올리는 기능을 빌드에서 뺀다(ADR-025).
 TAGS=ios,ts_omit_logtail
-STAMP="$SHA $TAGS $IOS_TARGET" # 이 값이 바뀌면 다시 빌드한다
+# macOS(ADR-028): 업스트림 최소 버전 15.0 그대로. arm64만: 서버·클라이언트 대상 맥(Apple 실리콘)만 지원하고 빌드 시간·크기를 반으로 줄인다.
+MACOS_TARGET=15.0
+STAMP="$SHA $TAGS $IOS_TARGET macos-arm64-$MACOS_TARGET" # 이 값이 바뀌면 다시 빌드한다
 
 VENDOR="$(cd "$(dirname "$0")/.." && pwd)/Vendor"
 OUT="$VENDOR/TailscaleKit.xcframework"
@@ -40,14 +42,21 @@ CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="$PWD/swift/script/clangwrap-ios.sh" go b
 CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="$PWD/swift/script/clangwrap-ios-sim-arm.sh" go build -ldflags -w -tags $TAGS -buildmode=c-archive -o libtailscale_ios_sim_arm64.a
 CGO_ENABLED=1 GOOS=ios GOARCH=amd64 CC="$PWD/swift/script/clangwrap-ios-sim-x86.sh" go build -ldflags -w -tags $TAGS -buildmode=c-archive -o libtailscale_ios_sim_x86_64.a
 lipo -create -output libtailscale_ios_sim.a libtailscale_ios_sim_x86_64.a libtailscale_ios_sim_arm64.a
+# macOS: Makefile c-archive와 같은 결과 이름(libtailscale.a)·최소 버전 플래그, 태그만 ts_omit_logtail
+MACOSX_DEPLOYMENT_TARGET=$MACOS_TARGET CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 \
+  CGO_CFLAGS="-mmacos-version-min=$MACOS_TARGET" CGO_LDFLAGS="-mmacos-version-min=$MACOS_TARGET" \
+  go build -tags ts_omit_logtail -buildmode=c-archive -o libtailscale.a
 cd swift
 build "TailscaleKit (iOS)" 'generic/platform=iOS'
 build "TailscaleKit (Simulator)" 'generic/platform=iOS Simulator'
+xcodebuild build -quiet -scheme "TailscaleKit (macOS)" -derivedDataPath build -configuration Release -destination 'generic/platform=macOS' \
+  CODE_SIGNING_ALLOWED=NO ARCHS=arm64 MACOSX_DEPLOYMENT_TARGET=$MACOS_TARGET
 
 rm -rf "$OUT"
 xcodebuild -create-xcframework \
   -framework build/Build/Products/Release-iphoneos/TailscaleKit.framework \
   -framework build/Build/Products/Release-iphonesimulator/TailscaleKit.framework \
+  -framework build/Build/Products/Release/TailscaleKit.framework \
   -output "$OUT"
 echo "$STAMP" > "$OUT/.sha"
 echo "완료: $OUT"

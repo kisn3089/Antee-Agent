@@ -46,7 +46,7 @@ Slack·Telegram으로 받던 알림/지시를 아바타·파일 뷰어·푸시·
 |---|---|---|
 | `connector/` | 맥미니 **에이전트 계정**에 상주하는 데몬. LLM 없는 일반 프로그램(에이전트 아님). tsnet으로 tailnet에 노드로 참가, HTTP API(SSE + POST, ADR-016), 에이전트 어댑터, 권한 정책, 레지스트리, 푸시 발송 | Go, `tailscale.com/tsnet` |
 | `apps/apple/macOS/Bridge/` + `Packages/BridgeKit/` | **브리지.** 본인 macOS 계정(iCloud 로그인)에서 도는 헬퍼. 메시지 실시간 감시, EventKit, 사진 조회, Antee 폴더 단축어 실행, 승인 후 파일 복사, 접근 로그. 사용자 데이터 접근의 유일한 관문 | Swift (ADR-008) |
-| `apps/apple/` | iOS·iPadOS·macOS·watchOS 앱 (하나의 Xcode 프로젝트, 타깃 분리) | Swift 6, SwiftUI, Observation |
+| `apps/apple/` | iOS·iPadOS·macOS·watchOS 앱 (하나의 Xcode 프로젝트, 타깃 분리). 공용 화면은 `Shared/`. macOS 앱은 서버(번들 커넥터를 LaunchAgent로)·연결 탭(ADR-028) | Swift 6, SwiftUI, Observation |
 | `apps/apple/Packages/AgentKit/` | 앱 공용 Swift 패키지: 프로토콜 모델, 연결 클라이언트, 오프라인 큐 | Swift Package |
 | `broker/` (P3.7에 생성) | **브로커.** 숨김 macOS 계정에서 LaunchDaemon으로 도는 자격 증명 프로그램. `login`·`fill_otp`만 제공, 값을 돌려주지 않음. 커넥터와 별도 Go 모듈이며 커넥터 코드를 import하지 않는다 | Go (ADR-015) |
 | `push-gateway/` | APNs 키를 보관하고 암호화된 알림을 APNs로 전달만 하는 서버 | TypeScript, Cloudflare Workers |

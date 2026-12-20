@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  맥 앱 서버 모드의 커넥터 LaunchAgent(ADR-028). 앱 번들 Contents/Library/LaunchAgents/에 들어가고
+  SMAppService.agent(plistName:)가 등록·해제한다. 앱 창을 닫아도 돌고, 로그인하면 다시 시작한다.
+  비밀(Hermes 키·tailnet 키)은 여기 넣지 않는다(ADR-017). 커넥터가 설정 폴더 ~/.antee에서 0600 파일로 읽는다.
+  레이블은 `antee setup`(P1.5) LaunchAgent와 같다: 둘을 함께 설치하면 launchd가 두 번째를 거절해 커넥터가 둘 뜨지 않는다.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.antee.connector</string>
+	<key>BundleProgram</key>
+	<string>Contents/MacOS/connector</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>connector</string>
+		<string>daemon</string>
+	</array>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>com.antee.mac</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<!-- 실패(0이 아닌 종료)면 다시 띄운다(launchd 기본 10초 간격). 정상 종료(SIGTERM → 0)면 두지 않는다. -->
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+</dict>
+</plist>

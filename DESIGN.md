@@ -137,7 +137,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - **형식은 JSON (2026-12-17 결정).** 표준 라이브러리만으로 읽는다(`encoding/json`, YAML 파서 의존성 없음). `antee setup`이 만들고 고치는 파일이라 다시 써도 잃을 주석이 없고, 문구 표·권한 매니페스트·`proto/` JSON Schema와 형식이 같다. YAML의 장점(주석)은 이 문서와 스키마 설명으로 대신한다. 비교한 근거: 사람이 매일 고치는 파일이 아니고, YAML은 다시 쓸 때 주석·순서가 깨지기 쉬우며 따옴표 없는 값의 타입 추측(`on`, `0755`)이 위험하다.
 - **철자가 다른 키·값 뒤 데이터는 거절**(시작 실패). `encoding/json` 특성상 키 대소문자 차이와 중복 키는 잡지 않는다(오타 방지 장치이지 보안 경계가 아님). 그래서 키는 그 기능이 구현될 때 받는다. 지금 받는 키는 `agents`·`node.hostname`(기본 `antee`)·`auth.allow_users`다(아래 예시의 나머지는 계획).
 - 상대 경로는 설정 폴더 기준(`~`는 펼치지 않고 거절). API 키 파일은 그룹·다른 사용자 권한이 있으면 시작 실패(0600, ADR-017).
-- 시작 순서: 설정 → 문구 표(`summary.Load`, 설정 폴더의 `tool-phrases.json`) → 키 파일 → 클라이언트. 하나라도 틀리면 아무것도 띄우지 않고 실패. 그 뒤 에이전트마다 백그라운드로 도구 목록을 받아 문구 표와 대조한다(PROTOCOL.md §3.3 "도구 진행 문구"). Hermes가 꺼져 있어도 시작은 막지 않는다. 이어서 수신함(`inbox.jsonl`, 잠금으로 커넥터가 둘 뜨는 것을 막음) → tsnet 노드(처음이면 로그인 URL을 링크·QR로 터미널에 띄우고 기다림) → 기기 목록(`devices.json`) → 세션·전송 → HTTPS `:443` + 페어링 소켓(`connector.sock`). 종료는 HTTP를 먼저 멈춘 뒤 실행 펌프·노드를 닫는다.
+- 시작 순서: 설정 → 문구 표(`summary.Load`, 설정 폴더의 `tool-phrases.json`) → 키 파일 → 클라이언트. 하나라도 틀리면 아무것도 띄우지 않고 실패. 그 뒤 에이전트마다 백그라운드로 도구 목록을 받아 문구 표와 대조한다(PROTOCOL.md §3.3 "도구 진행 문구"). Hermes가 꺼져 있어도 시작은 막지 않는다. 이어서 수신함(`inbox.jsonl`, 잠금으로 커넥터가 둘 뜨는 것을 막음) → tsnet 노드(처음이면 로그인 URL을 링크·QR로 터미널에 띄우고 기다림) → 기기 목록(`devices.json`) → 세션·전송 → HTTPS `:443`. 로컬 소켓(`run/connector.sock`, PROTOCOL.md §2)은 수신함 잠금 바로 뒤, tsnet 노드 **전**에 연다(맥 앱이 로그인 주소를 받게, ADR-028). `connector daemon`은 같은 실행에 표준 에러를 설정 폴더 `connector.log`(0600, 시작 때 1MB 넘으면 비움)로 돌린다(맥 앱 LaunchAgent용). 종료는 HTTP를 먼저 멈춘 뒤 실행 펌프·노드를 닫는다.
 - 허용 사용자: 커넥터 노드를 로그인한 tailnet 사용자는 늘 허용, 그 밖은 `auth.allow_users`(로그인 이름). 태그 노드는 사람이 아니라 거절한다(2026-12-18 결정).
 - 폴더 나눔: 설정·상태·비밀(`connector.json`, `tool-phrases.json`, `secrets/`, `tsnet/`, `devices.json`, `inbox.jsonl`, `halted.json`(킬 스위치 상태, ADR-023), `run/connector.sock`, `connector.db`, `backup/`)은 `~/.antee`(0700 권장: 노드 키·소켓이 있다), 큰 데이터(아바타 외형, 에이전트 Chrome 프로필)는 `~/Library/Application Support/antee`.
 
@@ -181,8 +181,8 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 
 | 타깃 | 역할 |
 |---|---|
-| iOS/iPadOS 앱 | 메인 단말. 대화, 아바타, 파일, 승인, 설정. 내장 tailnet 노드(`iOS/Tailnet.swift`, ADR-025)는 이 타깃에만 있다 |
-| macOS 앱 | 같은 SwiftUI 코드 재사용 + 메뉴바 상주. 추후 커넥터 내장 옵션 (Rex의 macOS 앱이 서버를 내장하는 방식과 유사) |
+| iOS/iPadOS 앱 | 메인 단말. 대화, 아바타, 파일, 승인, 설정. 내장 tailnet 노드(`Shared/Tailnet.swift`, ADR-025)는 iOS·macOS 앱 프로세스에만 있다(위젯·NSE 없음) |
+| macOS 앱 | 한 앱에 **서버**(이 맥에서 커넥터를 LaunchAgent로 실행, 맥미니에서는 에이전트 계정)와 **연결**(다른 맥의 서버에 페어링하는 클라이언트, `Shared/` 화면 재사용)을 나눠 둔다. Rex의 macOS 앱과 같은 방식(ADR-028). 메뉴바 상주는 후속 |
 | watchOS 앱 | 알림, 승인/거절, 컴플리케이션(에이전트 상태), 음성 지시 |
 | Notification Service Extension | 암호화된 푸시 복호화 후 표시 |
 | App Intents (앱 내) | 단축어·Siri용 부품 |
@@ -193,6 +193,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - `Client/` — 페어링(`PairingLink`, 페어링한 커넥터 기억 `PairedConnector`: host만 저장, 비밀 없음, 요청 세션은 호출마다 받음), 내장 tailnet 로그인 단계 해석(`TailnetLogin`: 노드 상태 JSON → 화면 단계, TailscaleKit에 의존하지 않음), 전송 계약 `ConnectorTransport`(구현 `URLSessionTransport`: SSE + POST), 재연결(`Connection`: `Last-Event-ID`, 지수 백오프, 403이면 중단. SSE 순번은 `StreamCursor`에 두어 세션이 바뀌어 `Connection`을 새로 만들어도 이어 받음)
 - `Queue/` — 오프라인 이벤트 큐. App Group 컨테이너의 `outbox/`에 프레임당 파일 하나, 2xx 후 삭제. 앱·위젯·NSE·App Intents가 공유하고 워치는 아이폰이 중계(ADR-021)
 - `Crypto/` — 기기 키 쌍 생성, 키체인(App Group 공유) 저장, 복호화
+- `Server/` — macOS 전용(`#if os(macOS)`). 서버 탭의 처음 설정(`ServerSetup`: `~/.hermes/.env` 읽기 → 동의 후 `connector.json`·`secrets/hermes.key` 0600 쓰기)과 커넥터 로컬 소켓 클라이언트(`LocalConnector`, `ServerState`). ADR-028
 - `State/` — 상태 레코드 저장소(`StatusStore`: upsert·clear·snapshot, 에이전트당 256개)와 아바타 표현 상태 합성(PROTOCOL.md §4.6)
   - 대화 기록(`ChatStore`): 스트림 하나를 읽어 AG-UI 이벤트로 메시지·도구 작업 로그를 쌓고(같은 봉투 id는 한 번만), 상태 레코드는 `StatusStore`에 넘긴다. 보내기(`run.start`·`run.cancel`)는 `Outbox`에 넣은 뒤 비운다. 취소할 실행·상태 표시는 상태 레코드에서만 읽는다. 큐 폴더는 App Group이 없으면(서명 전, ADR-024) 앱의 Application Support
 - 공용 화면 `apps/apple/Shared/` — 에이전트 목록·대화·도구 작업 로그 줄·상태 표시. iOS·macOS 타깃이 함께 컴파일한다(UIKit 전용 API 금지)
@@ -417,9 +418,10 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 ├── go.work                # connector·broker 모듈 묶음 (broker/ 생성 시 추가)
 ├── apps/apple/
 │   ├── project.yml        # XcodeGen 설정. Antee.xcodeproj는 여기서 생성하고 커밋하지 않음 (ADR-024)
-│   ├── scripts/build-tailscalekit.sh  # libtailscale 고정 커밋 → Vendor/TailscaleKit.xcframework (커밋하지 않음, ADR-025)
-│   ├── Shared/            # SwiftUI 화면 (플랫폼 공용, macOS 타깃이 생길 때 iOS/에서 옮김)
-│   ├── iOS/ macOS/ watchOS/
+│   ├── scripts/build-tailscalekit.sh  # libtailscale 고정 커밋 → Vendor/TailscaleKit.xcframework (iOS + macOS arm64, 커밋하지 않음, ADR-025·028)
+│   ├── scripts/build-connector.sh     # connector/ → Vendor/connector (macOS 앱 번들에 넣음, 커밋하지 않음, ADR-028)
+│   ├── Shared/            # SwiftUI 화면 (iOS·macOS 공용: tailnet 로그인·페어링·연결, ADR-028)
+│   ├── iOS/ macOS/ watchOS/   # macOS/: 서버 탭 + LaunchAgents/com.antee.connector.plist
 │   ├── macOS/Bridge/      # 브리지 (로그인 항목/헬퍼)
 │   ├── NotificationService/
 │   └── Packages/
@@ -435,12 +437,12 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 | 단계 | 내용 | 예상 | 완료 기준 (Definition of Done) |
 |---|---|---|---|
 | P0 | connector 뼈대: tsnet 노드, SSE + POST, `hello/welcome`, Hermes 어댑터, `message.send→delta` | 2–3주 | tailnet의 다른 기기에서 `curl`(`-N /v1/stream` + `POST /v1/frames`)로 Hermes와 스트리밍 대화가 됨. 끊었다가 `Last-Event-ID`로 붙으면 빠진 이벤트가 옴. 허용 목록 밖 사용자는 거절됨 |
-| P1 | iOS/iPadOS 앱: 커넥터 등록, 에이전트 목록, 스트리밍 대화(AG-UI), 도구 작업 로그, 상태 레코드 기반 상태 표시 | 3–4주 | 폰에서 맥미니 Hermes와 대화하고 도구 진행 상황이 실시간으로 보임 |
+| P1 | iOS/iPadOS 앱 + **macOS 앱 서버·연결(ADR-028, P3에서 앞당김)**: 커넥터 등록, 에이전트 목록, 스트리밍 대화(AG-UI), 도구 작업 로그, 상태 레코드 기반 상태 표시 | 3–4주 | 폰에서 맥미니 Hermes와 대화하고 도구 진행 상황이 실시간으로 보임. macOS 앱: ADR-028 성공 기준(터미널 없이 서버 켜기 → 페어링 → "연결됨") |
 | P1.5 | 설치기: Homebrew tap, `antee setup`(Hermes 공급자 탐지·호환 게이트·동의 후 API 서버 켜기·키 복사), LaunchAgent, tsnet 로그인 QR, 앱 페어링 QR, 단일 계정 모드, `browser_vault` 경고, `antee uninstall` (ADR-017) | 1–2주 | API 서버가 꺼진 기존 Hermes 사용자 맥(본인 계정)에서 `brew install` + `antee setup`만으로 아이폰 앱 대화가 됨. `.env` 백업이 생기고, 키가 `ps`·launchd plist·로그·터미널 출력 어디에도 없음. Hermes는 `127.0.0.1` 유지. 호환 안 되는 Hermes는 이유와 함께 중단. 단일 계정 모드에서 브리지·브로커·computer use가 `needs_setup`으로 보임. `antee uninstall` 뒤 `.env` 해시가 설치 전과 같고, LaunchAgent가 없고, tailnet에서 노드가 사라짐 |
 | P2 | push-gateway, 기기 등록, 암호화 푸시, NSE, 승인 액션, 루틴 + App Intents 4종 | 2–3주 | 앱 종료 상태에서 승인 알림 수신 → 버튼으로 승인 → 에이전트가 진행. 단축어로 루틴 실행 성공 |
 | P2.5 | 생성형 UI: A2UI 검증·저장(커넥터), `antee_ui` MCP 도구, SwiftUI 렌더러(기본 카탈로그 + Map·Chart·FilePreview·OpenLink), `ask` 모드 ↔ `blocked(question)` | 2–3주 | Hermes가 `antee_ui.show(mode=ask)`로 선택지를 띄우고, iPhone에서 고른 값이 도구 결과로 에이전트에 돌아감. 카탈로그 밖 surface는 커넥터가 거절. 재연결 후 열린 surface 복원 |
 | P2.2 | 도구 호출 가드: `antee-guard` 플러그인(허용·승인·차단, 감싸기, 가림, 기록), Hermes 고정 설정, root 점검기 `com.antee.guardd`, `antee update-agent` (ADR-027) | 1–2주 | ADR-027 성공 기준 4개를 맥미니 실측 스크립트로 통과. 단일 계정 모드에서는 플러그인만 설치되고 앱에 "가드레일만"이 보임 |
-| P3 | macOS 앱 (공용 SwiftUI + 메뉴바) | 2주 | Mac에서 같은 세션이 동기화되어 보임 |
+| P3 | macOS 앱 나머지: 대화·메뉴바 상주 (서버·연결은 P1로 앞당김, ADR-028) | 1–2주 | Mac에서 같은 세션이 동기화되어 보임 |
 | P3.5 | 브리지: 두 계정 구조, 공유 작업 폴더, 메시지 실시간 감시, 승인 후 복사, 접근 로그 (사진·단축어 실행은 이후) | 2–3주 | 단일 계정 모드에서 `antee setup --split`으로 전환하면 재페어링 없이 같은 기기로 이어지고, 본인 계정의 API 서버 설정이 원복됨. 새 iMessage/SMS가 수 초 안에 커넥터에 `sensor.event`로 도착. 승인 후 파일 복사 동작. 접근 기록 화면에 표시 |
 | P3.7 | 자격 증명 브로커 ① 보안 입력 카드(1회용·저장) + origin 대조 + `login`·`fill_otp` ② 1Password 선택 공급자 (§14-13·15 실측 후) | 2–3주 | ①: 아이폰 카드로 입력한 값으로 에이전트가 로그인하고, 도구 결과·로그·스크린샷 어디에도 값이 없음. 다른 origin 페이지에서는 입력 거부. 문자 OTP가 `challenge_ref`로만 전달됨 ②: `op://` 참조 항목이 Face ID 승인 후에만 조회됨 |
 | P4 | 파일 뷰어 | 1–2주 | allowlist 폴더 탐색, md·PDF·이미지 미리보기. path traversal 테스트 통과 |
@@ -961,6 +963,26 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
   - 단일 계정 모드는 가드레일만 있다. 앱에 그 사실을 보인다.
   - 훅의 `modify`로 감싼 뒤의 명령 문자열을 Hermes 내장 탐지·`approvals.deny`가 보게 될 수 있다(추정, §14-25 ②). 그래서 우리 훅이 감싸기 전 원래 명령을 먼저 판정한다.
   - computer use 좌표 클릭은 OS 실행 통제가 생기기 전까지 막지 못한다.
+
+### ADR-028 macOS 앱 하나로 서버·클라이언트를 나눠 켠다 (Rex 방식, 커넥터 번들)
+- 맥락: 실사용 테스트를 터미널 세팅 대신 앱으로 하고 싶다(2026-12-20 사용자 결정). §5.2는 macOS 앱을 P3로, 커넥터 내장을 "추후"로 두었다.
+- 요구사항: 목적 — 터미널 명령 없이 맥미니에 커넥터를 띄우고 아이폰·맥북 앱이 붙는 실사용 테스트. 대상 — 맥미니 **에이전트 계정(`antee`)**(ADR-014 화면 세션·두 계정 구조와 같다)과 본인 맥북·아이폰. 제약 — QR 페어링 유지(허용 사용자 **그리고** 페어링한 기기, PROTOCOL.md §2), Hermes 키 규칙(ADR-017), 서명 보류(ADR-024). 성공 기준 — **맥미니 antee 계정에 앱 설치 → 서버 켜기 → 앱 안에서 tailnet 로그인 → 페어링 QR 표시 → 아이폰/맥북 앱이 QR로 페어링해 '연결됨'. 터미널 명령 없음.** 범위 밖 — 대화 UI(병렬 PR), 본인 계정 브리지, Homebrew 설치기(P1.5), Network Extension 필터, App Store·공증, 자동 업데이트.
+- 결정:
+  - **앱 하나, 역할 둘(탭):** "서버" — 이 맥에서 커넥터를 켠다(에이전트가 이 맥에서 돈다). "연결" — 다른 맥의 서버에 페어링하는 클라이언트. 맥북에도 같은 앱을 깔고 연결 탭만 쓴다. 서버를 켠 맥이 자기 자신에 붙는 것은 지금 하지 않는다(커넥터가 같은 맥 요청을 거절, PROTOCOL.md §2).
+  - **커넥터 번들 + LaunchAgent:** `scripts/build-connector.sh`가 `connector/`를 `Vendor/connector`(arm64, `-trimpath`, 커밋 안 함)로 빌드하고 `project.yml`이 `Contents/MacOS/connector`로 복사·앱 서명으로 재서명한다. `Contents/Library/LaunchAgents/com.antee.connector.plist`(`BundleProgram`, 인자 `daemon`, `RunAtLoad`, 실패 시에만 재시작)를 `SMAppService.agent(plistName:)`로 등록·해제한다(토글). 앱 창을 닫아도 돌고 로그인하면 다시 시작한다. 레이블은 `antee setup`(P1.5)과 같아 둘을 함께 설치하면 launchd가 두 번째를 거절한다(커넥터 둘 방지는 수신함 잠금도 한다). launchd plist는 `~`를 펼치지 않아 `StandardErrorPath`로 설정 폴더를 못 가리키므로 `connector daemon`이 fd 2를 `~/.antee/connector.log`(0600)로 돌린다. 앱은 커넥터가 응답하지 않을 때 이 로그 끝 20줄을 보인다.
+  - **로컬 소켓 확장(최소):** 기존 페어링 소켓에 명령 한 줄(`state`|`pair`) → JSON 한 줄(`proto/schema/local.schema.json`)을 둔다. tsnet 노드 전에 열어 로그인 주소를 앱이 받고, `running`이면 host·페어링 기기 수, `pair`면 링크. 같은 계정 0600/0700이라 새 노출은 없다(에이전트는 이미 같은 계정에서 소켓에 닿는다, PROTOCOL.md §2 남은 위협). HTTP 엔드포인트로 내지 않은 이유: 로그인 주소·토큰을 tailnet에 노출하지 않으려고.
+  - **처음 설정은 읽기 + 동의 후 두 파일만:** `~/.hermes/.env`에서 `API_SERVER_ENABLED`·`API_SERVER_KEY`·`API_SERVER_HOST`(루프백만)·`API_SERVER_PORT`를 읽고, `~/.local/bin/hermes`(킬 스위치) 존재를 본다. 사용자가 "동의하고 설정 만들기"를 누를 때만 `~/.antee/secrets/hermes.key`(0600, 처음부터 0600으로 만든 임시 파일 → rename)와 `~/.antee/connector.json`(`127.0.0.1:<port>`, 0600)을 쓴다. 이미 있는 `connector.json`은 고치지 않는다. 키는 화면·로그·인자·plist에 내지 않는다(ADR-017). API 서버가 꺼져 있으면 Hermes 설정을 고치지 않고 할 일을 안내한다(고치는 것은 P1.5 `antee setup`). 로직은 `AgentKit/Server/`(`#if os(macOS)`, `swift test`로 검증), 앱 타깃에는 `SMAppService`와 화면만.
+  - **App Sandbox 없음:** `~/.hermes`를 읽고 `~/.antee`에 쓰고 번들 안 커넥터를 LaunchAgent로 띄워야 해서 샌드박스로는 동작할 수 없다. 대신 Hardened Runtime은 켠다. 클라이언트 tailnet 노드 상태는 샌드박스 없는 공용 Application Support라 `com.antee.mac/tailscale`(0700, 백업 제외)에 둔다. 커넥터 노드(`~/.antee/tsnet`)와 섞이지 않는다.
+  - **클라이언트 화면 공유:** iOS 화면(`Tailnet`·`TailnetLoginView`·`PairingView`·`ConnectedView`·`RootView`)을 `apps/apple/Shared/`로 옮겨 두 타깃이 컴파일한다. 플랫폼 차이만 `#if os(...)`: macOS는 카메라 스캔 없이 링크 붙여넣기, tailnet 로그인은 기본 브라우저(맥 앱은 나가도 일시정지되지 않음), 노드 호스트 이름 `antee-mac`. 연결 탭을 처음 열 때만 노드를 띄워 서버 전용 맥미니에는 클라이언트 노드가 생기지 않는다.
+  - **arm64만, macOS 15+:** TailscaleKit macOS 조각(`build-tailscalekit.sh`)과 커넥터 모두 arm64. 대상 맥(맥미니·맥북)은 Apple 실리콘이고 빌드 시간·크기가 반이다. 최소 버전은 TailscaleKit 업스트림의 macOS 15.0을 그대로 쓴다(iOS처럼 낮추지 않음, 낮출 이유가 없다).
+  - **서명:** CI는 `CODE_SIGNING_ALLOWED=NO`로 빌드만 한다. `SMAppService` 등록과 번들 커넥터 실행은 서명된 앱이어야 하므로, 직접 실행은 Xcode에서 개인 팀(Personal Team)으로 서명해 실행한다. 번들 ID `com.antee.mac`.
+  - shortcut: 공증·배포 서명 전이라 다른 계정(맥미니 antee)으로 앱을 옮기면 Gatekeeper가 막을 수 있다. 그 계정에서 Xcode로 직접 빌드·실행하거나 서명 설정 뒤 배포한다.
+- 대안:
+  - **커넥터를 앱 프로세스 안에서 실행(Go c-archive 링크):** 창을 닫거나 앱이 죽으면 서버가 멈추고, 로그인 시 자동 시작이 따로 필요하다. 기각.
+  - **앱이 `~/Library/LaunchAgents`에 plist를 직접 쓰고 `launchctl` 호출:** 동작하지만 SMAppService가 같은 일을 시스템 설정 "로그인 항목"과 함께 해 준다(사용자가 끄고 켤 수 있음). 기각.
+  - **상태용 HTTP 엔드포인트:** tailnet에 로그인 주소·토큰 발급 경로가 생긴다. 기각.
+  - **유니버설(arm64 + x86_64):** Intel 맥은 대상이 아니고 빌드가 두 배. 필요해지면 스크립트에 조각만 더한다.
+- 대가: 앱에 Go 바이너리 두 벌(커넥터 약 20MB, TailscaleKit 약 25MB)이 들어간다. 서명된 실행·SMAppService 승인 흐름·맥미니 antee 계정 실측은 아직이다.
 
 ## 13. 용어집
 

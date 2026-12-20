@@ -64,11 +64,11 @@ jobs:
         with:
           path: apps/apple/Vendor/TailscaleKit.xcframework
           key: tailscalekit-${{ hashFiles('apps/apple/scripts/build-tailscalekit.sh') }}
+      # Go: TailscaleKit 빌드(캐시 없을 때)와 macOS 앱에 넣는 커넥터 빌드(매번, ADR-028)에 쓴다.
       - uses: actions/setup-go@v5
-        if: steps.tskit-cache.outputs.cache-hit != 'true'
         with:
-          # shortcut: Go 버전이 캐시 키에 없다. 같은 스크립트로 다른 Go가 결과를 바꾸면 키에 go-version을 넣는다.
-          go-version: "1.27.x" # libtailscale go.mod의 go 버전 이상
+          # shortcut: Go 버전이 TailscaleKit 캐시 키에 없다. 같은 스크립트로 다른 Go가 결과를 바꾸면 키에 go-version을 넣는다.
+          go-version: "1.27.x" # libtailscale·connector go.mod의 go 버전 이상
           cache: false
       - name: TailscaleKit 빌드
         if: steps.tskit-cache.outputs.cache-hit != 'true'
@@ -79,6 +79,13 @@ jobs:
         working-directory: apps/apple
         run: |
           brew install xcodegen # shortcut: xcodegen 버전 미고정, 생성 결과가 바뀌어 CI가 깨지면 릴리스 zip 버전 고정으로
+          sh scripts/build-connector.sh # project.yml이 macOS 앱 번들용 Vendor/connector를 가리켜 생성 전에 있어야 한다(ADR-028)
           xcodegen generate
           xcodebuild -project Antee.xcodeproj -scheme Antee -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build
+      # macOS 앱(ADR-028): 위에서 만든 프로젝트·커넥터로 서명 없이 빌드만.
+      - name: macOS 앱 빌드
+        working-directory: apps/apple
+        run: |
+          xcodebuild -project Antee.xcodeproj -scheme AnteeMac -destination 'generic/platform=macOS' \
             CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build
