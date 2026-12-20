@@ -216,16 +216,26 @@ func CheckSchema(t testing.TB, envs []protocol.Envelope) {
 }
 
 func schemaErrors(envs []protocol.Envelope) ([]string, error) {
-	var vs [5]validator
+	var vs [6]validator
 	for i, rel := range []string{"schema/envelope.schema.json", "schema/status.schema.json", "vendor/ag-ui/1.0/schema.json",
-		"schema/tool-summary.schema.json", "schema/antee.schema.json"} {
+		"schema/tool-summary.schema.json", "schema/antee.schema.json", "schema/approval-activity.schema.json"} {
 		root, err := load(rel)
 		if err != nil {
 			return nil, err
 		}
 		vs[i] = validator{root}
 	}
-	envV, stV, agV, sumV, anV := vs[0], vs[1], vs[2], vs[3], vs[4]
+	envV, stV, agV, sumV, anV, apV := vs[0], vs[1], vs[2], vs[3], vs[4], vs[5]
+	// activity는 Antee가 모양을 정한 활동(이벤트·메시지 공통)의 content를 검사한다.
+	activity := func(a map[string]any, path string) []string {
+		switch a["activityType"] {
+		case protocol.ActivityToolSummary:
+			return sumV.validate(sumV.root, a["content"], path+".content")
+		case protocol.ActivityApproval:
+			return apV.validate(apV.root, a["content"], path+".content")
+		}
+		return nil
+	}
 	var errs []string
 	for i, env := range envs {
 		b, err := json.Marshal(env)
@@ -254,12 +264,20 @@ func schemaErrors(envs []protocol.Envelope) ([]string, error) {
 			for _, p := range anV.validate(anV.root, body, "body") {
 				errs = append(errs, pre+p)
 			}
+			if body["type"] == protocol.MsgThreadMessagesResult { // 담긴 메시지는 AG-UI Message 원형이어야 한다
+				for j, m := range anyList(body["messages"]) {
+					path := fmt.Sprintf("body.messages[%d]", j)
+					for _, p := range append(agV.validate(asNode(asNode(agV.root["$defs"])["Message"]), m, path), activity(asNode(m), path)...) {
+						errs = append(errs, pre+p)
+					}
+				}
+			}
 		case protocol.ChAGUI:
 			for _, p := range agV.validateAGUI(body) {
 				errs = append(errs, pre+p)
 			}
-			if body["type"] == protocol.TypeActivitySnapshot && body["activityType"] == protocol.ActivityToolSummary {
-				for _, p := range sumV.validate(sumV.root, body["content"], "body.content") {
+			if body["type"] == protocol.TypeActivitySnapshot {
+				for _, p := range activity(body, "body") {
 					errs = append(errs, pre+p)
 				}
 			}

@@ -12,7 +12,13 @@
     { "$ref": "#/$defs/ApprovalRespond" },
     { "$ref": "#/$defs/ClarifyRespond" },
     { "$ref": "#/$defs/AgentHalt" },
-    { "$ref": "#/$defs/AgentResume" }
+    { "$ref": "#/$defs/AgentResume" },
+    { "$ref": "#/$defs/ThreadList" },
+    { "$ref": "#/$defs/ThreadListResult" },
+    { "$ref": "#/$defs/ThreadMessages" },
+    { "$ref": "#/$defs/ThreadMessagesResult" },
+    { "$ref": "#/$defs/ThreadUpdate" },
+    { "$ref": "#/$defs/ThreadUpserted" }
   ],
   "$defs": {
     "Hello": {
@@ -67,7 +73,7 @@
       "properties": {
         "type": { "const": "run.start" },
         "agentId": { "type": "string", "minLength": 1, "description": "welcome.agents[].id" },
-        "threadId": { "type": "string", "minLength": 1, "description": "이어갈 대화. 없으면 커넥터가 새로 만든다 (Hermes session_id)" },
+        "threadId": { "type": "string", "minLength": 1, "maxLength": 128, "description": "이어갈 대화. 없으면 커넥터가 새로 만든다 (Hermes session_id)" },
         "input": { "type": "string", "minLength": 1, "description": "사용자 메시지" }
       },
       "required": ["type", "agentId", "input"],
@@ -121,6 +127,94 @@
         "type": { "const": "agent.resume" }
       },
       "required": ["type"],
+      "additionalProperties": false
+    },
+    "Thread": {
+      "type": "object",
+      "description": "대화 하나 (PROTOCOL.md §6B). 진행 상태는 넣지 않는다: 상태 레코드 run/<lastRunId>에서 읽는다",
+      "properties": {
+        "threadId": { "type": "string", "minLength": 1 },
+        "agentId": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "titleSource": { "enum": ["auto", "agent", "user"], "description": "auto=첫 사용자 메시지 앞부분, agent=에이전트 요약, user=사용자가 바꿈(항상 우선)" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "마지막 메시지 시각, 목록 정렬 키" },
+        "archived": { "type": "boolean" },
+        "lastRunId": { "type": "string", "description": "마지막 실행. 아직 실행이 없으면 없음" },
+        "preview": { "type": "string", "maxLength": 80, "description": "마지막 사용자·어시스턴트 글 앞부분. 명령 원문 없음" }
+      },
+      "required": ["threadId", "agentId", "title", "titleSource", "createdAt", "updatedAt", "archived"],
+      "additionalProperties": false
+    },
+    "ThreadList": {
+      "type": "object",
+      "description": "앱→커넥터. 대화 목록 한 쪽(최근 활동 순). 응답 본문(200)은 thread.list.result",
+      "properties": {
+        "type": { "const": "thread.list" },
+        "agentId": { "type": "string", "minLength": 1, "description": "없으면 모든 에이전트" },
+        "archived": { "type": "boolean", "description": "true면 보관한 대화만, 없거나 false면 보관하지 않은 대화만" },
+        "before": { "type": "string", "minLength": 1, "description": "앞 응답의 nextBefore" },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "없으면 50" }
+      },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "ThreadListResult": {
+      "type": "object",
+      "description": "커넥터→앱. thread.list의 응답이자 재연결 스냅샷의 마지막 이벤트(보관하지 않은 대화의 첫 쪽)",
+      "properties": {
+        "type": { "const": "thread.list.result" },
+        "threads": { "type": "array", "items": { "$ref": "#/$defs/Thread" } },
+        "nextBefore": { "type": "string", "description": "다음 쪽 커서(불투명). 없으면 마지막 쪽" }
+      },
+      "required": ["type", "threads"],
+      "additionalProperties": false
+    },
+    "ThreadMessages": {
+      "type": "object",
+      "description": "앱→커넥터. 대화 기록 한 쪽(최신 쪽부터 거꾸로). 응답 본문(200)은 thread.messages.result",
+      "properties": {
+        "type": { "const": "thread.messages" },
+        "threadId": { "type": "string", "minLength": 1 },
+        "before": { "type": "string", "minLength": 1, "description": "앞 응답의 nextBefore" },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "없으면 50" }
+      },
+      "required": ["type", "threadId"],
+      "additionalProperties": false
+    },
+    "ThreadMessagesResult": {
+      "type": "object",
+      "description": "커넥터→앱. thread.messages의 응답",
+      "properties": {
+        "type": { "const": "thread.messages.result" },
+        "threadId": { "type": "string", "minLength": 1 },
+        "messages": { "type": "array", "items": { "type": "object" }, "description": "AG-UI 1.0 Message 원형(proto/vendor/ag-ui/1.0/schema.json#/$defs/Message), 오래된 것→최신 순" },
+        "nextBefore": { "type": "string", "description": "더 오래된 쪽 커서(불투명). 없으면 대화의 처음" },
+        "seq": { "type": "integer", "description": "이 순번까지의 스트림 이벤트가 만든 기록은 모두 들어 있다. 뒤 이벤트의 기록도 이미 들어 있을 수 있어 messageId로 합친다" }
+      },
+      "required": ["type", "threadId", "messages", "seq"],
+      "additionalProperties": false
+    },
+    "ThreadUpdate": {
+      "type": "object",
+      "description": "앱→커넥터. 제목·보관 변경. title·archived 중 하나는 있어야 한다. 결과는 thread.upserted, 실패는 requestId를 단 error",
+      "properties": {
+        "type": { "const": "thread.update" },
+        "threadId": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100, "description": "제어 문자·공백만 있는 제목은 거절. titleSource는 user가 된다" },
+        "archived": { "type": "boolean" }
+      },
+      "required": ["type", "threadId"],
+      "additionalProperties": false
+    },
+    "ThreadUpserted": {
+      "type": "object",
+      "description": "커넥터→앱. 대화가 생기거나 제목·보관·마지막 활동이 바뀜. 레코드처럼 전체 교체",
+      "properties": {
+        "type": { "const": "thread.upserted" },
+        "thread": { "$ref": "#/$defs/Thread" }
+      },
+      "required": ["type", "thread"],
       "additionalProperties": false
     }
   }

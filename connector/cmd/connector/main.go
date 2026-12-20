@@ -27,6 +27,7 @@ import (
 	"antee/connector/protocol"
 	"antee/connector/server"
 	"antee/connector/session"
+	"antee/connector/store"
 	"antee/connector/summary"
 )
 
@@ -160,6 +161,15 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	defer inbox.Close()
+	if err := os.Chmod(home, 0o700); err != nil { // 예전에 넓게 만든 설정 폴더도: 대화 기록·노드 키가 있다
+		return err
+	}
+	// 대화 저장소를 다른 구현으로 바꾸는 지점은 이 한 줄과 storage 설정이다(ADR-030). 수신함 잠금 뒤라 커넥터 하나만 연다.
+	db, err := store.OpenSQLite(cfg.Storage.SQLitePath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
 	// 로컬 소켓은 tailnet 로그인 전에 연다: 맥 앱이 여기서 로그인 주소를 받는다(ADR-028). inbox 잠금 뒤라 남은 소켓 파일을 지워도 안전하다.
 	local := &localState{}
 	sock, err := listenPairing(home)
@@ -196,7 +206,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		drivers[a.ID], hds = hd, append(hds, hd)
 		agents = append(agents, protocol.Agent{ID: a.ID, Kind: a.Kind})
 	}
-	mgr := session.New(runCtx, hub.Publish, drivers, log, filepath.Join(home, "halted.json"))
+	mgr := session.New(runCtx, hub, db, drivers, log, filepath.Join(home, "halted.json"))
 	for _, hd := range hds {
 		hd.Breach = mgr.Halt // Pump가 돌기 전(서버를 열기 전)에 단다
 	}
@@ -210,7 +220,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		defer files.Close()
 	}
 	h, err := server.New(server.Config{
-		Identify: gate.Identify, Hub: hub, Inbox: inbox, Handlers: mgr.Handlers(), Files: files, MaxFile: maxFile, Log: log,
+		Identify: gate.Identify, Hub: hub, Inbox: inbox, Handlers: mgr.Handlers(), Queries: mgr.Queries(), Snapshot: mgr.Snapshot, Files: files, MaxFile: maxFile, Log: log,
 		Welcome: protocol.Welcome{ConnectorVersion: version, AGUI: protocol.AGUIVersion, Status: protocol.StatusVersion, Agents: agents},
 		Pair:    gate, Hosts: []string{host},
 	})

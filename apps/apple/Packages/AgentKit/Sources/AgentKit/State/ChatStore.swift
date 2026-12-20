@@ -183,7 +183,11 @@ public final class ChatStore {
             ensureMessage(e.messageId, role: e.role, run: env.runId, agent: agent)
         case .textMessageContent(let e):
             ensureMessage(e.messageId, role: nil, run: env.runId, agent: agent)
-            updateMessage(e.messageId, agent: agent) { $0.text += e.delta }
+            updateMessage(e.messageId, agent: agent) {
+                // 커넥터는 사용자 메시지를 모든 기기에 되보낸다(PROTOCOL.md §6B). 이 기기에서 보낸 것은 글이 이미 있다.
+                if $0.role == .user, !$0.isStreaming { return }
+                $0.text += e.delta
+            }
         case .textMessageChunk(let e):
             guard let id = e.messageId else { return }
             ensureMessage(id, role: e.role, run: env.runId, agent: agent)

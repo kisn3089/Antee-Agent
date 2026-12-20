@@ -5,6 +5,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -29,10 +31,24 @@ const (
 	writeTimeout  = 30 * time.Second // 사라진 기기에 쓰다 멈춘 스트림을 끊는다
 )
 
-// Handler는 저장한 앱 프레임 하나를 처리한다. 빨리 돌아와야 한다(앱이 응답을 기다린다). 처리 실패는 돌려주지 않고
-// requestId를 단 error 봉투로 스트림에 알린다(구현: connector/session).
-// 처리 도중 커넥터가 죽으면 다음 시작 때 같은 프레임으로 다시 불리므로, 두 번 불려도 되게 만든다.
-type Handler func(device string, frame protocol.Envelope)
+// Handler는 저장한 앱 프레임 하나를 처리한다. 빨리 돌아와야 한다(앱이 응답을 기다린다). 다시 보내도 같은 실패(잘못된 값,
+// 모르는 id 등)는 돌려주지 않고 requestId를 단 error 봉투로 스트림에 알린다(구현: connector/session).
+// 에러를 돌려주는 것은 "지금은 저장하지 못했으니 다시 보내라"는 뜻이다: 500으로 답하고 완료로 기록하지 않아,
+// 앱이 같은 id로 다시 보내거나 커넥터가 다시 시작하면 다시 불린다.
+// 처리 도중 커넥터가 죽어도 다음 시작 때 같은 프레임으로 다시 불리므로, 두 번 불려도 되게 만든다.
+type Handler func(device string, frame protocol.Envelope) error
+
+// Query는 상태를 바꾸지 않는 요청(thread.list 등)에 바로 답한다. reply는 200 응답 봉투(ch=antee)의 body다.
+// *Reject가 아닌 에러는 저장소 장애로 보고 500으로 답한다. 수신함에 저장하지 않으므로 다시 보내면 다시 답한다.
+type Query func(ctx context.Context, frame protocol.Envelope) (reply any, err error)
+
+// Reject는 다시 보내도 같은 결과인 거절이다(4xx + error 봉투).
+type Reject struct {
+	Status        int
+	Code, Message string
+}
+
+func (r *Reject) Error() string { return r.Code + ": " + r.Message }
 
 // ErrForbidden은 신원은 확인했지만 허용 목록에 없다는 뜻이다.
 var ErrForbidden = errors.New("server: 허용하지 않은 기기")
@@ -45,6 +61,9 @@ type Config struct {
 	Hub      *Hub
 	Inbox    Inbox
 	Handlers map[string]Handler // ch=antee body.type → 처리기. 없는 type은 저장하지 않고 422
+	Queries  map[string]Query   // ch=antee body.type → 바로 답하는 읽기 요청
+	// Snapshot은 재연결 스냅숏의 마지막 이벤트(ch=antee body, 대화 목록 첫 쪽)를 만든다. nil이면 상태 레코드까지만 보낸다.
+	Snapshot func(context.Context) any
 	Welcome  protocol.Welcome
 	Files    *os.Root // 공유 작업 폴더. nil이면 파일은 모두 404
 	MaxFile  int64    // 파일 하나의 상한(바이트)
@@ -59,6 +78,17 @@ type Config struct {
 type server struct {
 	Config
 	heartbeat time.Duration
+
+	mu      sync.Mutex
+	running map[frameKey]*attempt // 지금 처리 중인 프레임
+	failed  map[frameKey]bool     // 수신함에는 있지만 처리기가 에러를 돌려준 프레임. 다시 오면 다시 처리한다
+}
+
+// attempt는 처리 중인 프레임 하나다. 같은 id가 겹쳐 오면 done이 닫히길 기다렸다가 같은 결과를 돌려준다:
+// 먼저 온 쪽이 저장에 실패했는데 나중에 온 쪽이 2xx를 받는 일이 없게.
+type attempt struct {
+	done chan struct{}
+	err  error
 }
 
 // New는 HTTP 처리기를 만든다. 지난 실행에서 저장만 하고 처리하지 못한 프레임을 먼저 처리한다.
@@ -76,7 +106,7 @@ func newServer(c Config, beat time.Duration) (http.Handler, error) {
 	if c.Welcome.Agents == nil {
 		c.Welcome.Agents = []protocol.Agent{} // nil은 JSON null이 되어 스키마를 어긴다
 	}
-	s := &server{c, beat}
+	s := &server{Config: c, heartbeat: beat, running: map[frameKey]*attempt{}, failed: map[frameKey]bool{}}
 	for _, p := range c.Inbox.Pending() {
 		ty, _ := messageType(p.Frame)
 		h := c.Handlers[ty]
@@ -160,10 +190,19 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request, _ string) {
 		if !ok {
 			recs, seq := s.Hub.snapshot()
 			snap := protocol.NewEnvelope(protocol.ChStatus, protocol.StatusBody{Op: protocol.OpSnapshot, Records: recs})
+			envs := []protocol.Envelope{protocol.NewEnvelope(protocol.ChAntee, s.Welcome), snap}
+			if s.Snapshot != nil { // seq를 정한 뒤에 읽는다: 저장이 Publish보다 먼저라 seq까지의 변경은 목록에 모두 들어 있다
+				envs = append(envs, protocol.NewEnvelope(protocol.ChAntee, s.Snapshot(r.Context())))
+			}
 			// id는 마지막 이벤트에만 붙인다. 중간에 끊기면 앱의 Last-Event-ID가 그대로라 스냅숏을 처음부터 다시 받는다.
-			if write("data: %s\n\n", marshal(protocol.NewEnvelope(protocol.ChAntee, s.Welcome))) != nil ||
-				write("id: %d\ndata: %s\n\n", seq, marshal(snap)) != nil {
-				return
+			for i, env := range envs {
+				id := ""
+				if i == len(envs)-1 {
+					id = fmt.Sprintf("id: %d\n", seq)
+				}
+				if write("%sdata: %s\n\n", id, marshal(env)) != nil {
+					return
+				}
 			}
 			last = seq
 			continue // 그 사이 온 이벤트를 이어 보낸다
@@ -220,35 +259,84 @@ func (s *server) frames(w http.ResponseWriter, r *http.Request, device string) {
 		s.reply(w, http.StatusOK, s.Welcome) // 상태를 바꾸지 않아 저장하지 않는다. 다시 보내면 다시 답한다
 		return
 	}
+	if q := s.Queries[ty]; q != nil {
+		reply, err := q(r.Context(), env)
+		if rej := (*Reject)(nil); errors.As(err, &rej) { // errors.As: err(또는 감싼 에러)가 *Reject면 rej에 담는다
+			s.fail(w, rej.Status, rej.Code, rej.Message, env.ID)
+			return
+		} else if err != nil {
+			s.Log.Error("기록 읽기 실패", "type", ty, "id", env.ID, "err", err)
+			s.fail(w, http.StatusInternalServerError, protocol.CodeStoreFailed, "커넥터가 기록을 읽지 못함", env.ID)
+			return
+		}
+		s.reply(w, http.StatusOK, reply)
+		return
+	}
 	h := s.Handlers[ty]
 	if h == nil {
 		s.fail(w, http.StatusUnprocessableEntity, "unsupported", fmt.Sprintf("지원하지 않는 메시지: ch=%s type=%q", env.Ch, ty), env.ID)
 		return
 	}
-	first, err := s.Inbox.Put(device, env)
-	if err != nil {
-		s.Log.Error("프레임 저장 실패", "id", env.ID, "err", err)
-		s.fail(w, http.StatusInternalServerError, "store_failed", "커넥터가 저장하지 못함", env.ID)
+	if err := s.accept(h, device, env); err != nil {
+		s.fail(w, http.StatusInternalServerError, protocol.CodeStoreFailed, "커넥터가 저장하지 못함", env.ID)
 		return
-	}
-	if first {
-		s.handle(h, device, env)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// accept는 프레임을 수신함에 저장하고 처리한다. 이미 처리한 프레임이면 아무것도 하지 않고 nil.
+func (s *server) accept(h Handler, device string, env protocol.Envelope) error {
+	k := frameKey{device, env.ID}
+	s.mu.Lock()
+	if a := s.running[k]; a != nil {
+		s.mu.Unlock()
+		<-a.done
+		return a.err
+	}
+	a := &attempt{done: make(chan struct{})}
+	s.running[k] = a
+	again := s.failed[k]
+	s.mu.Unlock()
+
+	first, err := s.Inbox.Put(device, env)
+	if err != nil {
+		s.Log.Error("프레임 저장 실패", "id", env.ID, "err", err)
+	} else if first || again {
+		err = s.handle(h, device, env)
+	}
+	a.err = err
+	s.mu.Lock()
+	delete(s.running, k)
+	s.mu.Unlock()
+	close(a.done)
+	return err
+}
+
 // handle은 처리기를 부르고 완료를 기록한다. panic은 여기서 잡는다: 시작할 때 다시 처리하는 프레임 하나 때문에
 // 커넥터가 재시작을 되풀이하지 않게. 완료로 기록하지 않으므로 다음 시작 때 한 번 더 시도한다.
-func (s *server) handle(h Handler, device string, env protocol.Envelope) {
+func (s *server) handle(h Handler, device string, env protocol.Envelope) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			s.Log.Error("프레임 처리 중 panic", "id", env.ID, "panic", p, "stack", string(debug.Stack()))
 		}
 	}()
-	h(device, env)
+	err = h(device, env)
+	k := frameKey{device, env.ID}
+	s.mu.Lock()
+	if err != nil {
+		s.failed[k] = true
+	} else {
+		delete(s.failed, k)
+	}
+	s.mu.Unlock()
+	if err != nil {
+		s.Log.Error("프레임을 처리하지 못함(다시 오거나 다시 시작하면 다시 처리)", "id", env.ID, "err", err)
+		return err
+	}
 	if err := s.Inbox.Done(device, env.ID); err != nil {
 		s.Log.Error("처리 완료 기록 실패(다음 시작 때 다시 처리됨)", "id", env.ID, "err", err)
 	}
+	return nil
 }
 
 // files는 공유 작업 폴더의 파일을 읽기 전용으로 보낸다. Range는 http.ServeContent가 처리한다.

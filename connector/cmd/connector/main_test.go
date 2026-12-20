@@ -51,6 +51,8 @@ func TestLoadConfig(t *testing.T) {
 		"노드·허용 사용자":     {`{"node":{"hostname":"mini-1"},"auth":{"allow_users":["me@github"]},` + ok[1:], ""},
 		"틀린 hostname":   {`{"node":{"hostname":"Mini.local"},` + ok[1:], "node.hostname"},
 		"빈 허용 사용자":      {`{"auth":{"allow_users":[" "]},` + ok[1:], "allow_users"},
+		"저장소 경로":        {`{"storage":{"sqlite_path":"data/connector.db"},` + ok[1:], ""},
+		"저장소 ~ 경로":      {`{"storage":{"sqlite_path":"~/connector.db"},` + ok[1:], "sqlite_path"},
 		"상대 hermes_bin": {agentBinJSON("x", "bin/hermes"), "hermes_bin"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -61,6 +63,17 @@ func TestLoadConfig(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, tc.err)
 			}
 		})
+	}
+}
+
+func TestStoragePath(t *testing.T) {
+	home := t.TempDir()
+	for in, want := range map[string]string{"": home + "/connector.db", "data/c.db": home + "/data/c.db", "/abs/c.db": "/abs/c.db"} {
+		write(t, filepath.Join(home, configFile), fmt.Sprintf(`{"storage":{"sqlite_path":%q},`, in)+agentJSON("x")[1:], 0o600)
+		c, err := loadConfig(home)
+		if err != nil || c.Storage.SQLitePath != want {
+			t.Errorf("%q → %+v, %v", in, c, err)
+		}
 	}
 }
 

@@ -124,6 +124,17 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         #expect(store.items(for: "hermes").map(\.id) == [sent.id]) // 사용자 메시지 = 봉투 id
         #expect(!store.send("   ", to: "hermes"))
 
+        // 커넥터가 되보낸 내 메시지는 글을 두 번 쌓지 않고, 다른 기기가 보낸 메시지는 새로 붙는다(PROTOCOL.md §6B).
+        for (id, text) in [(sent.id, "안녕"), ("other-device", "나도")] {
+            for (n, body) in [#"{"type":"TEXT_MESSAGE_START","messageId":"\#(id)","role":"user"}"#,
+                              #"{"type":"TEXT_MESSAGE_CONTENT","messageId":"\#(id)","delta":"\#(text)"}"#,
+                              #"{"type":"TEXT_MESSAGE_END","messageId":"\#(id)"}"#].enumerated() {
+                store.apply(.frame(env(#"{"v":1,"id":"\#(id).e\#(n)","ch":"agui","ts":"2026-12-17T09:00:00Z","agentId":"hermes","threadId":"t1","body":\#(body)}"#)))
+            }
+        }
+        let texts = store.items(for: "hermes").map { if case .message(let m) = $0.kind { "\(m.role) \(m.text) \(m.isStreaming)" } else { "" } }
+        #expect(texts == ["user 안녕 false", "user 나도 false"])
+
         // RUN_STARTED의 threadId로 다음 메시지가 같은 대화를 잇는다.
         store.apply(.frame(env(#"{"v":1,"id":"r.0","ch":"agui","ts":"2026-12-17T09:00:00Z","agentId":"hermes","threadId":"t1","runId":"r","body":{"type":"RUN_STARTED","threadId":"t1","runId":"r"}}"#)))
         store.send("또", to: "hermes")

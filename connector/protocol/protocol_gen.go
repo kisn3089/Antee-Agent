@@ -137,10 +137,71 @@ type ActivitySnapshot struct {
 	Base
 }
 
+// UserMessage는 proto/vendor/ag-ui/1.0/schema.json#/$defs/UserMessage에서 생성했다.
+type UserMessage struct {
+	Role           string          `json:"role"`
+	Content        string          `json:"content"`
+	ID             string          `json:"id"`
+	Name           string          `json:"name,omitempty"`
+	EncryptedValue string          `json:"encryptedValue,omitempty"`
+	Metadata       json.RawMessage `json:"metadata,omitempty"`
+	SubagentRunID  string          `json:"subagentRunId,omitempty"`
+}
+
+// AssistantMessage는 proto/vendor/ag-ui/1.0/schema.json#/$defs/AssistantMessage에서 생성했다.
+type AssistantMessage struct {
+	Role           string          `json:"role"`
+	Content        string          `json:"content,omitempty"`
+	ToolCalls      []ToolCall      `json:"toolCalls,omitzero"`
+	ID             string          `json:"id"`
+	Name           string          `json:"name,omitempty"`
+	EncryptedValue string          `json:"encryptedValue,omitempty"`
+	Metadata       json.RawMessage `json:"metadata,omitempty"`
+	SubagentRunID  string          `json:"subagentRunId,omitempty"`
+}
+
+// ToolCall는 proto/vendor/ag-ui/1.0/schema.json#/$defs/ToolCall에서 생성했다.
+type ToolCall struct {
+	ID             string          `json:"id"`
+	Type           string          `json:"type"`
+	Function       FunctionCall    `json:"function"`
+	EncryptedValue string          `json:"encryptedValue,omitempty"`
+	Metadata       json.RawMessage `json:"metadata,omitempty"`
+}
+
+// FunctionCall는 proto/vendor/ag-ui/1.0/schema.json#/$defs/FunctionCall에서 생성했다.
+type FunctionCall struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// ActivityMessage는 proto/vendor/ag-ui/1.0/schema.json#/$defs/ActivityMessage에서 생성했다.
+type ActivityMessage struct {
+	ID            string          `json:"id"`
+	Role          string          `json:"role"`
+	ActivityType  string          `json:"activityType"`
+	Content       json.RawMessage `json:"content"`
+	Metadata      json.RawMessage `json:"metadata,omitempty"`
+	SubagentRunID string          `json:"subagentRunId,omitempty"`
+}
+
 // ToolSummary는 proto/schema/tool-summary.schema.json에서 생성했다.
 type ToolSummary struct {
 	ToolCallID string `json:"toolCallId"`
 	Summary    string `json:"summary"`
+}
+
+// ApprovalActivity는 proto/schema/approval-activity.schema.json에서 생성했다.
+type ApprovalActivity struct {
+	ApprovalID  string  `json:"approvalId"`
+	RunID       string  `json:"runId"`
+	Kind        string  `json:"kind"`
+	Msg         string  `json:"msg"`
+	RequestedAt string  `json:"requestedAt"`
+	Outcome     string  `json:"outcome"`
+	Decision    string  `json:"decision,omitempty"`
+	Answer      *string `json:"answer,omitempty"`
+	AnsweredAt  string  `json:"answeredAt,omitempty"`
 }
 
 // StatusBody는 proto/schema/status.schema.json에서 생성했다.
@@ -236,6 +297,66 @@ type AgentResume struct {
 	Type string `json:"type"`
 }
 
+// Thread는 proto/schema/antee.schema.json#/$defs/Thread에서 생성했다.
+type Thread struct {
+	ThreadID    string `json:"threadId"`
+	AgentID     string `json:"agentId"`
+	Title       string `json:"title"`
+	TitleSource string `json:"titleSource"`
+	CreatedAt   string `json:"createdAt"`
+	UpdatedAt   string `json:"updatedAt"`
+	Archived    bool   `json:"archived"`
+	LastRunID   string `json:"lastRunId,omitempty"`
+	Preview     string `json:"preview,omitempty"`
+}
+
+// ThreadList는 proto/schema/antee.schema.json#/$defs/ThreadList에서 생성했다.
+type ThreadList struct {
+	Type     string `json:"type"`
+	AgentID  string `json:"agentId,omitempty"`
+	Archived *bool  `json:"archived,omitempty"`
+	Before   string `json:"before,omitempty"`
+	Limit    *int   `json:"limit,omitempty"`
+}
+
+// ThreadListResult는 proto/schema/antee.schema.json#/$defs/ThreadListResult에서 생성했다.
+type ThreadListResult struct {
+	Type       string   `json:"type"`
+	Threads    []Thread `json:"threads"`
+	NextBefore string   `json:"nextBefore,omitempty"`
+}
+
+// ThreadMessages는 proto/schema/antee.schema.json#/$defs/ThreadMessages에서 생성했다.
+type ThreadMessages struct {
+	Type     string `json:"type"`
+	ThreadID string `json:"threadId"`
+	Before   string `json:"before,omitempty"`
+	Limit    *int   `json:"limit,omitempty"`
+}
+
+// ThreadMessagesResult는 proto/schema/antee.schema.json#/$defs/ThreadMessagesResult에서 생성했다.
+type ThreadMessagesResult struct {
+	Type       string            `json:"type"`
+	ThreadID   string            `json:"threadId"`
+	Messages   []json.RawMessage `json:"messages"`
+	NextBefore string            `json:"nextBefore,omitempty"`
+	Seq        int64             `json:"seq"`
+}
+
+// ThreadUpdate는 proto/schema/antee.schema.json#/$defs/ThreadUpdate에서 생성했다.
+type ThreadUpdate struct {
+	Type     string  `json:"type"`
+	ThreadID string  `json:"threadId"`
+	Title    *string `json:"title,omitempty"`
+	Archived *bool   `json:"archived,omitempty"`
+}
+
+// ThreadUpserted는 proto/schema/antee.schema.json#/$defs/ThreadUpserted에서 생성했다.
+type ThreadUpserted struct {
+	Type   string `json:"type"`
+	Thread Thread `json:"thread"`
+}
+
 // PairRequest는 proto/schema/pair.schema.json에서 생성했다.
 type PairRequest struct {
 	Token string `json:"token"`
@@ -284,15 +405,21 @@ const (
 
 // Antee 확장 메시지(ch=antee) body의 type 값(§6) (proto/schema/antee.schema.json).
 const (
-	MsgHello           = "hello"
-	MsgWelcome         = "welcome"
-	MsgError           = "error"
-	MsgRunStart        = "run.start"
-	MsgRunCancel       = "run.cancel"
-	MsgApprovalRespond = "approval.respond"
-	MsgClarifyRespond  = "clarify.respond"
-	MsgAgentHalt       = "agent.halt"
-	MsgAgentResume     = "agent.resume"
+	MsgHello                = "hello"
+	MsgWelcome              = "welcome"
+	MsgError                = "error"
+	MsgRunStart             = "run.start"
+	MsgRunCancel            = "run.cancel"
+	MsgApprovalRespond      = "approval.respond"
+	MsgClarifyRespond       = "clarify.respond"
+	MsgAgentHalt            = "agent.halt"
+	MsgAgentResume          = "agent.resume"
+	MsgThreadList           = "thread.list"
+	MsgThreadListResult     = "thread.list.result"
+	MsgThreadMessages       = "thread.messages"
+	MsgThreadMessagesResult = "thread.messages.result"
+	MsgThreadUpdate         = "thread.update"
+	MsgThreadUpserted       = "thread.upserted"
 )
 
 // 로컬 소켓 응답 state 값(PROTOCOL.md §2 "로컬 소켓") (proto/schema/local.schema.json).
@@ -301,6 +428,21 @@ const (
 	LocalStateNeedsLogin       = "needs-login"
 	LocalStateNeedsMachineAuth = "needs-machine-auth"
 	LocalStateRunning          = "running"
+)
+
+// 대화 제목 출처(§6B) (proto/schema/antee.schema.json).
+const (
+	TitleAuto  = "auto"
+	TitleAgent = "agent"
+	TitleUser  = "user"
+)
+
+// 승인·되묻기 기록의 outcome(§6B) (proto/schema/approval-activity.schema.json).
+const (
+	ApprovalPending   = "pending"
+	ApprovalAnswered  = "answered"
+	ApprovalExpired   = "expired"
+	ApprovalCancelled = "cancelled"
 )
 
 // approval.respond의 decision 값. always(영구 허용)는 없다: Hermes는 경로가 아니라 규칙 패턴 전체를 영구 허용한다(§6) (proto/schema/antee.schema.json).
