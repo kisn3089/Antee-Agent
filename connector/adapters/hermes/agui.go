@@ -161,7 +161,9 @@ func (c *Converter) convert(e RunEvent, ms int64) bool {
 		// 도구는 아직 돌고 있으니 그 진행 문구를 다시 쓴다(잠금 화면이 도구 도중 빈 문구가 되지 않게).
 		// 열린 도구가 없으면 빈 msg: 이미 끝난 도구의 문구를 되살리지 않는다.
 		p, _ := c.current()
-		c.custom(ms, e, &status.Hint{Kind: status.KindWorking, Msg: p.Progress})
+		var d PromptSettled
+		e.Decode(&d) // 못 풀면 빈 id: 어느 요청이 풀렸는지 모르는 해제(기다리던 요청 모두)
+		c.custom(ms, e, &status.Hint{Kind: status.KindWorking, Msg: p.Progress, ApprovalID: d.PromptID})
 
 	case EventRunCompleted:
 		var d struct {

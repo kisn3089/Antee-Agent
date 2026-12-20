@@ -117,8 +117,9 @@ func (m *Manager) Wait() { m.wg.Wait() }
 
 // start는 사용자 메시지를 저장해 모든 기기에 보이고, 실행 접수까지만 기다린다. 이벤트는 고루틴에서 받는다.
 // 저장하지 못하면 실행을 시작하지 않고 에러를 돌려준다(→ 500, 앱이 큐에 두고 다시 보낸다).
-// 두 번 불려도(재시작·재전송) 대화와 메시지는 하나다. 단, 접수 뒤 Done 전에 죽으면 같은 입력으로 실행이 한 번 더
-// 시작될 수 있다(멱등 키를 Hermes에 넘길 방법이 없음). 그래서 접수한 뒤에는 저장에 실패해도 에러를 돌려주지 않는다.
+// 두 번 불려도(재시작·재전송) 대화·메시지·실행은 하나다: 실행은 입력 키(Run.Input)로 저장해 두고 이미 있으면 건너뛴다.
+// shortcut: 접수와 그 실행의 저장(recorder.begin) 사이에 죽거나 저장에 실패하면 다시 처리할 때 한 번 더 실행된다
+// (멱등 키를 Hermes에 넘길 방법이 없음), Hermes가 요청 키를 받게 되면 그것으로 막는다. 접수한 뒤에는 에러를 돌려주지 않는다.
 func (m *Manager) start(device string, f protocol.Envelope) error {
 	var b protocol.RunStart
 	if err := decode(f.Body, &b); err != nil || b.AgentID == "" || b.Input == "" || len(b.ThreadID) > maxThreadID {
@@ -138,7 +139,21 @@ func (m *Manager) start(device string, f protocol.Envelope) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, callTimeout)
+	input := inputKey(device, f.ID)
+	sctx, scancel := m.storeCtx()
+	_, err = m.store.RunByInput(sctx, input)
+	scancel()
+	switch {
+	case err == nil:
+		return nil // 이미 실행을 시작한 입력(접수 뒤 완료 기록 전에 죽어 다시 처리됨)
+	case !errors.Is(err, store.ErrNotFound):
+		return err
+	}
+	if err := m.ctx.Err(); err != nil {
+		return err // 종료 중: 처리하지 않은 프레임으로 남겨 다음 시작 때 실행한다(204로 잃지 않게)
+	}
+	// 커넥터 수명 ctx를 떼어 낸다: 종료 신호가 보낸 요청을 중간에 잘라 접수 여부를 모르게 만들지 않게(상한은 그대로).
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.ctx), callTimeout)
 	defer cancel()
 	runID, err := d.Start(ctx, thread.AgentSessionID, b.Input)
 	if err != nil {
@@ -147,7 +162,7 @@ func (m *Manager) start(device string, f protocol.Envelope) error {
 	m.mu.Lock()
 	m.runs[runID] = b.AgentID
 	m.mu.Unlock()
-	rec := &recorder{m: m, agentID: b.AgentID, threadID: thread.ID, runID: runID, started: time.Now()}
+	rec := &recorder{m: m, agentID: b.AgentID, threadID: thread.ID, runID: runID, input: input, started: time.Now()}
 	rec.begin()
 	m.wg.Go(func() { // Go 1.25+: Add(1) + go + Done을 한 번에
 		d.Pump(m.ctx, thread.ID, runID, rec.emit)

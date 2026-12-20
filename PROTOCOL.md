@@ -185,7 +185,7 @@ AG-UI 사실은 고정한 스키마 `proto/vendor/ag-ui/1.0/schema.json`과 스�
 | `tool.completed` | `TOOL_CALL_END`. 열려 있지 않은 id면 `CUSTOM` | 변화 없음 |
 | `approval.request` | `CUSTOM` name=`hermes.approval.request`, value=원본(상한 예외) | `blocked(permission)`, msg=`"<승인 명사구> 승인 필요 · <description>"`(명령 원문 없음), approvalId=prompt_id (§4.8). `prompt_id`나 `command`가 비었으면 변화 없음(CUSTOM만, value는 상한 적용) |
 | `clarify.request` | `CUSTOM` name=`hermes.clarify.request`, value=원본(상한 예외) | `blocked(question)`, msg=질문(끝의 `Reply "skip"…` 안내 제거). `prompt_id`가 비었으면 변화 없음 |
-| `approval.settled` / `clarify.settled` | `CUSTOM` name=`hermes.<이벤트>` | `working`, msg=열린 도구의 진행 문구(없으면 빈 msg) |
+| `approval.settled` / `clarify.settled` | `CUSTOM` name=`hermes.<이벤트>` | `working`, msg=열린 도구의 진행 문구(없으면 빈 msg), approvalId=풀린 `prompt_id` |
 | `run.completed` | 열린 메시지·도구 호출 닫기 → `RUN_FINISHED` {usage: [{inputTokens, outputTokens, totalTokens}]}. usage를 못 풀면 usage만 빼고 닫는다 | `done` |
 | `run.cancelled` | 열린 것 닫기 → `RUN_FINISHED` {outcome: {type: "cancelled"}} | `idle` |
 | 실패 (`GET /v1/runs/{id}` status `failed`) | `RUN_ERROR` {message=output} | `error`, msg=output |
@@ -286,7 +286,7 @@ OSC 7501의 키를 그대로 쓰고, Antee에 필요한 필드만 덧붙인다.
 | `agentId` | Antee | 어느 에이전트(어느 커넥터 세션)의 레코드인지 |
 | `source` | Antee | `agui` / `osc7501` / `hermes` / `connector` |
 | `seenAt` | Antee | `done`·`error`를 사용자가 확인한 시각. 확인하면 `idle`로 전환 |
-| `approvalId` | Antee | `blocked(permission)`·`blocked(question)`일 때 응답할 요청 id(`approval.respond`·`clarify.respond`, §6). Hermes는 `prompt_id` |
+| `approvalId` | Antee | `blocked(permission)`·`blocked(question)`일 때 응답할 요청 id(`approval.respond`·`clarify.respond`, §6). `working`이면 방금 풀린 요청 id(대화 기록이 그 요청만 닫는다, §6B. 없으면 기다리던 요청 모두). Hermes는 `prompt_id` |
 
 규칙 (스펙 준수):
 - 레코드는 id당 하나. 갱신은 **전체 교체**다(부분 갱신 없음). 키를 매번 반복한다.
@@ -415,7 +415,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 | 방향 | type | 설명 |
 |---|---|---|
 | 앱→커넥터 | `hello` | 앱 버전, 기기 id, 지원 기능(지원 AG-UI 버전, 상태 프로토콜 버전, A2UI 버전과 `a2uiRendererCapabilities.supportedCatalogIds`) |
-| 커넥터→앱 | `welcome` | 커넥터 버전, 에이전트 목록, 지원 버전(`agui`·`status`). 서버 시각은 봉투 `ts` |
+| 커넥터→앱 | `welcome` | 커넥터 버전, 에이전트 목록, 지원 버전(`agui`·`status`), `instance`(커넥터 프로세스마다 새 값. 바뀌었으면 커넥터가 다시 시작해 메모리에만 있던 진행 중 실행·대기 요청이 사라졌다는 뜻이고, 앱은 아직 `RUN_STARTED`를 못 받은 메시지를 더 기다리지 않는다). 서버 시각은 봉투 `ts` |
 | 앱→커넥터 | `device.register` | APNs 토큰 + 기기 공개키 |
 | 앱→커넥터 | `run.start` | `{agentId, threadId?, input}`. 사용자 메시지로 실행 시작. `threadId`가 없으면 커넥터가 새로 만든다(Hermes `session_id`). `runId`는 에이전트가 정하고 스트림의 `RUN_STARTED`로 알린다. AG-UI `RunAgentInput`(앱이 runId·messages를 정함)은 Hermes 모델(서버가 run_id를 만들고 입력 문자열 하나)과 맞지 않아 쓰지 않는다(2026-12-18 결정) |
 | 앱→커넥터 | `run.resume` | AG-UI interrupt로 끝난 실행을 재개. interrupt를 내는 어댑터가 생길 때 정의 |
@@ -549,7 +549,8 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 
 1. 앱은 대화를 열 때 `thread.messages`(최신 쪽)를 요청한다. 스트림은 계속 받는다.
 2. 응답의 `messages`와 스트림 이벤트는 messageId·toolCallId로 합친다(같은 id면 한 번만, 지금 `ChatStore`의 봉투 id 중복 제거와 같은 원리). 응답에는 `seq`까지의 스트림 이벤트가 만든 기록이 모두 들어 있다(저장 → Publish 순서이고, 순번을 먼저 읽고 기록을 읽는다). `seq`보다 큰 이벤트의 기록은 들어 있을 수도, 없을 수도 있으므로 순번으로 버리지 말고 id로 합친다. 응답에 이미 있는 어시스턴트 메시지는 완성본이니 같은 id의 START·CONTENT를 덧붙이지 않는다.
-3. 진행 중인 실행의 어시스턴트 메시지는 저장소에 아직 없을 수 있다(완성 시점에 저장, ADR-030). 그 부분은 스트림(링 버퍼 재전송 포함)으로 채워진다.
+3. 진행 중인 실행의 어시스턴트 메시지는 저장소에 아직 없을 수 있다(완성 시점에 저장, ADR-030). 그 부분은 스트림(링 버퍼 재전송 포함)으로 채워진다. **`TEXT_MESSAGE_START`를 받지 못한 메시지**(실행 도중에 붙어 CONTENT부터 받음)는 앞부분이 잘려 있으므로, 그 메시지의 `TEXT_MESSAGE_END`를 받은 뒤 `thread.messages`를 다시 받아 같은 id의 완성본으로 교체한다.
+3-1. 상태 레코드(`ch: status`)는 기록에 남지 않으므로 커넥터가 저장을 기다리지 않고 먼저 보낸다. 그래서 같은 묶음의 AG-UI 이벤트·승인 기록보다 먼저 올 수 있다(예: `done` 레코드가 마지막 `TEXT_MESSAGE_END`·`RUN_FINISHED`보다 먼저). 승인 화면은 레코드만 보고(§6), 실행이 끝났는지의 기록은 `RUN_FINISHED`로 본다.
 4. 링 버퍼 밖에서 다시 붙으면(§2) `welcome` + 상태 레코드 스냅샷 + `thread.list.result`(첫 쪽)를 받고, 열려 있던 대화는 `thread.messages`로 다시 받는다.
 
 **저장 시점과 멱등:** 사용자 메시지는 `run.start` 처리 때(수신함 재처리로 두 번 불려도 messageId가 같아 한 번만), 어시스턴트 텍스트는 `TEXT_MESSAGE_END`(또는 실행 종료로 닫힐 때) 한 번, 도구 호출·결과·요약은 해당 이벤트 때 저장한다. 같은 (대화 id, 메시지 id)가 다시 오면 무시하므로 커넥터 재시작·재처리에 안전하다. 승인·되묻기 기록만 같은 id의 내용을 바꾼다(요청 → 결과). 저장하는 시각은 UTC다.
@@ -558,10 +559,21 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 
 | 언제 | 동작 |
 |---|---|
-| 사용자 메시지(`run.start`)·`thread.update` | `500 store_failed`. 에코·`thread.upserted`를 보내지 않고 **실행도 시작하지 않는다.** 앱은 큐에 두고 같은 `id`로 다시 보내며, 커넥터는 이때 다시 처리한다. 앱이 다시 보내지 않아도 수신함에 남아 다음 시작 때 처리한다 |
+| 사용자 메시지(`run.start`)·`thread.update` | `500 store_failed`. 에코·`thread.upserted`를 보내지 않고 **실행도 시작하지 않는다.** 앱은 큐에 두고 같은 `id`로 다시 보내며, 커넥터는 이때 다시 처리한다. 앱이 다시 보내지 않아도 수신함에 남아 다음 시작 때 처리한다. 앱 큐는 이 둘만 남겨 두고(서로의 순서는 지킴) 뒤의 `run.cancel`·`approval.respond`·`clarify.respond`·`agent.halt`·`agent.resume`은 먼저 보낸다(아래 "큐 앞지르기") |
+| 커넥터가 종료 중(SIGTERM) | `run.start`는 에이전트에 보내기 전에 `500`으로 멈추고 수신함에 남아 다음 시작 때 실행된다. 이미 보낸 요청은 종료 신호로 자르지 않는다(상한 30초) |
 | 실행을 접수한 뒤(응답·도구·승인 기록·실행 결과) | 실시간 이벤트·상태·승인은 그대로 보낸다(승인은 기록보다 급하다). 실행마다 한 번 `error(store_failed)`(requestId 없음, 봉투에 `agentId`·`threadId`·`runId`)로 기록이 빠졌음을 알린다. 다시 시도하지 않는다. 500을 돌려주지도 않는다(다시 보내면 실행이 한 번 더 시작된다) |
 | 읽기(`thread.list`·`thread.messages`) | `500 store_failed`. 재연결 스냅샷에서는 목록 자리에 `error(store_failed)` |
 | 시작할 때 DB를 열지 못함(손상, 더 새 스키마, 폴더 권한) | 커넥터가 시작하지 않는다 |
+
+**큐 앞지르기 (2026-12-21):** 대화 저장소가 고장 나도 중단·승인 응답·정지 버튼은 동작해야 한다. 그래서 앱 큐(`Outbox.flush`)는 `run.start`·`thread.update`가 `500`이면 그것과 뒤의 같은 종류를 남겨 두고 나머지를 먼저 보낸다. 지키는 순서:
+
+- 남겨 둔 것끼리는 넣은 순서대로 보낸다.
+- `run.cancel`·`approval.respond`·`clarify.respond`는 상태 레코드의 `runId`·`approvalId`에 답하므로, 그 실행의 `run.start`는 이미 처리되었다. 앞지를 대상이 없다. 승인 응답은 커넥터의 승인 흐름(§6)을 그대로 지나며 우회 경로가 없다.
+- `agent.halt`가 남겨 둔 `run.start`를 앞지르면, 앱은 정지가 2xx를 받은 직후 그 `run.start`를 다시 보낸다. 커넥터는 정지 중인 `run.start`를 저장 전에 `error(halted)`로 끝내고 처리 완료로 적으므로, 재개한 뒤 늦게 실행되지 않는다. **한계:** 이 재전송이 연결 실패로 못 나가면 그 메시지는 큐에 남아("보내는 중") 재개 뒤 실행될 수 있다.
+
+**같은 입력의 실행은 한 번 (2026-12-21):** 커넥터는 실행을 시작한 `run.start`의 키(기기, 봉투 id)를 실행 기록(`store.Run.Input`)에 남기고, 같은 프레임을 다시 처리할 때(수신함 완료 기록 전에 죽음, 완료 기록 실패, 재전송) 그 실행이 있으면 다시 시작하지 않는다. **남는 틈:** 에이전트가 실행을 접수한 뒤 그 실행 기록이 저장되기 전에 죽거나 저장에 실패하면, 다시 처리할 때 한 번 더 실행된다(Hermes에 멱등 키를 넘길 방법이 없다).
+
+**쪽 크기:** `thread.messages.result` 한 쪽은 `limit`과 함께 메시지 본문 합 4 MiB에서도 끊고 `nextBefore`를 준다. 한 메시지가 4 MiB보다 커도 최소 하나는 준다.
 
 ## 7. 커넥터 ↔ 브리지
 

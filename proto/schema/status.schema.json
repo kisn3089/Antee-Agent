@@ -26,7 +26,7 @@
         "source": { "enum": ["agui", "osc7501", "hermes", "connector"], "description": "Antee: 레코드를 만든 입력" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "seenAt": { "type": ["string", "null"], "format": "date-time", "description": "Antee: done·error를 사용자가 확인한 시각" },
-        "approvalId": { "type": "string", "description": "Antee: blocked(permission)에 연결된 승인 요청" }
+        "approvalId": { "type": "string", "description": "Antee: blocked면 응답할 승인·되묻기 요청, working이면 방금 풀린 요청" }
       },
       "required": ["id", "state"],
       "additionalProperties": false

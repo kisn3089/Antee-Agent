@@ -23,19 +23,21 @@ import (
 	"antee/connector/protocol"
 	"antee/connector/server"
 	"antee/connector/store"
+	"antee/connector/store/sqlite"
 	"antee/connector/summary"
 )
 
 // rig는 앱이 보는 커넥터 전체다: HTTP 서버 + Hub + 수신함 + 세션 + SQLite. dir가 설정 폴더 역할을 한다.
 type rig struct {
-	t   *testing.T
-	url string
-	m   *Manager
+	t        *testing.T
+	url      string
+	m        *Manager
+	shutdown context.CancelFunc // 커넥터 수명 ctx 취소(SIGTERM)만. HTTP 서버는 그대로 둔다
 }
 
-func openStore(t *testing.T, dir string) *store.SQLite {
+func openStore(t *testing.T, dir string) *sqlite.SQLite {
 	t.Helper()
-	db, err := store.OpenSQLite(filepath.Join(dir, "home", "connector.db"))
+	db, err := sqlite.Open(filepath.Join(dir, "home", "connector.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +84,7 @@ func newRig(t *testing.T, dir string, d agent.Driver, wrap func(store.Store) sto
 		in.Close()
 	}
 	t.Cleanup(stop)
-	return &rig{t, srv.URL, m}, stop
+	return &rig{t, srv.URL, m, cancel}, stop
 }
 
 // post는 프레임을 보내고 응답 코드와 응답 본문(body)을 돌려준다.
@@ -296,6 +298,7 @@ func (d *fakeDriver) Pump(ctx context.Context, _, _ string, emit func(...protoco
 func (d *fakeDriver) Approve(context.Context, string, string) error { return d.respond() }
 func (d *fakeDriver) Clarify(context.Context, string, string) error { return d.respond() }
 func (d *fakeDriver) Cancel(context.Context, string) error          { return nil }
+func (d *fakeDriver) Halt(context.Context) error                    { return nil }
 
 func agui(ev any) protocol.Envelope {
 	env := protocol.NewEnvelope(protocol.ChAGUI, ev)
@@ -327,15 +330,18 @@ func TestTwoDevicesAndHistory(t *testing.T) {
 	if code, _ := r.post("ans", protocol.ApprovalRespond{Type: protocol.MsgApprovalRespond, ApprovalID: st.Record.ApprovalID, Decision: "once"}); code != 204 {
 		t.Fatal(code)
 	}
-	gotA := append(blocked, until(t, a, record(protocol.StateDone))...)
-	gotB := until(t, b, record(protocol.StateDone))
+	// 상태 레코드는 저장을 기다리지 않아 같은 묶음의 이벤트보다 먼저 올 수 있다. 실행의 끝은 RUN_FINISHED로 본다.
+	gotA := append(blocked, until(t, a, ofType(protocol.TypeRunFinished))...)
+	gotB := until(t, b, ofType(protocol.TypeRunFinished))
 	if !slices.EqualFunc(gotA, gotB, func(x, y protocol.Envelope) bool { return x.ID == y.ID }) {
 		t.Error("두 기기가 받은 순서가 다름")
 	}
-	// thread.upserted → 사용자 메시지 에코 → (lastRunId) thread.upserted → RUN_STARTED
+	// thread.upserted → 사용자 메시지 에코 → (lastRunId) thread.upserted → RUN_STARTED (상태 레코드 빼고)
 	var order []string
-	for _, e := range gotA[:6] {
-		order = append(order, bodyType(e))
+	for _, e := range gotA {
+		if e.Ch != protocol.ChStatus && len(order) < 6 {
+			order = append(order, bodyType(e))
+		}
 	}
 	if want := []string{"thread.upserted", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "thread.upserted", "RUN_STARTED"}; !slices.Equal(order, want) {
 		t.Errorf("순서 %v", order)
@@ -405,19 +411,25 @@ func TestReplayDoesNotDuplicate(t *testing.T) {
 	dir := t.TempDir()
 	r, stop := newRig(t, dir, newFake(), nil)
 	f := frame("msg-1", protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini", Input: "안녕"})
+	d := r.m.drivers["mini"].(*fakeDriver)
 	for range 2 { // 처리기를 직접 불러 수신함의 중복 검사를 건너뛴다
 		if err := r.m.Handlers()[protocol.MsgRunStart]("dev", f); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if len(d.inputs) != 1 {
+		t.Errorf("같은 입력으로 실행 %d번", len(d.inputs))
+	}
 	stop()
-	// Done을 적기 전에 죽은 것처럼 수신함에 프레임만 남긴다. 다시 시작하면 같은 기기 id로 재처리한다.
+	// Done을 적기 전에 죽은 것처럼 수신함에 프레임만 남긴다. 다시 시작하면 같은 기기 id로 재처리하지만 실행은 이미 있다.
 	if err := os.WriteFile(filepath.Join(dir, "inbox.jsonl"), append(encode(map[string]any{"device": "dev", "frame": f}), '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	fake := newFake()
-	r, _ = newRig(t, dir, fake, nil)
-	<-fake.inputs // 재처리했다
+	r, _ = newRig(t, dir, fake, nil) // server.New가 남은 프레임을 처리한 뒤 돌아온다
+	if len(fake.inputs) != 0 {
+		t.Errorf("재처리가 실행을 또 시작함: %s", <-fake.inputs)
+	}
 	ths := r.sides()
 	if len(ths) != 1 {
 		t.Fatalf("대화 %d개", len(ths))
@@ -425,8 +437,93 @@ func TestReplayDoesNotDuplicate(t *testing.T) {
 	if n := len(r.messages(protocol.ThreadMessages{ThreadID: ths[0].ThreadID}).Messages); n != 1 {
 		t.Errorf("메시지 %d개", n)
 	}
-	if strings.Contains(ths[0].ThreadID, "dev") || newThreadID("dev", "msg-1") == newThreadID("dev2", "msg-1") {
+	if strings.Contains(ths[0].ThreadID, "dev") || inputKey("dev", "msg-1") == inputKey("dev2", "msg-1") {
 		t.Errorf("threadId %s", ths[0].ThreadID)
+	}
+}
+
+// 종료 신호(SIGTERM) 뒤 온 run.start는 204로 잃지 않고 500으로 남아, 다시 시작하면 실행된다.
+func TestShutdownKeepsFrame(t *testing.T) {
+	dir := t.TempDir()
+	d := newFake()
+	r, stop := newRig(t, dir, d, nil)
+	r.shutdown()
+	f := frame("late", protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini", ThreadID: "t", Input: "꺼지는 중"})
+	if code, body := r.raw(f); code != 500 || len(d.inputs) != 0 {
+		t.Fatalf("종료 중 run.start → %d %s, 실행 %d번", code, body, len(d.inputs))
+	}
+	stop()
+	fake := newFake()
+	newRig(t, dir, fake, nil)
+	select {
+	case got := <-fake.inputs:
+		if got != "t: 꺼지는 중" {
+			t.Errorf("실행 %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("다시 시작한 뒤 실행되지 않음")
+	}
+}
+
+// slowStore는 gate가 닫힐 때까지 승인 기록 저장을 붙잡는다.
+type slowStore struct {
+	store.Store
+	gate chan struct{}
+}
+
+func (s *slowStore) SaveApproval(ctx context.Context, a store.Approval) error {
+	<-s.gate
+	return s.Store.SaveApproval(ctx, a)
+}
+
+// 저장이 느려도 승인 요청(blocked 레코드)은 저장을 기다리지 않고 먼저 나간다. 기록은 저장 뒤에 나간다.
+func TestStatusBeforeSlowSave(t *testing.T) {
+	d := newFake()
+	slow := &slowStore{gate: make(chan struct{})}
+	r, _ := newRig(t, t.TempDir(), d, func(s store.Store) store.Store { slow.Store = s; return slow })
+	ch, _ := r.stream()
+	r.start("m", "t", "x")
+	go func() { d.events <- []protocol.Envelope{record1(protocol.StateBlocked, protocol.KindPermission, "p1")} }()
+	for _, env := range until(t, ch, record(protocol.StateBlocked)) {
+		if bodyType(env) == protocol.TypeActivitySnapshot {
+			t.Error("저장 전에 승인 기록이 나감")
+		}
+	}
+	close(slow.gate)
+	until(t, ch, ofType(protocol.TypeActivitySnapshot))
+}
+
+// 요청 둘을 기다릴 때 풀린 요청(working의 approvalId)만 닫고, 나머지는 실행이 끝날 때 닫는다.
+func TestSettleOnlyResolvedPrompt(t *testing.T) {
+	d := newFake()
+	r, _ := newRig(t, t.TempDir(), d, nil)
+	ch, _ := r.stream()
+	r.start("m", "t", "x")
+	settled := record1(protocol.StateWorking, "", "")
+	var b protocol.StatusBody
+	json.Unmarshal(settled.Body, &b)
+	b.Record.ApprovalID = "p1"
+	settled.Body = encode(b)
+	d.events <- []protocol.Envelope{record1(protocol.StateBlocked, protocol.KindPermission, "p1"), record1(protocol.StateBlocked, protocol.KindQuestion, "p2")}
+	d.events <- []protocol.Envelope{settled}
+	until(t, ch, func(e protocol.Envelope) bool {
+		return bodyType(e) == protocol.TypeActivitySnapshot && strings.Contains(string(e.Body), "expired")
+	})
+	outcomes := func() (out []string) {
+		for _, e := range entries(t, r.messages(protocol.ThreadMessages{ThreadID: "t"})) {
+			if e.ActivityType == protocol.ActivityApproval {
+				out = append(out, e.Approval.ApprovalID+" "+e.Approval.Outcome)
+			}
+		}
+		return out
+	}
+	if got := outcomes(); !slices.Equal(got, []string{"p1 expired", "p2 pending"}) {
+		t.Errorf("풀린 뒤 %v", got)
+	}
+	d.events <- []protocol.Envelope{agui(protocol.RunFinished{Type: protocol.TypeRunFinished, ThreadID: "t", RunID: "run_1"})}
+	until(t, ch, ofType(protocol.TypeRunFinished))
+	if got := outcomes(); !slices.Equal(got, []string{"p1 expired", "p2 cancelled"}) {
+		t.Errorf("끝난 뒤 %v", got)
 	}
 }
 
@@ -768,6 +865,27 @@ func TestStoreFailure(t *testing.T) {
 	}
 	if failed != 1 || calls != 3 {
 		t.Errorf("store_failed %d번, 도구 %d개", failed, calls)
+	}
+}
+
+// 정지 중이면 저장소가 고장 나도 run.start는 저장 전에 error(halted)로 끝나 처리 완료가 된다(500이 아님).
+// 앱 큐는 정지 직후 남겨 둔 run.start를 다시 보내 이렇게 끝낸다(Outbox.flush): 재개 뒤 늦게 실행되지 않게.
+func TestHaltedStartSkipsStore(t *testing.T) {
+	d := newFake()
+	bs := &brokenStore{broken: true}
+	r, _ := newRig(t, t.TempDir(), d, func(s store.Store) store.Store { bs.Store = s; return bs })
+	ch, _ := r.stream()
+	if code, _ := r.post("m", protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini", Input: "x"}); code != 500 {
+		t.Fatalf("저장 실패 → %d", code)
+	}
+	if code, _ := r.post("h", protocol.AgentHalt{Type: protocol.MsgAgentHalt}); code != 204 {
+		t.Fatalf("정지 → %d", code)
+	}
+	if code, _ := r.post("m", protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini", Input: "x"}); code != 204 {
+		t.Fatalf("정지 중 다시 보낸 run.start → %d", code)
+	}
+	if envs := until(t, ch, errorFor("m")); !errorCode(envs[len(envs)-1], protocol.CodeHalted) || len(d.inputs) != 0 {
+		t.Errorf("%s, 실행 %d번", envs[len(envs)-1].Body, len(d.inputs))
 	}
 }
 

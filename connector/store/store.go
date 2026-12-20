@@ -2,7 +2,7 @@
 // 모델 맥락(에이전트 세션)은 여기 없다.
 //
 // SQL·파일 경로·드라이버 타입은 이 계약 밖으로 나가지 않는다: 저장소를 바꾸려면 Store 구현 하나와 여는 코드 한 줄,
-// storage 설정만 바꾼다. 구현: SQLite(OpenSQLite). 계약 테스트: storetest.Check(모든 구현이 같은 스위트를 돌린다).
+// storage 설정만 바꾼다. 구현: store/sqlite(sqlite.Open). 계약 테스트: storetest.Check(모든 구현이 같은 스위트를 돌린다).
 //
 // 계약:
 //  1. 쓰기는 영구 저장소에 내려간 뒤에만 nil을 돌려준다(앱에 주는 2xx의 근거).
@@ -12,6 +12,8 @@
 //  5. 여러 고루틴에서 함께 불러도 된다.
 //  6. 기본 채팅(Thread.Main)은 에이전트마다 많아야 하나다. 이미 있으면 다른 id로 만들어도 처음 것이 남고 에러가 아니다.
 //     만든 뒤에는 기본 채팅이 바뀌지 않고, 보관할 수 없다(ErrMainThread).
+//  7. Messages 한 쪽의 Body 합은 MaxPageBytes를 넘지 않는다. 한 줄이 그보다 커도 최소 한 줄은 준다(쪽을 넘길 수 있게).
+//  8. 실행의 Input(시작한 앱 입력의 키)은 비어 있지 않으면 실행마다 유일하다. 같은 Input의 다른 실행은 저장하지 않고 에러도 아니다.
 package store
 
 import (
@@ -19,7 +21,12 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"antee/connector/protocol"
 )
+
+// MaxPageBytes는 기록 한 쪽의 상한이다(계약 7). 응답 하나가 너무 커지지 않게 한다.
+const MaxPageBytes = 4 << 20
 
 var (
 	ErrNotFound   = errors.New("store: 없음")
@@ -42,6 +49,11 @@ type Thread struct {
 	Archived       bool
 	LastRunID      string
 	Preview        string
+}
+
+// TitleRank는 제목 출처의 우선순위다(user > agent > auto). 모르는 출처는 0이다. 모든 구현이 같은 규칙을 쓴다.
+func TitleRank(source string) int {
+	return map[string]int{protocol.TitleAuto: 1, protocol.TitleAgent: 2, protocol.TitleUser: 3}[source]
 }
 
 // ThreadPatch는 바꿀 값만 채운다(nil = 그대로).
@@ -96,6 +108,7 @@ type Approval struct {
 // Run은 실행 하나의 결과다.
 type Run struct {
 	ID, ThreadID string
+	Input        string // 이 실행을 시작한 앱 입력의 키. 같은 입력을 다시 처리할 때 실행을 또 시작하지 않으려고 둔다(계약 8)
 	StartedAt    time.Time
 	EndedAt      time.Time       // 0이면 끝을 모름(진행 중이거나 커넥터가 도중에 꺼짐)
 	Outcome      string          // done·error·cancelled
@@ -122,5 +135,7 @@ type Store interface {
 	// SaveRun은 실행 시작과 끝에 부른다. 끝난 기록은 더 바꾸지 않는다.
 	SaveRun(ctx context.Context, r Run) error
 	Run(ctx context.Context, id string) (Run, error)
+	// RunByInput은 Input으로 실행을 찾는다. 없으면 ErrNotFound.
+	RunByInput(ctx context.Context, input string) (Run, error)
 	Close() error
 }

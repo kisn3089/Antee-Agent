@@ -1,4 +1,6 @@
-package store
+// Package sqlite는 store.Store의 SQLite 구현이다. 드라이버(modernc.org/sqlite)를 import하는 곳은 이 패키지뿐이다:
+// 저장소 계약만 쓰는 패키지(session 등)는 드라이버를 끌어오지 않는다.
+package sqlite
 
 import (
 	"context"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"antee/connector/protocol"
+	"antee/connector/store"
 
 	_ "modernc.org/sqlite" // 이름 없이 import: database/sql에 "sqlite" 드라이버를 등록하는 부수 효과만 쓴다
 )
@@ -68,23 +71,25 @@ CREATE TABLE approvals (
 CREATE TABLE runs (
 	id TEXT PRIMARY KEY,
 	thread_id TEXT NOT NULL REFERENCES threads (id),
+	input TEXT NOT NULL,
 	started_at TEXT NOT NULL,
 	ended_at TEXT NOT NULL,
 	outcome TEXT NOT NULL,
 	error TEXT NOT NULL,
 	usage TEXT NOT NULL
 ) STRICT;
+CREATE UNIQUE INDEX runs_input ON runs (input) WHERE input != ''; -- 계약 8
 `}
 
 // SQLite는 파일 하나에 두는 Store다.
 type SQLite struct{ db *sql.DB }
 
-var _ Store = (*SQLite)(nil) // 컴파일러가 계약을 만족하는지 확인하게 한다
+var _ store.Store = (*SQLite)(nil) // 컴파일러가 계약을 만족하는지 확인하게 한다
 
 // OpenSQLite는 path의 DB를 열고(없으면 만들고) 스키마를 지금 버전으로 올린다. 이 프로그램보다 새 버전이면 열지 않는다.
 // 파일은 0600, 폴더는 0700이어야 한다(없으면 그렇게 만들고, 이미 있는 폴더가 더 열려 있으면 거절).
 // 커넥터가 둘 뜨는 것은 막지 않는다: 수신함 잠금(server.OpenInbox) 뒤에 연다.
-func OpenSQLite(path string) (*SQLite, error) {
+func Open(path string) (*SQLite, error) {
 	s, err := openSQLite(path)
 	if err != nil {
 		return nil, fmt.Errorf("대화 저장소 %s: %w", path, err)
@@ -208,17 +213,19 @@ func parseTime(s string) (time.Time, error) {
 	return time.Parse(timeFormat, s)
 }
 
-func cursor(s string) Cursor { return Cursor(base64.RawURLEncoding.EncodeToString([]byte(s))) }
+func cursor(s string) store.Cursor {
+	return store.Cursor(base64.RawURLEncoding.EncodeToString([]byte(s)))
+}
 
-func (c Cursor) decode() (string, error) {
+func decode(c store.Cursor) (string, error) {
 	b, err := base64.RawURLEncoding.DecodeString(string(c))
 	if err != nil {
-		return "", ErrBadCursor
+		return "", store.ErrBadCursor
 	}
 	return string(b), nil
 }
 
-func (s *SQLite) CreateThread(ctx context.Context, t Thread) (bool, error) {
+func (s *SQLite) CreateThread(ctx context.Context, t store.Thread) (bool, error) {
 	at := formatTime(t.CreatedAt)
 	res, err := s.db.ExecContext(ctx, `INSERT INTO threads (id, agent_id, agent_session_id, main, title, title_source, created_at, updated_at, archived, last_run_id, preview)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, // 대상을 적지 않아 id와 threads_main 둘 다 걸린다
@@ -230,23 +237,20 @@ func (s *SQLite) CreateThread(ctx context.Context, t Thread) (bool, error) {
 	return n > 0, err
 }
 
-// titleRank는 제목 출처의 우선순위다.
-var titleRank = map[string]int{protocol.TitleAuto: 1, protocol.TitleAgent: 2, protocol.TitleUser: 3}
-
-func (s *SQLite) UpdateThread(ctx context.Context, id string, p ThreadPatch) (t Thread, err error) {
-	if p.Title != nil && titleRank[p.TitleSource] == 0 {
+func (s *SQLite) UpdateThread(ctx context.Context, id string, p store.ThreadPatch) (t store.Thread, err error) {
+	if p.Title != nil && store.TitleRank(p.TitleSource) == 0 {
 		return t, fmt.Errorf("store: 모르는 제목 출처 %q", p.TitleSource)
 	}
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		if t, err = scanThread(tx.QueryRowContext(ctx, selectThread+` WHERE id = ?`, id)); err != nil {
 			return err
 		}
-		if p.Title != nil && titleRank[p.TitleSource] >= titleRank[t.TitleSource] {
+		if p.Title != nil && store.TitleRank(p.TitleSource) >= store.TitleRank(t.TitleSource) {
 			t.Title, t.TitleSource = *p.Title, p.TitleSource
 		}
 		if p.Archived != nil {
 			if t.Main && *p.Archived {
-				return ErrMainThread
+				return store.ErrMainThread
 			}
 			t.Archived = *p.Archived
 		}
@@ -258,7 +262,7 @@ func (s *SQLite) UpdateThread(ctx context.Context, id string, p ThreadPatch) (t 
 		return err
 	})
 	if err != nil {
-		return Thread{}, err
+		return store.Thread{}, err
 	}
 	return t, nil
 }
@@ -266,11 +270,11 @@ func (s *SQLite) UpdateThread(ctx context.Context, id string, p ThreadPatch) (t 
 const selectThread = `SELECT id, agent_id, agent_session_id, main, title, title_source, created_at, updated_at, archived, last_run_id, preview FROM threads`
 
 // scanThread는 *sql.Row와 *sql.Rows를 모두 받는다(둘 다 Scan 메서드가 있다).
-func scanThread(row interface{ Scan(...any) error }) (t Thread, err error) {
+func scanThread(row interface{ Scan(...any) error }) (t store.Thread, err error) {
 	var created, updated string
 	err = row.Scan(&t.ID, &t.AgentID, &t.AgentSessionID, &t.Main, &t.Title, &t.TitleSource, &created, &updated, &t.Archived, &t.LastRunID, &t.Preview)
 	if errors.Is(err, sql.ErrNoRows) {
-		return t, ErrNotFound
+		return t, store.ErrNotFound
 	}
 	if err != nil {
 		return t, err
@@ -282,24 +286,24 @@ func scanThread(row interface{ Scan(...any) error }) (t Thread, err error) {
 	return t, err
 }
 
-func (s *SQLite) Thread(ctx context.Context, id string) (Thread, error) {
+func (s *SQLite) Thread(ctx context.Context, id string) (store.Thread, error) {
 	return scanThread(s.db.QueryRowContext(ctx, selectThread+` WHERE id = ?`, id))
 }
 
-func (s *SQLite) Threads(ctx context.Context, q ThreadQuery) (page ThreadPage, err error) {
+func (s *SQLite) Threads(ctx context.Context, q store.ThreadQuery) (page store.ThreadPage, err error) {
 	where, args := ` WHERE archived = ?`, []any{q.Archived}
 	if q.AgentID != "" {
 		where, args = where+` AND agent_id = ?`, append(args, q.AgentID)
 	}
 	if q.Before != "" {
-		c, err := q.Before.decode()
+		c, err := decode(q.Before)
 		if err != nil {
 			return page, err
 		}
 		main, rest, _ := strings.Cut(c, "|")
 		at, id, ok := strings.Cut(rest, "|")
 		if _, err := parseTime(at); !ok || err != nil || at == "" || main != "0" && main != "1" {
-			return page, ErrBadCursor
+			return page, store.ErrBadCursor
 		}
 		where, args = where+` AND (main, updated_at, id) < (?, ?, ?)`, append(args, main == "1", at, id)
 	}
@@ -311,12 +315,12 @@ func (s *SQLite) Threads(ctx context.Context, q ThreadQuery) (page ThreadPage, e
 	for rows.Next() {
 		t, err := scanThread(rows)
 		if err != nil {
-			return ThreadPage{}, err
+			return store.ThreadPage{}, err
 		}
 		page.Threads = append(page.Threads, t)
 	}
 	if err := rows.Err(); err != nil {
-		return ThreadPage{}, err
+		return store.ThreadPage{}, err
 	}
 	if len(page.Threads) > q.Limit { // 하나 더 읽어 다음 쪽이 있는지 안다
 		page.Threads = page.Threads[:q.Limit]
@@ -331,7 +335,7 @@ func (s *SQLite) Threads(ctx context.Context, q ThreadQuery) (page ThreadPage, e
 }
 
 // insertRow는 대화 끝에 한 줄을 붙이고 대화의 갱신 시각·미리보기를 바꾼다. 이미 있으면 아무것도 바꾸지 않는다.
-func insertRow(ctx context.Context, tx *sql.Tx, m Message, approval bool) (bool, error) {
+func insertRow(ctx context.Context, tx *sql.Tx, m store.Message, approval bool) (bool, error) {
 	at := formatTime(m.CreatedAt)
 	res, err := tx.ExecContext(ctx, `INSERT INTO messages (thread_id, id, is_approval, pos, run_id, device, body, created_at)
 		SELECT id, ?, ?, (SELECT COALESCE(MAX(pos), 0) + 1 FROM messages WHERE thread_id = threads.id), ?, ?, ?, ? FROM threads WHERE id = ?
@@ -351,7 +355,7 @@ func insertRow(ctx context.Context, tx *sql.Tx, m Message, approval bool) (bool,
 	return err == nil, err
 }
 
-func (s *SQLite) AppendMessage(ctx context.Context, m Message) (added bool, err error) {
+func (s *SQLite) AppendMessage(ctx context.Context, m store.Message) (added bool, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		added, err = insertRow(ctx, tx, m, false)
 		return err
@@ -359,18 +363,18 @@ func (s *SQLite) AppendMessage(ctx context.Context, m Message) (added bool, err 
 	return added && err == nil, err
 }
 
-func (s *SQLite) Messages(ctx context.Context, threadID string, before Cursor, limit int) (page MessagePage, err error) {
+func (s *SQLite) Messages(ctx context.Context, threadID string, before store.Cursor, limit int) (page store.MessagePage, err error) {
 	if _, err := s.Thread(ctx, threadID); err != nil {
 		return page, err
 	}
 	pos := int64(1<<63 - 1)
 	if before != "" {
-		c, err := before.decode()
+		c, err := decode(before)
 		if err != nil {
 			return page, err
 		}
 		if pos, err = strconv.ParseInt(c, 10, 64); err != nil {
-			return page, ErrBadCursor
+			return page, store.ErrBadCursor
 		}
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT m.pos, m.id, m.run_id, m.device, m.body, m.created_at, m.is_approval,
@@ -382,24 +386,30 @@ func (s *SQLite) Messages(ctx context.Context, threadID string, before Cursor, l
 		return page, err
 	}
 	defer rows.Close()
+	size := 0
 	for rows.Next() {
 		if len(page.Messages) == limit {
 			page.Next = cursor(strconv.FormatInt(pos, 10)) // 하나 더 있다. pos는 앞에서 읽은 줄의 순번
 			break
 		}
-		m, a := Message{ThreadID: threadID}, Approval{ThreadID: threadID}
+		m, a := store.Message{ThreadID: threadID}, store.Approval{ThreadID: threadID}
 		var body, created, requested, answered string
 		var approval bool
+		last := pos
 		if err := rows.Scan(&pos, &m.ID, &m.RunID, &m.Device, &body, &created, &approval,
 			&a.Kind, &a.Msg, &requested, &a.Outcome, &a.Decision, &a.Answer, &a.Device, &answered); err != nil {
-			return MessagePage{}, err
+			return store.MessagePage{}, err
+		}
+		if size += len(body); len(page.Messages) > 0 && size > store.MaxPageBytes { // 계약 7
+			page.Next = cursor(strconv.FormatInt(last, 10))
+			break
 		}
 		var errs [3]error
 		m.CreatedAt, errs[0] = parseTime(created)
 		a.RequestedAt, errs[1] = parseTime(requested)
 		a.AnsweredAt, errs[2] = parseTime(answered)
 		if err := errors.Join(errs[:]...); err != nil {
-			return MessagePage{}, err
+			return store.MessagePage{}, err
 		}
 		if approval {
 			a.ID, a.RunID = m.ID, m.RunID
@@ -410,15 +420,15 @@ func (s *SQLite) Messages(ctx context.Context, threadID string, before Cursor, l
 		page.Messages = append(page.Messages, m)
 	}
 	if err := rows.Err(); err != nil {
-		return MessagePage{}, err
+		return store.MessagePage{}, err
 	}
 	slices.Reverse(page.Messages)
 	return page, nil
 }
 
-func (s *SQLite) SaveApproval(ctx context.Context, a Approval) error {
+func (s *SQLite) SaveApproval(ctx context.Context, a store.Approval) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := insertRow(ctx, tx, Message{ThreadID: a.ThreadID, ID: a.ID, RunID: a.RunID, CreatedAt: a.RequestedAt}, true); err != nil {
+		if _, err := insertRow(ctx, tx, store.Message{ThreadID: a.ThreadID, ID: a.ID, RunID: a.RunID, CreatedAt: a.RequestedAt}, true); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO approvals (thread_id, id, run_id, kind, msg, requested_at, outcome, decision, answer, device, answered_at)
@@ -436,25 +446,38 @@ func (s *SQLite) ExpireApprovals(ctx context.Context) error {
 	return err
 }
 
-func (s *SQLite) SaveRun(ctx context.Context, r Run) error {
+func (s *SQLite) SaveRun(ctx context.Context, r store.Run) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := scanThread(tx.QueryRowContext(ctx, selectThread+` WHERE id = ?`, r.ThreadID)); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO runs (id, thread_id, started_at, ended_at, outcome, error, usage) VALUES (?, ?, ?, ?, ?, ?, ?)
+		_, err := tx.ExecContext(ctx, `INSERT INTO runs (id, thread_id, input, started_at, ended_at, outcome, error, usage) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (id) DO UPDATE SET ended_at = excluded.ended_at, outcome = excluded.outcome, error = excluded.error, usage = excluded.usage
-			WHERE runs.ended_at = ''`,
-			r.ID, r.ThreadID, formatTime(r.StartedAt), formatTime(r.EndedAt), r.Outcome, r.Error, string(r.Usage))
+			WHERE runs.ended_at = ''
+			ON CONFLICT DO NOTHING`, // 둘째 절: 같은 input의 다른 실행(runs_input)
+			r.ID, r.ThreadID, r.Input, formatTime(r.StartedAt), formatTime(r.EndedAt), r.Outcome, r.Error, string(r.Usage))
 		return err
 	})
 }
 
-func (s *SQLite) Run(ctx context.Context, id string) (r Run, err error) {
+func (s *SQLite) Run(ctx context.Context, id string) (store.Run, error) {
+	return s.run(ctx, `id`, id)
+}
+
+func (s *SQLite) RunByInput(ctx context.Context, input string) (store.Run, error) {
+	if input == "" {
+		return store.Run{}, store.ErrNotFound
+	}
+	return s.run(ctx, `input`, input)
+}
+
+// run은 열 col(상수만)이 v인 실행을 읽는다.
+func (s *SQLite) run(ctx context.Context, col, v string) (r store.Run, err error) {
 	var started, ended, usage string
-	err = s.db.QueryRowContext(ctx, `SELECT id, thread_id, started_at, ended_at, outcome, error, usage FROM runs WHERE id = ?`, id).
-		Scan(&r.ID, &r.ThreadID, &started, &ended, &r.Outcome, &r.Error, &usage)
+	err = s.db.QueryRowContext(ctx, `SELECT id, thread_id, input, started_at, ended_at, outcome, error, usage FROM runs WHERE `+col+` = ?`, v).
+		Scan(&r.ID, &r.ThreadID, &r.Input, &started, &ended, &r.Outcome, &r.Error, &usage)
 	if errors.Is(err, sql.ErrNoRows) {
-		return r, ErrNotFound
+		return r, store.ErrNotFound
 	}
 	if err != nil {
 		return r, err

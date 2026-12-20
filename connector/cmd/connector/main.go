@@ -27,7 +27,7 @@ import (
 	"antee/connector/protocol"
 	"antee/connector/server"
 	"antee/connector/session"
-	"antee/connector/store"
+	"antee/connector/store/sqlite"
 	"antee/connector/summary"
 )
 
@@ -165,7 +165,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	// 대화 저장소를 다른 구현으로 바꾸는 지점은 이 한 줄과 storage 설정이다(ADR-030). 수신함 잠금 뒤라 커넥터 하나만 연다.
-	db, err := store.OpenSQLite(cfg.Storage.SQLitePath)
+	db, err := sqlite.Open(cfg.Storage.SQLitePath)
 	if err != nil {
 		return err
 	}

@@ -29,6 +29,7 @@ func (m *Manager) storeCtx() (context.Context, context.CancelFunc) {
 type recorder struct {
 	m                        *Manager
 	agentID, threadID, runID string
+	input                    string // 이 실행을 시작한 입력 키(Run.Input)
 	started                  time.Time
 	texts                    []*text          // 아직 END가 오지 않은 글, 연 순서대로
 	waiting                  []store.Approval // 답을 기다리는 승인·되묻기
@@ -53,6 +54,17 @@ func (r *recorder) emit(envs ...protocol.Envelope) {
 		r.m.emit(b.out...)
 		return
 	}
+	// 상태 레코드는 기록에 남지 않으므로 저장을 기다리지 않고 먼저 보낸다: 저장이 느려도 승인 요청(blocked)이 늦게 뜨지 않게.
+	// 같은 묶음의 승인 기록(ACTIVITY_SNAPSHOT)보다 먼저 가도 된다: 앱은 승인을 레코드로만 판단하고 기록은 표시용이다.
+	var rest []protocol.Envelope
+	for _, env := range b.out {
+		if env.Ch == protocol.ChStatus {
+			r.m.emit(env)
+		} else {
+			rest = append(rest, env)
+		}
+	}
+	b.out = rest
 	r.m.save.Lock()
 	defer r.m.save.Unlock()
 	ctx, cancel := r.m.storeCtx() // 잠금을 기다린 시간은 상한에 넣지 않는다
@@ -82,7 +94,7 @@ func (r *recorder) begin() {
 	t, err := r.m.store.UpdateThread(ctx, r.threadID, store.ThreadPatch{LastRunID: &r.runID})
 	if err == nil {
 		r.m.emit(upserted(t))
-		err = r.m.store.SaveRun(ctx, store.Run{ID: r.runID, ThreadID: r.threadID, StartedAt: r.started})
+		err = r.m.store.SaveRun(ctx, store.Run{ID: r.runID, ThreadID: r.threadID, Input: r.input, StartedAt: r.started})
 	}
 	if err != nil {
 		r.fail(err)
@@ -117,7 +129,7 @@ func (r *recorder) step(b *batch, env protocol.Envelope) {
 		var head struct{ Type string }
 		json.Unmarshal(env.Body, &head) // 실패하면 Type이 비어 아래에서 그냥 넘어간다
 		if head.Type == protocol.TypeRunFinished || head.Type == protocol.TypeRunError {
-			r.settle(b, protocol.ApprovalCancelled) // 실행이 닫힌 뒤에는 그 실행의 이벤트를 보낼 수 없어 먼저 닫는다
+			r.settle(b, protocol.ApprovalCancelled, "") // 실행이 닫힌 뒤에는 그 실행의 이벤트를 보낼 수 없어 먼저 닫는다
 		}
 		b.out = append(b.out, env)
 		r.agui(b, head.Type, env.Body, at)
@@ -209,16 +221,15 @@ func (r *recorder) append(b *batch, id string, msg any, preview string, at time.
 }
 
 func (r *recorder) end(b *batch, run store.Run, usage []protocol.TokenUsage) {
-	run.ID, run.ThreadID, run.StartedAt = r.runID, r.threadID, r.started
+	run.ID, run.ThreadID, run.Input, run.StartedAt = r.runID, r.threadID, r.input, r.started
 	if usage != nil {
 		run.Usage = encode(usage)
 	}
 	b.writes = append(b.writes, func(ctx context.Context) error { return r.m.store.SaveRun(ctx, run) })
 }
 
-// status는 상태 레코드에서 사람 개입의 시작(blocked)과 끝(working)을 읽는다.
-// shortcut: working이면 이 실행이 기다리던 요청이 모두 끝났다고 본다(레코드에 어느 요청이 풀렸는지가 없음),
-// 요청 여러 개를 동시에 기다리는 실행이 캡처되면 상태 힌트에 풀린 요청 id를 싣는다.
+// status는 상태 레코드에서 사람 개입의 시작(blocked)과 끝(working)을 읽는다. working에 approvalId가 있으면 그 요청만,
+// 없으면(어느 요청인지 모르는 해제) 이 실행이 기다리던 요청을 모두 닫는다.
 func (r *recorder) status(b *batch, rec protocol.StatusRecord, at time.Time) {
 	switch rec.State {
 	case protocol.StateBlocked:
@@ -235,20 +246,25 @@ func (r *recorder) status(b *batch, rec protocol.StatusRecord, at time.Time) {
 		if r.m.isCancelling(r.runID) {
 			outcome = protocol.ApprovalCancelled // 중단하면 에이전트가 기다리던 요청부터 정리한다
 		}
-		r.settle(b, outcome)
+		r.settle(b, outcome, rec.ApprovalID)
 	}
 }
 
-// settle은 기다리던 요청을 닫는다. 앱이 답했으면 answered, 아니면 outcome이다.
-func (r *recorder) settle(b *batch, outcome string) {
+// settle은 기다리던 요청 id(비면 모두)를 닫는다. 앱이 답했으면 answered, 아니면 outcome이다.
+func (r *recorder) settle(b *batch, outcome, id string) {
+	var left []store.Approval
 	for _, a := range r.waiting {
+		if id != "" && a.ID != id {
+			left = append(left, a)
+			continue
+		}
 		a.Outcome = outcome
 		if ans := r.m.takeAnswer(a.ID); ans != nil {
 			a.Outcome, a.Decision, a.Answer, a.Device, a.AnsweredAt = protocol.ApprovalAnswered, ans.decision, ans.answer, ans.device, ans.at
 		}
 		r.saveApproval(b, a)
 	}
-	r.waiting = nil
+	r.waiting = left
 }
 
 // saveApproval은 기록을 저장하고 같은 내용을 ACTIVITY_SNAPSHOT(같은 messageId면 교체)으로 보낸다.

@@ -1,4 +1,4 @@
-package store_test
+package sqlite_test
 
 import (
 	"database/sql"
@@ -10,15 +10,16 @@ import (
 
 	"antee/connector/protocol"
 	"antee/connector/store"
+	"antee/connector/store/sqlite"
 	"antee/connector/store/storetest"
 )
 
 // dbPath는 URL에서 특별한 글자가 든 폴더를 쓴다: 경로를 감싸지 않으면 다른 파일이 열린다.
 func dbPath(place string) string { return filepath.Join(place, "a b?c#d%20", "connector.db") }
 
-func open(t *testing.T, path string) *store.SQLite {
+func open(t *testing.T, path string) *sqlite.SQLite {
 	t.Helper()
-	s, err := store.OpenSQLite(path)
+	s, err := sqlite.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +66,7 @@ func TestPermissions(t *testing.T) {
 	if err := os.Chmod(wide, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.OpenSQLite(filepath.Join(wide, "connector.db")); err == nil || !strings.Contains(err.Error(), "0700") {
+	if _, err := sqlite.Open(filepath.Join(wide, "connector.db")); err == nil || !strings.Contains(err.Error(), "0700") {
 		t.Errorf("다른 계정이 볼 수 있는 폴더에서 엶: %v", err)
 	}
 }
@@ -131,7 +132,7 @@ func TestNewerSchemaRefused(t *testing.T) {
 	}
 	for _, v := range []string{"99", "엉뚱한 값"} {
 		set(v)
-		if _, err := store.OpenSQLite(path); err == nil {
+		if _, err := sqlite.Open(path); err == nil {
 			t.Errorf("schema_version %q를 엶", v)
 		}
 	}
@@ -149,7 +150,7 @@ func TestNotADatabase(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Repeat("DB가 아님", 100)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.OpenSQLite(path); err == nil {
+	if _, err := sqlite.Open(path); err == nil {
 		t.Error("DB가 아닌 파일을 엶")
 	}
 }
@@ -157,7 +158,7 @@ func TestNotADatabase(t *testing.T) {
 // 커밋이 디스크까지 내려가는 설정인지(계약 1). 값은 연결에 걸리므로 드라이버가 DSN을 무시하면 여기서 드러난다.
 func TestDurabilityPragmas(t *testing.T) {
 	for pragma, want := range map[string]string{"journal_mode": "wal", "synchronous": "2", "fullfsync": "1", "foreign_keys": "1"} {
-		if got := store.Pragma(t, open(t, dbPath(t.TempDir())), pragma); got != want {
+		if got := sqlite.Pragma(t, open(t, dbPath(t.TempDir())), pragma); got != want {
 			t.Errorf("%s = %s, want %s", pragma, got, want)
 		}
 	}

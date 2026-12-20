@@ -288,4 +288,21 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         store.apply(.frame(try JSONDecoder().decode(Envelope.self, from: statusData("done", id: "run/r"))))
         #expect(store.canSend(to: "hermes"))
     }
+
+    /// RUN_STARTED 전에 커넥터가 다시 시작하면(welcome instance가 바뀜) 실행 전 메시지의 막힘을 푼다. 같은 커넥터면 풀지 않는다.
+    @Test func connectorRestartReleasesUnstartedMessage() {
+        let store = ChatStore(outbox: nil)
+        func welcome(_ instance: String) {
+            store.apply(.frame(env(#"{"v":1,"id":"w\#(instance)","ch":"antee","ts":"2026-12-17T09:00:00Z","body":{"type":"welcome","connectorVersion":"1","agui":"1.0","status":"s","agents":[],"instance":"\#(instance)"}}"#)))
+        }
+        welcome("A")
+        for (n, body) in [#"{"type":"TEXT_MESSAGE_START","messageId":"m1","role":"user"}"#, #"{"type":"TEXT_MESSAGE_END","messageId":"m1"}"#].enumerated() {
+            store.apply(.frame(env(#"{"v":1,"id":"m1.\#(n)","ch":"agui","ts":"2026-12-17T09:00:00Z","agentId":"hermes","threadId":"t1","body":\#(body)}"#)))
+        }
+        #expect(!store.canSend(to: "hermes")) // 에코만 받고 아직 RUN_STARTED 전
+        welcome("A")
+        #expect(!store.canSend(to: "hermes")) // 같은 커넥터에 다시 붙음: 아직 접수 중일 수 있다
+        welcome("B")
+        #expect(store.canSend(to: "hermes"))
+    }
 }

@@ -243,6 +243,7 @@ type Welcome struct {
 	AGUI             string  `json:"agui"`
 	Status           string  `json:"status"`
 	Agents           []Agent `json:"agents"`
+	Instance         string  `json:"instance,omitempty"`
 }
 
 // Agent는 proto/schema/antee.schema.json#/$defs/Agent에서 생성했다.

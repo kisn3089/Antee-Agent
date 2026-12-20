@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -43,6 +44,8 @@ func Check(t *testing.T, open Open) {
 		"기본 채팅":        mainThreads,
 		"승인 기록":        approvals,
 		"실행":           runs,
+		"실행 입력":        runInputs,
+		"쪽 바이트 상한":     pageBytes,
 		"없는 id·잘못된 커서": missing,
 		"동시 쓰기":        concurrent,
 		"ctx 취소":       cancelled,
@@ -340,6 +343,55 @@ func runs(t *testing.T, s store.Store, reopen func() store.Store) {
 	must(t, s.SaveRun(t.Context(), r)) // 끝난 기록은 되돌아가지 않는다
 	if got, err := reopen().Run(t.Context(), "run_1"); err != nil || !reflect.DeepEqual(got, end) {
 		t.Errorf("실행 %+v, %v", got, err)
+	}
+}
+
+// 같은 입력으로 실행이 두 번 저장되지 않는다(계약 8).
+func runInputs(t *testing.T, s store.Store, reopen func() store.Store) {
+	create(t, s, "a")
+	r := store.Run{ID: "run_1", ThreadID: "a", Input: "k", StartedAt: at(0).UTC()}
+	must(t, s.SaveRun(t.Context(), r))
+	must(t, s.SaveRun(t.Context(), store.Run{ID: "run_2", ThreadID: "a", Input: "k", StartedAt: at(1)}))
+	must(t, s.SaveRun(t.Context(), store.Run{ID: "run_3", ThreadID: "a", StartedAt: at(2)})) // 입력 없는 실행은 여럿이어도 된다
+	must(t, s.SaveRun(t.Context(), store.Run{ID: "run_4", ThreadID: "a", StartedAt: at(3)}))
+	s = reopen()
+	if got, err := s.RunByInput(t.Context(), "k"); err != nil || !reflect.DeepEqual(got, r) {
+		t.Errorf("입력 k의 실행 %+v, %v", got, err)
+	}
+	if _, err := s.Run(t.Context(), "run_2"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("같은 입력의 둘째 실행이 저장됨: %v", err)
+	}
+	for _, in := range []string{"없음", ""} {
+		if _, err := s.RunByInput(t.Context(), in); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("입력 %q → %v", in, err)
+		}
+	}
+}
+
+// 한 쪽은 MaxPageBytes를 넘지 않고, 그보다 큰 한 줄도 혼자 나온다(계약 7).
+func pageBytes(t *testing.T, s store.Store, _ func() store.Store) {
+	create(t, s, "a")
+	big := func(id string, n int) store.Message {
+		m := message("a", id, 0)
+		m.Body = json.RawMessage(`{"id":"` + id + `","pad":"` + strings.Repeat("x", n) + `"}`)
+		return m
+	}
+	third := store.MaxPageBytes * 3 / 8
+	for _, m := range []store.Message{big("1", third), big("2", store.MaxPageBytes+1), big("3", third), big("4", third)} {
+		add(t, s, m)
+	}
+	var pages [][]string
+	var before store.Cursor
+	for {
+		p, err := s.Messages(t.Context(), "a", before, 100)
+		must(t, err)
+		pages = append(pages, ids(p))
+		if before = p.Next; before == "" {
+			break
+		}
+	}
+	if want := [][]string{{"3", "4"}, {"2"}, {"1"}}; !reflect.DeepEqual(pages, want) {
+		t.Errorf("쪽 %v, want %v", pages, want)
 	}
 }
 

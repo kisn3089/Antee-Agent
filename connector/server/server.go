@@ -6,6 +6,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -102,6 +103,9 @@ func newServer(c Config, beat time.Duration) (http.Handler, error) {
 	c.Hosts = slices.Clone(c.Hosts)
 	for i, h := range c.Hosts {
 		c.Hosts[i] = strings.TrimSuffix(strings.ToLower(h), ".") // 요청 Host와 같은 모양으로
+	}
+	if c.Welcome.Instance == "" {
+		c.Welcome.Instance = rand.Text() // 프로세스마다 하나: 앱이 커넥터 재시작을 안다
 	}
 	if c.Welcome.Agents == nil {
 		c.Welcome.Agents = []protocol.Agent{} // nil은 JSON null이 되어 스키마를 어긴다

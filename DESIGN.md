@@ -1063,7 +1063,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - **바꿀 곳은 하나: 커넥터의 `store` 계약.** 로컬 → 클라우드로 바꿀 때 고치는 곳을 여기로 모은다. 인터페이스 하나, 구현 하나(SQLite)만 만든다. 클라우드용 코드·설정 키·빈 구현은 미리 만들지 않는다.
 
   ```go
-  // 요약. 계약 조항과 타입은 connector/store/store.go. SQL·파일 경로·드라이버 타입은 이 경계 밖으로 나오지 않는다(여는 함수 OpenSQLite(path)만 경로를 안다).
+  // 요약. 계약 조항과 타입은 connector/store/store.go. SQL·파일 경로·드라이버 타입은 이 경계 밖으로 나오지 않는다(구현은 하위 패키지 connector/store/sqlite, 여는 함수 sqlite.Open(path)만 경로를 안다. 계약만 쓰는 session은 드라이버를 끌어오지 않는다).
   type Store interface {
       // 대화
       CreateThread(ctx context.Context, t Thread) (created bool, err error)       // Thread.ID로 멱등. 기본 채팅은 에이전트마다 많아야 하나
@@ -1083,6 +1083,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
       // 실행 결과(토큰·종료 시각·오류)
       SaveRun(ctx context.Context, r Run) error                                   // Run.ID로 멱등
       Run(ctx context.Context, id string) (Run, error)
+      RunByInput(ctx context.Context, input string) (Run, error)                  // 같은 run.start로 실행이 두 번 시작되지 않게(PROTOCOL.md §6B)
       Close() error
   }
   ```

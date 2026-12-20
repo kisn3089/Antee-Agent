@@ -457,15 +457,17 @@ extension Antee {
         public var agui: String
         public var status: String
         public var agents: [Antee.Agent]
+        public var instance: String?
 
-        public init(connectorVersion: String, agui: String, status: String, agents: [Antee.Agent]) {
+        public init(connectorVersion: String, agui: String, status: String, agents: [Antee.Agent], instance: String? = nil) {
             self.connectorVersion = connectorVersion
             self.agui = agui
             self.status = status
             self.agents = agents
+            self.instance = instance
         }
 
-        private enum CodingKeys: String, CodingKey { case type, connectorVersion, agui, status, agents }
+        private enum CodingKeys: String, CodingKey { case type, connectorVersion, agui, status, agents, instance }
 
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -476,6 +478,7 @@ extension Antee {
             self.agui = try c.decode(String.self, forKey: .agui)
             self.status = try c.decode(String.self, forKey: .status)
             self.agents = try c.decode([Antee.Agent].self, forKey: .agents)
+            self.instance = try c.decodeIfPresent(String.self, forKey: .instance)
         }
     }
 }

@@ -18,7 +18,7 @@ import (
 	"antee/connector/agent/agenttest"
 	"antee/connector/protocol"
 	"antee/connector/status"
-	"antee/connector/store"
+	"antee/connector/store/sqlite"
 	"antee/connector/summary"
 )
 
@@ -48,7 +48,7 @@ func newManagerIn(t *testing.T, scenario, dir string) (*Manager, <-chan protocol
 	t.Cleanup(func() { agenttest.CheckSchema(t, all) }) // 정리는 거꾸로 돈다: Wait 뒤에 검사
 	hd := hermes.NewDriver("mini", c, summary.Default(), time.Now)
 	hd.Bin = bin
-	db, err := store.OpenSQLite(filepath.Join(dir, "db", "connector.db"))
+	db, err := sqlite.Open(filepath.Join(dir, "db", "connector.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -42,7 +42,8 @@
         "connectorVersion": { "type": "string", "minLength": 1 },
         "agui": { "type": "string", "minLength": 1 },
         "status": { "type": "string", "minLength": 1 },
-        "agents": { "type": "array", "items": { "$ref": "#/$defs/Agent" } }
+        "agents": { "type": "array", "items": { "$ref": "#/$defs/Agent" } },
+        "instance": { "type": "string", "minLength": 1, "description": "커넥터 프로세스마다 새로 뽑는 값. 바뀌었으면 커넥터가 다시 시작했다(메모리에만 있던 진행 중 실행·대기 요청은 사라짐)" }
       },
       "required": ["type", "connectorVersion", "agui", "status", "agents"],
       "additionalProperties": false

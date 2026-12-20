@@ -149,7 +149,7 @@ var errOtherAgent = errors.New("session: 다른 에이전트의 대화")
 func (m *Manager) saveInput(device, frameID string, b protocol.RunStart) (store.Thread, error) {
 	id, at := b.ThreadID, time.Now()
 	if id == "" {
-		id = newThreadID(device, frameID)
+		id = inputKey(device, frameID)
 	}
 	m.save.Lock()
 	defer m.save.Unlock()
@@ -256,9 +256,10 @@ func wireApproval(a store.Approval) protocol.ApprovalActivity {
 	return w
 }
 
-// newThreadID는 run.start 프레임에서 새 대화 id를 만든다. 무작위로 뽑으면 같은 프레임을 다시 처리할 때(재시작·재전송)
-// 대화가 하나 더 생기므로, 수신함의 멱등 키(기기, 봉투 id)에서 정해진 값을 계산한다. 해시라 기기 id가 드러나지 않는다.
-func newThreadID(device, frameID string) string {
+// inputKey는 run.start 프레임의 키다: 새 대화 id이자 그 입력으로 시작한 실행의 Run.Input. 무작위로 뽑으면 같은 프레임을
+// 다시 처리할 때(재시작·재전송) 대화·실행이 하나 더 생기므로, 수신함의 멱등 키(기기, 봉투 id)에서 정해진 값을 계산한다.
+// 해시라 기기 id가 드러나지 않는다.
+func inputKey(device, frameID string) string {
 	sum := sha256.Sum256([]byte(device + "\x00" + frameID))
 	return base32.StdEncoding.EncodeToString(sum[:])[:26] // 130비트, rand.Text와 같은 모양
 }
