@@ -30,6 +30,16 @@ targets:
       - framework: Vendor/TailscaleKit.xcframework
         embed: true
         codeSign: true
+    # iPad 여러 창 끔: 창(scene)마다 scenePhase가 따로라 공용 노드를 창마다 다시 만들게 된다(ClientRoot).
+    # 이 값은 빌드 설정(INFOPLIST_KEY_…)이 없어(Xcode 27 확인) 장면 manifest를 생성하지 않고 Info.plist에 직접 적는다.
+    # iOS/Info.plist는 xcodegen generate가 여기서 만들고 GENERATE_INFOPLIST_FILE 값과 합쳐진다(커밋해 둔다).
+    info:
+      path: iOS/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
     scheme: {}
     settings:
       base:
@@ -41,7 +51,6 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Antee
         INFOPLIST_KEY_NSCameraUsageDescription: 커넥터의 페어링 QR 코드를 읽는 데에만 카메라를 씁니다.
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
 

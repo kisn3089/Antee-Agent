@@ -78,4 +78,16 @@ private func freshDefaults() -> UserDefaults { UserDefaults(suiteName: "paired-t
             Issue.record("페어링 뒤 연결됨이 아님"); return
         }
     }
+
+    /// 세션이 바뀌어 이전 확인을 취소하면 결과(성공이든 실패든)를 버린다: nil이어야 화면이 새 결과를 덮어쓰지 않는다.
+    @Test func checkReturnsNilWhenCancelled() async throws {
+        let c = FakeConnector()
+        c.replyFrames(.status(200, welcomeData))
+        let t = StubURLProtocol.transport(for: c)
+        let store = PairedConnector(defaults: freshDefaults())
+        try await store.pair(try #require(PairingLink(URL(string: "antee://pair?host=\(t.baseURL.host()!)&token=TOK")!)), session: t.session)
+        let task = Task { await store.check(appVersion: "0.1", deviceID: nil, session: t.session) }
+        task.cancel()
+        #expect(await task.value == nil)
+    }
 }

@@ -139,6 +139,7 @@ struct PairingView: View {
     }
     #endif
 
+    /// 페어링(POST /v1/pair) 오류 문구. 분류는 ConnectionCheck(helloError:)와 비슷하지만 문구·안내가 달라 따로 둔다.
     private static func describe(_ error: any Error) -> String {
         switch error as? ConnectorError {
         case .forbidden?: "커넥터가 거절했습니다. QR이 만료됐거나 이미 썼거나, 이 앱에 로그인한 tailnet 계정이 커넥터에서 허용되지 않았습니다. 맥에서 새 QR을 만들거나 커넥터의 허용 사용자를 확인하세요."

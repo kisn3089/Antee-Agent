@@ -10,7 +10,8 @@ struct AnteeMacApp: App {
     @State private var server = ServerModel()
 
     var body: some Scene {
-        WindowGroup {
+        // 창 하나(Window): WindowGroup이면 ⌘N마다 창이 늘고 창마다 화면 상태가 생긴다. 창을 닫았다 다시 열어도 App의 상태가 남는다.
+        Window("Antee", id: "main") {
             TabView {
                 ServerView()
                     .environment(server)

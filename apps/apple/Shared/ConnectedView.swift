@@ -17,8 +17,8 @@ struct ConnectedView: View {
     @State private var check = ConnectionCheck.checking
     /// "다시 시도"가 올린다. 세션과 함께 .task(id:)의 키라, 바뀌면 이전 확인을 취소하고 새로 한 번만 보낸다.
     @State private var attempt = 0
-    /// 대화 기록·스트림. 페어링이 유지되는 동안(이 화면이 있는 동안) 하나를 쓴다.
-    @State private var chat = ChatStore()
+    /// 대화 기록·스트림은 앱 수명의 AnteeClient가 갖는다(창을 닫거나 탭을 바꿔도 이어진다).
+    @Environment(AnteeClient.self) private var client
 
     /// .task(id:)의 키. URLSession은 NSObject라 ==가 같은 객체인지 비교한다(세션 정체성).
     private struct CheckKey: Equatable {
@@ -85,13 +85,14 @@ struct ConnectedView: View {
             // .task(id:): 화면이 뜰 때와 id(세션·시도 횟수)가 바뀔 때마다 실행하고, 바뀌거나 화면이 사라지면 이전 작업을 취소한다
             // (useEffect + 의존성 배열과 비슷). 포그라운드 복귀·노드 재생성은 세션을 새로 만들므로 여기서 함께 다시 확인된다.
             .task(id: CheckKey(session: session, attempt: attempt)) { await verify() }
-            // 커넥터 스트림. 세션이 바뀌면 이전 스트림을 끊고 새 세션으로 이어 받는다(ChatStore가 SSE 순번을 기억).
-            .task(id: session) {
-                guard let session else { return }
-                await chat.run(transport: URLSessionTransport(baseURL: URL(string: "https://\(host)/")!, session: session))
+            // 커넥터 스트림. 세션이 바뀌면 이전 스트림을 끊고 새 세션으로 이어 받는다(AnteeClient.openStream).
+            .onChange(of: session, initial: true) { client.openStream(host: host, session: session) }
+            // 스트림이 끊겼다 다시 붙으면(잠자기 후 깨어남 등) hello도 다시 확인한다.
+            .onChange(of: client.chat.connection) { old, new in
+                if case .waiting = old, new == .connected { attempt += 1 }
             }
         }
-        .environment(chat) // 대화 화면(NavigationLink 목적지)까지 전달된다
+        .environment(client.chat) // 대화 화면(NavigationLink 목적지)까지 전달된다
     }
 
     /// 인증된 요청 하나(hello)로 실제 연결을 확인한다(판정은 AgentKit `PairedConnector.check`). 커넥터는 hello를 저장하지 않고 매번 답한다(PROTOCOL.md §2).
@@ -117,9 +118,11 @@ struct ConnectedView: View {
 #Preview("라이트") {
     ConnectedView(host: "mac-mini.tail1234.ts.net", session: nil, nodeID: "nABC123CNTRL", onUnpair: {}, onLogout: {})
         .environment(PairedConnector(defaults: UserDefaults(suiteName: "preview")!))
+        .environment(AnteeClient())
 }
 #Preview("다크") {
     ConnectedView(host: "mac-mini.tail1234.ts.net", session: nil, nodeID: "nABC123CNTRL", onUnpair: {}, onLogout: {})
         .environment(PairedConnector(defaults: UserDefaults(suiteName: "preview")!))
+        .environment(AnteeClient())
         .preferredColorScheme(.dark)
 }

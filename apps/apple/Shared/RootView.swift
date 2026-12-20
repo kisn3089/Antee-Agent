@@ -4,6 +4,7 @@ import SwiftUI
 
 /// tailnet 로그인 전 → 로그인 화면, 페어링 전 → 페어링 화면, 후 → 연결 화면. 테마를 넣게 되면 `.preferredColorScheme`은 여기 한 곳에만 건다(DESIGN.md §8.9).
 struct RootView: View {
+    @Environment(AnteeClient.self) private var client
     @Environment(PairedConnector.self) private var connector
     @Environment(Tailnet.self) private var tailnet
     @State private var logoutFailed = false
@@ -14,7 +15,7 @@ struct RootView: View {
             Group {
                 // 로그아웃해도 페어링은 잊지 않는다: 같은 계정으로 다시 로그인하면 같은 노드라 QR 없이 이어진다(ADR-025).
                 if let host = connector.host {
-                    ConnectedView(host: host, session: tailnet.session, nodeID: tailnet.nodeID, onUnpair: connector.forget, onLogout: logout)
+                    ConnectedView(host: host, session: tailnet.session, nodeID: tailnet.nodeID, onUnpair: client.unpair, onLogout: logout)
                 } else {
                     PairingView(session: tailnet.session, onLogout: logout)
                 }
@@ -52,7 +53,7 @@ struct RootView: View {
 
     private func logout() {
         Task {
-            do { try await tailnet.logout() } catch { logoutFailed = true } // alert는 VoiceOver가 스스로 읽는다
+            do { try await client.logout() } catch { logoutFailed = true } // alert는 VoiceOver가 스스로 읽는다
         }
     }
 }
