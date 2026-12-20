@@ -40,7 +40,7 @@ Claude Agent SDK ───┤▶ (AG-UI 네이티브)        │                
   - **페어링** `POST /v1/pair` 본문 `{token}`(`proto/schema/pair.schema.json`, 봉투 아님): QR(`antee://pair?host=<MagicDNS 이름>&token=<토큰>`)의 토큰은 10분·1회용이고 실행 중인 커넥터가 `connector pair`(설정 폴더의 0600 유닉스 소켓) 요청에 발급한다. 허용 사용자 기기면 `204`로 기기 목록에 넣는다. 소켓은 설정 폴더의 `run/`(0700) 안에 있다. 기기 이름 등은 본문이 아니라 `WhoIs` 값으로 기록한다. 허용 사용자가 아니면 토큰을 건드리지 않고 `403`(다른 사용자가 토큰을 태우지 못하게), 틀리거나 만료된 토큰은 `403`(그 토큰은 버림). Identify를 거치지 않는 유일한 경로다. 기기 해제는 아직 `devices.json`을 고치고 재시작.
   - **로컬 소켓** `run/connector.sock`(0600, 폴더 0700, 같은 macOS 계정만): 요청은 명령 한 줄(`state` | `pair`), 응답은 JSON 한 줄(`proto/schema/local.schema.json` `LocalReply`). tailnet 로그인 **전**부터 열려 있어 `state`가 단계(`starting`·`needs-login`+`authUrl`·`needs-machine-auth`·`running`+`host`·`devices`)를 준다. `pair`는 `running`일 때만 `link`(위 QR 내용)를 주고, 아니면 `error`. 응답의 비밀은 `pair`의 1회용 토큰뿐이다(Hermes 키·노드 키 없음). `connector pair`와 맥 앱 서버 탭(DESIGN.md ADR-028)이 쓴다.
   - **Host 검사:** 모든 경로에서 `Host`가 커넥터 MagicDNS 이름이 아니면 `421 wrong_host`(DNS 리바인딩은 `Origin` 검사로 못 막음). 요청 ctx는 커넥터 수명을 따라(`http.Server.BaseContext`) 종료 신호에 열린 SSE가 끝난다.
-  - **커넥터→앱** `GET /v1/stream` (SSE): SSE 이벤트 하나 = 봉투 하나(`data:` 한 줄 JSON). SSE `id:`는 단조 증가하는 `seq`(모든 기기가 같은 이벤트를 받으므로 순번·링 버퍼 하나를 함께 쓴다. 커넥터 시작 시각의 마이크로초부터 세어 재시작 전 순번과 겹치지 않는다). 재연결 시 앱이 `Last-Event-ID`를 보내면 그 뒤부터 다시 보낸다. 커넥터 보관 범위(링 버퍼) 밖이면 `welcome` + 스냅샷(상태 레코드 `snapshot`, 열린 surface, `MESSAGES_SNAPSHOT`)부터 다시 보낸다. 처음 연결할 때도 같다. 스냅샷은 마지막 이벤트에만 `id:`를 붙여, 받다가 끊기면 처음부터 다시 받는다. 15초마다 SSE 주석(`:`)으로 연결을 유지한다. 현재 구현된 스냅샷은 상태 레코드뿐이다(열린 surface는 §6A 구현 때). 대화 기록 복원은 §6B 설계안을 따른다: 스냅샷에는 대화 목록(`thread.list.result`)만 넣고 메시지는 앱이 `thread.messages`로 쪽 단위로 받는다(2026-12-20 설계안, `MESSAGES_SNAPSHOT`을 쓰지 않는 이유는 §6B).
+  - **커넥터→앱** `GET /v1/stream` (SSE): SSE 이벤트 하나 = 봉투 하나(`data:` 한 줄 JSON). SSE `id:`는 단조 증가하는 `seq`(모든 기기가 같은 이벤트를 받으므로 순번·링 버퍼 하나를 함께 쓴다. 커넥터 시작 시각의 마이크로초부터 세어 재시작 전 순번과 겹치지 않는다). 재연결 시 앱이 `Last-Event-ID`를 보내면 그 뒤부터 다시 보낸다. 커넥터 보관 범위(링 버퍼) 밖이면 `welcome` + 스냅샷(상태 레코드 `snapshot`, 열린 surface, `MESSAGES_SNAPSHOT`)부터 다시 보낸다. 처음 연결할 때도 같다. 스냅샷은 마지막 이벤트에만 `id:`를 붙여, 받다가 끊기면 처음부터 다시 받는다. 15초마다 SSE 주석(`:`)으로 연결을 유지한다. 현재 구현된 스냅샷은 상태 레코드뿐이다(열린 surface는 §6A 구현 때). 대화 기록 복원은 §6B 결정을 따른다: 스냅샷에는 대화 목록(`thread.list.result`)만 넣고 메시지는 앱이 `thread.messages`로 쪽 단위로 받는다(2026-12-20 설계안, `MESSAGES_SNAPSHOT`을 쓰지 않는 이유는 §6B).
   - **앱→커넥터** `POST /v1/frames`: 본문은 봉투 하나. **2xx는 커넥터가 영속 저장했다는 뜻**이고 앱은 이때 오프라인 큐에서 지운다. 같은 `id`를 다시 보내면 처음 결과를 그대로 돌려준다(멱등). 요청-응답이 자연스러운 메시지(`hello`→`welcome`, `file.list`, `error`)는 응답 본문에 봉투로 돌려준다.
     - 응답 코드: `200`(본문에 응답 봉투) · `204`(저장함) / `4xx`(`error` 봉투. 다시 보내도 결과가 같으므로 앱은 재시도하지 않고 사용자에게 알린다: `400 invalid_frame`, `403 forbidden`, `413 too_large`(1 MiB 초과), `422 unsupported`) / `5xx`·연결 실패(저장 못 함. 앱이 큐에 두고 다시 보낸다).
     - 멱등 키는 (전송 계층이 확인한 기기, 봉투 `id`)다. `hello`는 상태를 바꾸지 않아 저장하지 않고 매번 답한다.
@@ -118,7 +118,7 @@ AG-UI 1.0은 안정화된 스펙과 JSON Schema를 제공한다. Antee가 쓰는
   - `message.delta`, `run.completed` {output, usage, completed, partial, interrupted}, `run.cancelled` {interrupted, turn_exit_reason}
   - `approval.request`·`approval.settled`, `clarify.request`·`clarify.settled` (아래)
 - **실행 상태** `GET /v1/runs/{id}` **[캡처]**: `status`(queued·running·waiting_for_approval·completed·failed·cancelled), `pending_controls`, `execution_generation`, `admission_id`, `session_id`, `output`, `usage`.
-- **세션** **[캡처]**: `session_id`는 라벨이 아니라 대화 맥락이다. 같은 값이면 이전 대화를 기억하고, 다르면 격리된다. `execution_generation`은 세션 안에서 실행이 시작될 때마다 1씩 증가한다.
+- **세션** **[캡처]**: `session_id`는 라벨이 아니라 대화 맥락이다. 같은 값이면 이전 대화를 기억하고, 다르면 격리된다. 세션은 `~/.hermes/state.db`에 남고 실행마다 여기서 이전 대화를 읽는다(**[소스]**, 재시작 뒤 기억 시험은 미캡처, DESIGN.md ADR-030). `execution_generation`은 세션 안에서 실행이 시작될 때마다 1씩 증가한다.
 - **승인** **[캡처]**
   - `approval.request` {prompt_id, execution_generation, command(실행하려는 명령. Hermes가 비밀값만 가림), description(걸린 위험 규칙), choices: [once, deny, session, always]}
   - `POST /v1/runs/{id}/approval` 본문 키는 정확히 `{request_id(=prompt_id), execution_generation, choice}`. 키가 하나라도 다르면 `400 invalid_params`.
@@ -427,7 +427,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 | 커넥터→앱 | `access.log` | 접근 로그 항목 (`docs/SENSORS.md` §11) |
 | 커넥터→앱 | `registry.snapshot` | 센서 레지스트리·Antee 폴더 단축어 목록 |
 | 커넥터→앱 | `surface.closed` | 생성형 UI surface가 응답·만료·닫힘으로 읽기 전용이 됨 (`surfaceId`, `reason`, `answeredBy`) |
-| 양방향 | `thread.list`·`thread.messages`·`thread.update`·`thread.upserted` (+ `*.result`) | 대화 목록·기록·제목/보관. 설계안 §6B, 미구현 |
+| 양방향 | `thread.list`·`thread.messages`·`thread.update`·`thread.upserted` (+ `*.result`) | 대화 목록·기록·제목/보관. §6B, 미구현 |
 | 양방향 | `error` | 코드, 메시지, 원 요청 id |
 
 승인 요청은 별도 메시지가 아니라 **상태 레코드 `blocked(kind=permission)` + `approvalId`**로 표현하고, 응답은 `run.resume`(AG-UI interrupt를 지원하는 에이전트) 또는 `approval.respond`(Hermes 실행 도중 승인, 커넥터 정책 승인, 파일 복사 승인 등)로 보낸다. 되묻기(`blocked(kind=question)`)는 `clarify.respond`로 답한다.
@@ -468,9 +468,9 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 - 스키마: A2UI JSON Schema는 `proto/vendor/a2ui/`(고정 버전), Antee 카탈로그는 `proto/catalogs/`.
 - AG-UI 이벤트 안에 A2UI를 싣는 공식 방식이 확인되면 이 채널을 유지할지 다시 판단한다(`docs/GENERATIVE-UI.md` §11).
 
-## 6B. 대화 저장·기기 간 동기화·대화 목록 (설계안, 2026-12-20, 미구현)
+## 6B. 대화 저장·기기 간 동기화·대화 목록 (2026-12-20 결정, 미구현)
 
-결정 근거·요구사항은 DESIGN.md ADR-030(저장)·ADR-031(대화 목록). 아래 모양은 스케치이고, 스키마(`proto/schema/antee.schema.json`)와 생성 코드는 구현 PR에서 함께 고친다.
+결정 근거·요구사항은 DESIGN.md ADR-030(저장)·ADR-031(대화 목록). 앱은 이 메시지만 보고 커넥터의 저장 방식(지금은 로컬 SQLite)은 모른다. 저장소를 나중에 클라우드로 바꿔도 이 절은 바뀌지 않는다. 아래 모양은 스케치이고, 스키마(`proto/schema/antee.schema.json`)와 생성 코드는 구현 PR에서 함께 고친다.
 
 **AG-UI가 덮는 것과 덮지 않는 것 (스키마 `proto/vendor/ag-ui/1.0/schema.json`로 확인):**
 
@@ -491,7 +491,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 | 커넥터→앱 | `thread.list.result` | `{threads: [Thread], nextBefore?: <cursor>}` | 요청 응답이자 재연결 스냅샷(§2)의 일부(첫 쪽만) |
 | 앱→커넥터 | `thread.messages` | `{threadId, before?: <cursor>, limit?: 50}` | 응답 본문(200)에 `thread.messages.result`. 최신 쪽부터 거꾸로 |
 | 커넥터→앱 | `thread.messages.result` | `{threadId, messages: [AG-UI Message], nextBefore?: <cursor>, seq: <int>}` | `messages`는 오래된 것→최신 순. `seq`는 이 응답을 만든 시점의 스트림 순번(아래 "합치기") |
-| 앱→커넥터 | `thread.update` | `{threadId, title?: string, archived?: bool}` | 204(저장함) 후 모든 기기에 `thread.upserted`. 제목 1~100자, 제어 문자 거부(커넥터가 다시 검증) |
+| 앱→커넥터 | `thread.update` | `{threadId, title?: string, archived?: bool}` | 204(저장함) 후 모든 기기에 `thread.upserted`. 제목 1~100자, 제어 문자 거부(커넥터가 다시 검증). `title`을 주면 `titleSource`는 `user`가 된다 |
 | 커넥터→앱 | `thread.upserted` | `{thread: Thread}` | 대화가 생기거나 제목·보관·마지막 활동이 바뀔 때 스트림으로 모든 기기에. 레코드처럼 **전체 교체** |
 
 ```jsonc
@@ -500,7 +500,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
   "threadId": "Zq3…",
   "agentId": "hermes",
   "title": "이번 주 회의록 정리",
-  "titleSource": "auto",          // auto(첫 사용자 메시지 앞부분) | user
+  "titleSource": "agent",         // auto(첫 사용자 메시지 앞부분) | agent(에이전트 요약) | user(사용자가 바꿈, 항상 우선)
   "createdAt": "2026-12-20T10:00:00Z",
   "updatedAt": "2026-12-20T10:05:12Z",   // 마지막 메시지 시각, 목록 정렬 키
   "archived": false,
@@ -510,9 +510,32 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 ```
 
 - **진행 상태는 Thread에 넣지 않는다.** 대화의 "실행 중·승인 대기·오류" 표시는 상태 레코드(`run/<runId>`)로만 판단한다(AGENTS.md). 구현 때 실행 레코드에 `threadId`를 실어 보낼지(스키마 필드 추가), 앱이 `lastRunId`로 찾을지는 ADR-031 열린 질문.
-- **삭제(`thread.delete`)는 이번 설계에 없다.** Hermes 세션을 지우는 API가 확인되지 않아(미캡처) 커넥터 기록만 지우면 모델 맥락은 남는다. 확인 후 정한다(DESIGN.md §14).
+- **삭제(`thread.delete`)는 없다(사용자 결정).** `archived: true`는 목록에서 숨기기만 하고 기록과 Hermes 세션은 그대로 둔다.
+- **제목:** 대화가 생길 때 `titleSource: auto`로 시작하고, 에이전트 제목이 오면 `thread.upserted`로 바꾼다. 끝내 오지 않아도 오류 메시지는 없다. 제목을 얻으려는 커넥터의 요청은 앱에 이벤트·상태 레코드·대화로 보이지 않는다(DESIGN.md ADR-031).
 
 **사용자 메시지를 모든 기기에 (에코):** `run.start`를 처리할 때 커넥터는 사용자 메시지를 저장한 뒤 그 대화에 AG-UI `TEXT_MESSAGE_START {role: "user", messageId: <run.start 봉투 id>}` → `TEXT_MESSAGE_CONTENT {delta: input}` → `TEXT_MESSAGE_END`를 `RUN_STARTED`보다 먼저 보낸다(봉투 `threadId` 포함, `runId`는 아직 없음). 보낸 기기는 같은 messageId라 중복 없이 확정 표시로 바꾸고, 다른 기기는 새 메시지로 붙인다. 지금은 사용자 메시지가 보낸 기기에만 있다.
+
+**승인·되묻기 기록:** 대화 기록에 남긴다(사용자 결정). `thread.messages.result`의 `messages` 안에 AG-UI `ActivityMessage`로 들어간다.
+
+```jsonc
+{
+  "id": "<approvalId>.approval", "role": "activity", "activityType": "antee.approval",
+  "content": {
+    "approvalId": "…", "runId": "run_8a14…",
+    "kind": "permission",            // permission | question
+    "msg": "터미널 명령 실행 승인 요청",  // 상태 레코드 msg와 같은 글. 명령 원문 없음
+    "requestedAt": "2026-12-20T10:01:00.000Z",
+    "outcome": "answered",           // pending | answered | expired | cancelled
+    "decision": "once",              // permission이고 answered일 때
+    "answer": "…",                   // question이고 answered일 때
+    "answeredAt": "2026-12-20T10:01:20.000Z"
+  }
+}
+```
+
+- 요청 때 한 번 저장해 대화 안 자리를 정하고, 끝나면 같은 id의 내용을 바꾼다. 실시간으로는 같은 `messageId`의 `ACTIVITY_SNAPSHOT`(교체)으로 모든 기기에 보낸다.
+- **읽기 전용 기록이다.** 지금 승인을 기다리는지는 상태 레코드 `blocked`로만 판단하고, 승인 버튼은 고정 네이티브 승인 화면에만 있다. 앱은 `pending`인 기록에 버튼을 그리지 않는다.
+- 커넥터가 죽어 `pending`으로 남은 기록은 다시 시작할 때 `expired`로 닫는다(기다리는 승인은 메모리에만 있어 이어지지 않는다).
 
 **`MESSAGES_SNAPSHOT`을 기록 전달에 쓰지 않는 이유:** 스키마 설명상 "생산자가 가진 메시지 **전체**를 순서대로" 선언하는 이벤트다. 긴 대화를 매번 통째로 보내면 크고, 일부만 보내면 의미를 어긴다. 그래서 쪽 단위 요청은 Antee 확장(`thread.messages`)으로 하고, 담는 메시지 객체만 AG-UI 모양을 쓴다. 대화가 짧은 경우를 위해 두 경로를 두지 않는다(경로 하나).
 
@@ -523,7 +546,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 3. 진행 중인 실행의 어시스턴트 메시지는 저장소에 아직 없을 수 있다(완성 시점에 저장, ADR-030). 그 부분은 스트림(링 버퍼 재전송 포함)으로 채워진다.
 4. 링 버퍼 밖에서 다시 붙으면(§2) `welcome` + 상태 레코드 스냅샷 + `thread.list.result`(첫 쪽)를 받고, 열려 있던 대화는 `thread.messages`로 다시 받는다.
 
-**저장 시점과 멱등:** 사용자 메시지는 `run.start` 처리 때(수신함 재처리로 두 번 불려도 messageId가 같아 한 번만), 어시스턴트 텍스트는 `TEXT_MESSAGE_END`(또는 실행 종료로 닫힐 때) 한 번, 도구 호출·결과·요약은 해당 이벤트 때 저장한다. 키 충돌은 무시(INSERT OR IGNORE)라 커넥터 재시작·재처리에 안전하다.
+**저장 시점과 멱등:** 사용자 메시지는 `run.start` 처리 때(수신함 재처리로 두 번 불려도 messageId가 같아 한 번만), 어시스턴트 텍스트는 `TEXT_MESSAGE_END`(또는 실행 종료로 닫힐 때) 한 번, 도구 호출·결과·요약은 해당 이벤트 때 저장한다. 같은 (대화 id, 메시지 id)가 다시 오면 무시하므로 커넥터 재시작·재처리에 안전하다. 승인·되묻기 기록만 같은 id의 내용을 바꾼다(요청 → 결과). 저장하는 시각은 UTC다.
 
 ## 7. 커넥터 ↔ 브리지
 
