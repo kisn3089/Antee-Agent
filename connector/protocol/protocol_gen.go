@@ -301,6 +301,7 @@ type AgentResume struct {
 type Thread struct {
 	ThreadID    string `json:"threadId"`
 	AgentID     string `json:"agentId"`
+	Main        bool   `json:"main"`
 	Title       string `json:"title"`
 	TitleSource string `json:"titleSource"`
 	CreatedAt   string `json:"createdAt"`

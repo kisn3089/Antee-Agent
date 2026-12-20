@@ -274,6 +274,7 @@ extension Antee {
     public struct Thread: Codable, Sendable, Equatable {
         public var threadId: String
         public var agentId: String
+        public var main: Bool
         public var title: String
         public var titleSource: String
         public var createdAt: String
@@ -282,9 +283,10 @@ extension Antee {
         public var lastRunId: String?
         public var preview: String?
 
-        public init(threadId: String, agentId: String, title: String, titleSource: String, createdAt: String, updatedAt: String, archived: Bool, lastRunId: String? = nil, preview: String? = nil) {
+        public init(threadId: String, agentId: String, main: Bool, title: String, titleSource: String, createdAt: String, updatedAt: String, archived: Bool, lastRunId: String? = nil, preview: String? = nil) {
             self.threadId = threadId
             self.agentId = agentId
+            self.main = main
             self.title = title
             self.titleSource = titleSource
             self.createdAt = createdAt

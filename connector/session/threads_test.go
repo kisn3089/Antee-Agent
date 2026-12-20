@@ -125,6 +125,12 @@ func (r *rig) threads(q protocol.ThreadList) protocol.ThreadListResult {
 	return decodeReply[protocol.ThreadListResult](r, q)
 }
 
+// sides는 첫 쪽의 사이드 채팅이다. 기본 채팅은 TestMainThread가 본다.
+func (r *rig) sides() []protocol.Thread {
+	r.t.Helper()
+	return slices.DeleteFunc(r.threads(protocol.ThreadList{}).Threads, func(th protocol.Thread) bool { return th.Main })
+}
+
 func (r *rig) messages(q protocol.ThreadMessages) protocol.ThreadMessagesResult {
 	r.t.Helper()
 	q.Type = protocol.MsgThreadMessages
@@ -311,8 +317,8 @@ func TestTwoDevicesAndHistory(t *testing.T) {
 	r, stop := newRig(t, dir, hermesDriver(t, "run-approval-once"), nil)
 	a, _ := r.stream()
 	b, list := r.stream()
-	if !strings.Contains(string(list.Body), `"threads":[]`) {
-		t.Errorf("빈 목록이 아님: %s", list.Body)
+	if strings.Count(string(list.Body), `"threadId"`) != 2 || strings.Count(string(list.Body), `"main":true`) != 2 {
+		t.Errorf("첫 목록은 에이전트 둘의 기본 채팅뿐이어야 함: %s", list.Body)
 	}
 	r.start("msg-1", "", "첫 줄\n둘째 줄")
 	blocked := until(t, a, record(protocol.StateBlocked))
@@ -335,7 +341,7 @@ func TestTwoDevicesAndHistory(t *testing.T) {
 		t.Errorf("순서 %v", order)
 	}
 
-	ths := r.threads(protocol.ThreadList{}).Threads
+	ths := r.sides()
 	if len(ths) != 1 || ths[0].Title != "첫 줄 둘째 줄" || ths[0].TitleSource != "auto" || !strings.HasPrefix(ths[0].LastRunID, "run_") || ths[0].AgentID != "mini" {
 		t.Fatalf("목록 %+v", ths)
 	}
@@ -412,7 +418,7 @@ func TestReplayDoesNotDuplicate(t *testing.T) {
 	fake := newFake()
 	r, _ = newRig(t, dir, fake, nil)
 	<-fake.inputs // 재처리했다
-	ths := r.threads(protocol.ThreadList{}).Threads
+	ths := r.sides()
 	if len(ths) != 1 {
 		t.Fatalf("대화 %d개", len(ths))
 	}
@@ -542,7 +548,7 @@ func TestRecorderStoresOnlySafeParts(t *testing.T) {
 	if run, err := r.m.store.Run(t.Context(), "run_1"); err != nil || run.Outcome != "error" || run.Error != "끊김" || run.StartedAt.IsZero() || run.EndedAt.IsZero() {
 		t.Errorf("실행 %+v, %v", run, err)
 	}
-	if th := r.threads(protocol.ThreadList{}).Threads[0]; th.Preview != "쓰다 만 글" {
+	if th := r.sides()[0]; th.Preview != "쓰다 만 글" {
 		t.Errorf("미리보기 %q", th.Preview)
 	}
 }
@@ -571,6 +577,10 @@ func TestThreadUpdateAndPaging(t *testing.T) {
 		t.Errorf("기록 %v", got)
 	}
 	p := r.threads(protocol.ThreadList{AgentID: "mini", Limit: &one})
+	if len(p.Threads) != 1 || !p.Threads[0].Main {
+		t.Errorf("첫 줄이 기본 채팅이 아님 %+v", p)
+	}
+	p = r.threads(protocol.ThreadList{AgentID: "mini", Limit: &one, Before: p.NextBefore})
 	p2 := r.threads(protocol.ThreadList{AgentID: "mini", Limit: &one, Before: p.NextBefore})
 	if len(p.Threads) != 1 || len(p2.Threads) != 1 || p.Threads[0].ThreadID != "t" || p2.Threads[0].ThreadID != "t2" || p2.NextBefore != "" {
 		t.Errorf("목록 쪽 %+v %+v", p, p2)
@@ -590,11 +600,51 @@ func TestThreadUpdateAndPaging(t *testing.T) {
 	if up.Thread.Title != title || up.Thread.TitleSource != "user" || len(envs) == 0 {
 		t.Errorf("%+v", up)
 	}
-	if l := r.threads(protocol.ThreadList{}).Threads; len(l) != 1 || l[0].ThreadID != "t2" {
+	if l := r.sides(); len(l) != 1 || l[0].ThreadID != "t2" {
 		t.Errorf("보관한 대화가 목록에 남음 %+v", l)
 	}
 	if l := r.threads(protocol.ThreadList{Archived: &yes}).Threads; len(l) != 1 || l[0] != up.Thread {
 		t.Errorf("보관함 %+v", l)
+	}
+}
+
+// 기본 채팅: 에이전트마다 하나, 재시작해도 같은 대화, 명시한 threadId로만 이어 쓰고, 보관할 수 없다.
+func TestMainThread(t *testing.T) {
+	dir := t.TempDir()
+	r, stop := newRig(t, dir, newFake(), nil)
+	before := r.threads(protocol.ThreadList{}).Threads
+	stop()
+	d := newFake()
+	r, _ = newRig(t, dir, d, nil)
+	after := r.threads(protocol.ThreadList{}).Threads
+	if len(after) != 2 || after[0].AgentID == after[1].AgentID || !after[0].Main || !after[1].Main || !slices.Equal(before, after) {
+		t.Fatalf("재시작 전 %+v\n재시작 뒤 %+v", before, after)
+	}
+	i := slices.IndexFunc(after, func(th protocol.Thread) bool { return th.AgentID == "mini" })
+	id := after[i].ThreadID
+	if got := r.messages(protocol.ThreadMessages{ThreadID: id}); len(got.Messages) != 0 {
+		t.Errorf("빈 기본 채팅의 기록 %s", got.Messages)
+	}
+	ch, _ := r.stream()
+	r.start("m1", id, "기본에게")
+	if got := <-d.inputs; got != id+": 기본에게" {
+		t.Errorf("세션 %q", got)
+	}
+	r.start("m2", "", "새 대화로")
+	if s := r.sides(); len(s) != 1 || s[0].ThreadID == id || s[0].Title != "새 대화로" {
+		t.Errorf("threadId 없는 run.start는 사이드 채팅이어야 함 %+v", s)
+	}
+	yes := true
+	if code, _ := r.post("arch", protocol.ThreadUpdate{Type: protocol.MsgThreadUpdate, ThreadID: id, Archived: &yes}); code != 204 {
+		t.Fatal(code)
+	}
+	envs := until(t, ch, errorFor("arch"))
+	if last := envs[len(envs)-1]; !errorCode(last, protocol.CodeInvalidBody) || !strings.Contains(string(last.Body), "기본 채팅") {
+		t.Errorf("보관 거절 %s", last.Body)
+	}
+	th := r.threads(protocol.ThreadList{AgentID: "mini"}).Threads[0]
+	if !th.Main || th.ThreadID != id || th.Title != "기본 채팅" || th.Preview != "기본에게" || th.Archived {
+		t.Errorf("기본 채팅 %+v", th)
 	}
 }
 
@@ -635,7 +685,7 @@ func TestInvalidInput(t *testing.T) {
 			t.Errorf("%s → %d %+v, want %+v", body, status, e, want)
 		}
 	}
-	if th := r.threads(protocol.ThreadList{}).Threads[0]; th.Title != "x" || th.TitleSource != "auto" {
+	if th := r.sides()[0]; th.Title != "x" || th.TitleSource != "auto" {
 		t.Errorf("거절한 요청이 대화를 바꿈 %+v", th)
 	}
 }

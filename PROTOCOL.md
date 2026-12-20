@@ -486,8 +486,8 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 
 | 방향 | type | 모양 | 설명 |
 |---|---|---|---|
-| 앱→커넥터 | `run.start` | `{agentId, threadId?, input}` (변경 없음) | `threadId`가 없으면 새 대화. 커넥터가 대화를 만들고 아래 `thread.upserted`를 먼저 보낸다. 별도의 `thread.create`는 두지 않는다(빈 대화를 만들 이유가 없다: "새 대화" 버튼은 앱 화면만 비우고, 첫 메시지에 대화가 생긴다) |
-| 앱→커넥터 | `thread.list` | `{agentId?, archived?: false, before?: <cursor>, limit?: 50}` | 응답 본문(200)에 `thread.list.result`. 최근 활동 순 |
+| 앱→커넥터 | `run.start` | `{agentId, threadId?, input}` (변경 없음) | `threadId`가 없으면 새 대화. 커넥터가 대화를 만들고 아래 `thread.upserted`를 먼저 보낸다. 늘 사이드 채팅이고, 기본 채팅에 말하려면 앱이 그 `threadId`를 적는다. 별도의 `thread.create`는 두지 않는다(빈 대화를 만들 이유가 없다: "새 대화" 버튼은 앱 화면만 비우고, 첫 메시지에 대화가 생긴다. 예외는 커넥터가 만드는 기본 채팅 하나, 아래) |
+| 앱→커넥터 | `thread.list` | `{agentId?, archived?: false, before?: <cursor>, limit?: 50}` | 응답 본문(200)에 `thread.list.result`. 기본 채팅이 맨 앞, 그다음 최근 활동 순 |
 | 커넥터→앱 | `thread.list.result` | `{threads: [Thread], nextBefore?: <cursor>}` | 요청 응답이자 재연결 스냅샷(§2)의 일부(첫 쪽만) |
 | 앱→커넥터 | `thread.messages` | `{threadId, before?: <cursor>, limit?: 50}` | 응답 본문(200)에 `thread.messages.result`. 최신 쪽부터 거꾸로 |
 | 커넥터→앱 | `thread.messages.result` | `{threadId, messages: [AG-UI Message], nextBefore?: <cursor>, seq: <int>}` | `messages`는 오래된 것→최신 순. `seq`는 기록을 읽기 직전의 스트림 순번(아래 "합치기") |
@@ -499,16 +499,22 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 {
   "threadId": "Zq3…",
   "agentId": "hermes",
+  "main": false,                  // true = 이 에이전트의 기본 채팅, false = 사이드 채팅
   "title": "이번 주 회의록 정리",
   "titleSource": "agent",         // auto(첫 사용자 메시지 앞부분) | agent(에이전트 요약) | user(사용자가 바꿈, 항상 우선)
   "createdAt": "2026-12-20T10:00:00Z",
-  "updatedAt": "2026-12-20T10:05:12Z",   // 마지막 메시지 시각, 목록 정렬 키
+  "updatedAt": "2026-12-20T10:05:12Z",   // 마지막 메시지 시각(없으면 만든 시각), 목록 정렬 키
   "archived": false,
   "lastRunId": "run_8a14…",       // 이 대화의 진행 상태는 상태 레코드 run/<lastRunId>에서 읽는다
   "preview": "회의록 3개를 요약했어요…"   // 마지막 메시지 앞 80자, 명령 원문 없음
 }
 ```
 
+- **기본 채팅 (2026-12-21 사용자 요구, DESIGN.md ADR-031):** 에이전트마다 `main: true`인 대화가 하나 있고 나머지는 모두 사이드 채팅이다. 앱은 `main`만 보고 판단하며 시각·제목·순서로 추측하지 않는다.
+  - 커넥터가 시작할 때 설정된 에이전트마다 없으면 만든다(있으면 그대로). 메시지가 없어도 목록에 있는 유일한 대화다. `threadId`는 무작위 130비트이고 다른 대화처럼 Hermes `session_id`로 쓴다.
+  - **찾는 법:** `thread.list`는 기본 채팅을 늘 맨 앞에 둔다. 그래서 재연결 스냅샷과 첫 쪽에 있다. 사이드 채팅이 더 최근이어도 같고, 다음 쪽에 다시 나오지 않는다. 만들지 못했으면(저장 실패, 로그에만 남음) 다음 시작 때까지 목록에 없으므로, 앱은 `main`이 없는 경우도 견뎌야 한다.
+  - 보관할 수 없다: `thread.update {archived: true}`는 `error(invalid_body)`이고 함께 온 제목도 바꾸지 않는다.
+  - 앱은 제목 대신 "기본 채팅"을 보인다. 커넥터가 넣는 `title`도 "기본 채팅"(`auto`)이고 첫 메시지로 바꾸지 않는다. 에이전트 제목(별도 PR)도 기본 채팅에는 묻지 않는다.
 - **진행 상태는 Thread에 넣지 않는다.** 대화의 "실행 중·승인 대기·오류" 표시는 상태 레코드(`run/<runId>`)로만 판단한다(AGENTS.md). 구현 때 실행 레코드에 `threadId`를 실어 보낼지(스키마 필드 추가), 앱이 `lastRunId`로 찾을지는 ADR-031 열린 질문.
 - **삭제(`thread.delete`)는 없다(사용자 결정).** `archived: true`는 목록에서 숨기기만 하고 기록과 Hermes 세션은 그대로 둔다.
 - **제목:** 대화가 생길 때 `titleSource: auto`로 시작하고, 에이전트 제목이 오면 `thread.upserted`로 바꾼다. 끝내 오지 않아도 오류 메시지는 없다. 제목을 얻으려는 커넥터의 요청은 앱에 이벤트·상태 레코드·대화로 보이지 않는다(DESIGN.md ADR-031).

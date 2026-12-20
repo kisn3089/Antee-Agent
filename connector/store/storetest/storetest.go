@@ -40,6 +40,7 @@ func Check(t *testing.T, open Open) {
 		"메시지 멱등·순서":    messages,
 		"메시지 쪽 나누기":    messagePages,
 		"스레드 쪽 나누기":    threadPages,
+		"기본 채팅":        mainThreads,
 		"승인 기록":        approvals,
 		"실행":           runs,
 		"없는 id·잘못된 커서": missing,
@@ -234,6 +235,69 @@ func threadPages(t *testing.T, s store.Store, _ func() store.Store) {
 	}
 	if got := list(store.ThreadQuery{Limit: 2}); len(got) != 5 {
 		t.Errorf("모든 에이전트 %v", got)
+	}
+}
+
+func mainThreads(t *testing.T, s store.Store, reopen func() store.Store) {
+	mk := func(id, agent string, sec int) store.Thread {
+		th := thread(id, sec)
+		th.AgentID, th.Main = agent, true
+		return th
+	}
+	// 동시에 만들어도 에이전트마다 하나만 남는다.
+	var wg sync.WaitGroup
+	made := make(chan string, 10)
+	for i := range 10 {
+		wg.Go(func() {
+			created, err := s.CreateThread(t.Context(), mk(fmt.Sprint("main", i), "mini", 0))
+			if err != nil {
+				t.Error(err)
+			}
+			if created {
+				made <- fmt.Sprint("main", i)
+			}
+		})
+	}
+	wg.Wait()
+	if len(made) != 1 {
+		t.Fatalf("기본 채팅이 %d개 생김", len(made))
+	}
+	id := <-made
+	if created, err := s.CreateThread(t.Context(), mk("other-main", "other", 1)); !created || err != nil {
+		t.Errorf("다른 에이전트의 기본 채팅 = %v, %v", created, err)
+	}
+	for i := range 5 { // 사이드 채팅은 여러 개, 모두 기본 채팅보다 최근
+		_, err := s.CreateThread(t.Context(), thread(fmt.Sprint("side", i), 10+i))
+		must(t, err)
+	}
+	s = reopen()
+	if created, err := s.CreateThread(t.Context(), mk("again", "mini", 99)); created || err != nil {
+		t.Errorf("다시 연 뒤 또 만들기 = %v, %v", created, err)
+	}
+	yes, no, title := true, false, "x"
+	if _, err := s.UpdateThread(t.Context(), id, store.ThreadPatch{Archived: &yes, Title: &title, TitleSource: protocol.TitleUser}); !errors.Is(err, store.ErrMainThread) {
+		t.Errorf("기본 채팅 보관 → %v", err)
+	}
+	if got, err := s.UpdateThread(t.Context(), id, store.ThreadPatch{Archived: &no}); err != nil || !got.Main || got.Archived || got.Title != "제목" {
+		t.Errorf("거절한 보관이 남음 %+v, %v", got, err)
+	}
+	// 오래돼도 맨 앞이고, 쪽 경계가 어디든 빠짐·중복이 없다.
+	for limit := 1; limit <= 8; limit++ {
+		var got []string
+		q := store.ThreadQuery{Limit: limit}
+		for {
+			p, err := s.Threads(t.Context(), q)
+			must(t, err)
+			for _, th := range p.Threads {
+				got = append(got, th.ID)
+			}
+			if q.Before = p.Next; q.Before == "" {
+				break
+			}
+		}
+		if want := []string{"other-main", id, "side4", "side3", "side2", "side1", "side0"}; !slices.Equal(got, want) {
+			t.Errorf("limit %d: 목록 %v, want %v", limit, got, want)
+		}
 	}
 }
 

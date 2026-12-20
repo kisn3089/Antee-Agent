@@ -135,20 +135,21 @@
       "properties": {
         "threadId": { "type": "string", "minLength": 1 },
         "agentId": { "type": "string", "minLength": 1 },
+        "main": { "type": "boolean", "description": "true면 이 에이전트의 기본 채팅(에이전트마다 하나, 커넥터가 만듦, 보관 불가), false면 사이드 채팅" },
         "title": { "type": "string", "minLength": 1, "maxLength": 100 },
         "titleSource": { "enum": ["auto", "agent", "user"], "description": "auto=첫 사용자 메시지 앞부분, agent=에이전트 요약, user=사용자가 바꿈(항상 우선)" },
         "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "마지막 메시지 시각, 목록 정렬 키" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "마지막 메시지 시각(없으면 만든 시각), 목록 정렬 키" },
         "archived": { "type": "boolean" },
         "lastRunId": { "type": "string", "description": "마지막 실행. 아직 실행이 없으면 없음" },
         "preview": { "type": "string", "maxLength": 80, "description": "마지막 사용자·어시스턴트 글 앞부분. 명령 원문 없음" }
       },
-      "required": ["threadId", "agentId", "title", "titleSource", "createdAt", "updatedAt", "archived"],
+      "required": ["threadId", "agentId", "main", "title", "titleSource", "createdAt", "updatedAt", "archived"],
       "additionalProperties": false
     },
     "ThreadList": {
       "type": "object",
-      "description": "앱→커넥터. 대화 목록 한 쪽(최근 활동 순). 응답 본문(200)은 thread.list.result",
+      "description": "앱→커넥터. 대화 목록 한 쪽(기본 채팅이 맨 앞, 그다음 최근 활동 순). 응답 본문(200)은 thread.list.result",
       "properties": {
         "type": { "const": "thread.list" },
         "agentId": { "type": "string", "minLength": 1, "description": "없으면 모든 에이전트" },
@@ -202,7 +203,7 @@
         "type": { "const": "thread.update" },
         "threadId": { "type": "string", "minLength": 1 },
         "title": { "type": "string", "minLength": 1, "maxLength": 100, "description": "제어 문자·공백만 있는 제목은 거절. titleSource는 user가 된다" },
-        "archived": { "type": "boolean" }
+        "archived": { "type": "boolean", "description": "기본 채팅(main)은 true로 바꿀 수 없다" }
       },
       "required": ["type", "threadId"],
       "additionalProperties": false

@@ -10,6 +10,8 @@
 //  3. 없는 대화·실행은 ErrNotFound, 구현이 준 적 없는 커서는 ErrBadCursor.
 //  4. 시각은 UTC 밀리초로 돌려준다.
 //  5. 여러 고루틴에서 함께 불러도 된다.
+//  6. 기본 채팅(Thread.Main)은 에이전트마다 많아야 하나다. 이미 있으면 다른 id로 만들어도 처음 것이 남고 에러가 아니다.
+//     만든 뒤에는 기본 채팅이 바뀌지 않고, 보관할 수 없다(ErrMainThread).
 package store
 
 import (
@@ -20,8 +22,9 @@ import (
 )
 
 var (
-	ErrNotFound  = errors.New("store: 없음")
-	ErrBadCursor = errors.New("store: 잘못된 커서")
+	ErrNotFound   = errors.New("store: 없음")
+	ErrBadCursor  = errors.New("store: 잘못된 커서")
+	ErrMainThread = errors.New("store: 기본 채팅은 보관할 수 없음")
 )
 
 // Cursor는 다음 쪽의 시작 위치다. 구현만 뜻을 안다. 빈 값이면 처음(또는 마지막 쪽)이다.
@@ -31,10 +34,11 @@ type Cursor string
 type Thread struct {
 	ID, AgentID    string
 	AgentSessionID string // 에이전트 쪽 맥락 id. 지금은 늘 ID와 같다
+	Main           bool   // 에이전트의 기본 채팅
 	Title          string
 	TitleSource    string // protocol.Title*
 	CreatedAt      time.Time
-	UpdatedAt      time.Time // 마지막 메시지 시각. 뒤로 가지 않는다
+	UpdatedAt      time.Time // 마지막 메시지 시각(없으면 CreatedAt). 뒤로 가지 않는다
 	Archived       bool
 	LastRunID      string
 	Preview        string
@@ -57,7 +61,7 @@ type ThreadQuery struct {
 }
 
 type ThreadPage struct {
-	Threads []Thread // 최근 활동 순
+	Threads []Thread // 기본 채팅이 맨 앞, 그다음 최근 활동 순
 	Next    Cursor   // 비면 마지막 쪽
 }
 

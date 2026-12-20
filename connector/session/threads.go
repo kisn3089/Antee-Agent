@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/json"
@@ -27,7 +28,20 @@ const (
 	maxTitleRunes     = 100
 	previewRunes      = 80
 	emptyTitle        = "새 대화" // 첫 메시지가 공백뿐일 때
+	mainTitle         = "기본 채팅"
 )
+
+// ensureMain은 에이전트마다 기본 채팅을 하나 둔다. 이미 있으면 저장소가 새 id를 버린다(계약 6). 실패해도 시작은 한다:
+// 승인·킬 스위치는 기본 채팅 없이도 써야 한다. 다음 시작 때 다시 만든다.
+func (m *Manager) ensureMain(ctx context.Context) {
+	for agentID := range m.drivers {
+		id := rand.Text() // 에이전트 이름에서 계산하면 다른 컴퓨터의 같은 이름과 겹친다
+		if _, err := m.store.CreateThread(ctx, store.Thread{ID: id, AgentID: agentID, AgentSessionID: id, Main: true,
+			Title: mainTitle, TitleSource: protocol.TitleAuto, CreatedAt: time.Now()}); err != nil {
+			m.log.Error("기본 채팅을 만들지 못함(목록에 없음)", "agent", agentID, "err", err)
+		}
+	}
+}
 
 // Queries는 server.Config.Queries에 넣을 읽기 요청 처리기들이다.
 func (m *Manager) Queries() map[string]server.Query {
@@ -193,6 +207,9 @@ func (m *Manager) threadUpdate(_ string, f protocol.Envelope) error {
 	if errors.Is(err, store.ErrNotFound) {
 		return m.fail(f, protocol.CodeUnknownThread, "없는 대화입니다", nil)
 	}
+	if errors.Is(err, store.ErrMainThread) {
+		return m.fail(f, protocol.CodeInvalidBody, "기본 채팅은 보관할 수 없습니다", nil)
+	}
 	if err != nil {
 		return err
 	}
@@ -222,7 +239,7 @@ func upserted(t store.Thread) protocol.Envelope {
 }
 
 func wireThread(t store.Thread) protocol.Thread {
-	return protocol.Thread{ThreadID: t.ID, AgentID: t.AgentID, Title: t.Title, TitleSource: t.TitleSource,
+	return protocol.Thread{ThreadID: t.ID, AgentID: t.AgentID, Main: t.Main, Title: t.Title, TitleSource: t.TitleSource,
 		CreatedAt: stamp(t.CreatedAt), UpdatedAt: stamp(t.UpdatedAt), Archived: t.Archived, LastRunID: t.LastRunID, Preview: t.Preview}
 }
 

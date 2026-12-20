@@ -67,6 +67,7 @@ type haltState struct {
 
 // New의 ctx는 커넥터 수명이다. 취소하면 진행 중인 Pump가 돌아오고 Wait가 끝난다.
 // hub는 보통 server.Hub다. 이전 실행이 답을 못 받고 남긴 승인 기록은 여기서 expired로 닫는다(기다리는 승인은 메모리에만 있다).
+// 에이전트마다 기본 채팅이 없으면 만든다(PROTOCOL.md §6B).
 // haltPath는 킬 스위치 상태 파일이다. 파일이 있으면(읽지 못해도) 정지 상태로 시작해 에이전트 런타임을 다시 내린다:
 // 커넥터가 꺼진 사이 누가 게이트웨이를 켰을 수 있다.
 func New(ctx context.Context, hub Hub, st store.Store, drivers map[string]agent.Driver, log *slog.Logger, haltPath string) *Manager {
@@ -77,6 +78,7 @@ func New(ctx context.Context, hub Hub, st store.Store, drivers map[string]agent.
 	if err := st.ExpireApprovals(sctx); err != nil {
 		log.Error("남은 승인 기록을 닫지 못함(기록에 대기로 보임)", "err", err) // 표시용 기록이라 킬 스위치 복원·시작을 막지 않는다
 	}
+	m.ensureMain(sctx)
 	b, err := os.ReadFile(haltPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return m

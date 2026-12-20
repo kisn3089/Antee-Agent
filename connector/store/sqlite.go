@@ -26,15 +26,18 @@ CREATE TABLE threads (
 	id TEXT PRIMARY KEY,
 	agent_id TEXT NOT NULL,
 	agent_session_id TEXT NOT NULL,
+	main INTEGER NOT NULL,
 	title TEXT NOT NULL,
 	title_source TEXT NOT NULL,
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL,
 	archived INTEGER NOT NULL,
 	last_run_id TEXT NOT NULL,
-	preview TEXT NOT NULL
+	preview TEXT NOT NULL,
+	CHECK (NOT (main AND archived))
 ) STRICT;
-CREATE INDEX threads_recent ON threads (archived, updated_at, id);
+CREATE INDEX threads_recent ON threads (archived, main, updated_at, id);
+CREATE UNIQUE INDEX threads_main ON threads (agent_id) WHERE main; -- 에이전트마다 기본 채팅 하나(계약 6)
 -- pos는 대화 안 정렬용 순번이다. 승인·되묻기도 여기 한 줄(is_approval=1, id=approvals.id)을 두어 자리를 정한다.
 CREATE TABLE messages (
 	thread_id TEXT NOT NULL REFERENCES threads (id),
@@ -217,9 +220,9 @@ func (c Cursor) decode() (string, error) {
 
 func (s *SQLite) CreateThread(ctx context.Context, t Thread) (bool, error) {
 	at := formatTime(t.CreatedAt)
-	res, err := s.db.ExecContext(ctx, `INSERT INTO threads (id, agent_id, agent_session_id, title, title_source, created_at, updated_at, archived, last_run_id, preview)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
-		t.ID, t.AgentID, t.AgentSessionID, t.Title, t.TitleSource, at, max(at, formatTime(t.UpdatedAt)), t.Archived, t.LastRunID, t.Preview)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO threads (id, agent_id, agent_session_id, main, title, title_source, created_at, updated_at, archived, last_run_id, preview)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, // 대상을 적지 않아 id와 threads_main 둘 다 걸린다
+		t.ID, t.AgentID, t.AgentSessionID, t.Main, t.Title, t.TitleSource, at, max(at, formatTime(t.UpdatedAt)), t.Archived, t.LastRunID, t.Preview)
 	if err != nil {
 		return false, err
 	}
@@ -242,6 +245,9 @@ func (s *SQLite) UpdateThread(ctx context.Context, id string, p ThreadPatch) (t 
 			t.Title, t.TitleSource = *p.Title, p.TitleSource
 		}
 		if p.Archived != nil {
+			if t.Main && *p.Archived {
+				return ErrMainThread
+			}
 			t.Archived = *p.Archived
 		}
 		if p.LastRunID != nil {
@@ -257,12 +263,12 @@ func (s *SQLite) UpdateThread(ctx context.Context, id string, p ThreadPatch) (t 
 	return t, nil
 }
 
-const selectThread = `SELECT id, agent_id, agent_session_id, title, title_source, created_at, updated_at, archived, last_run_id, preview FROM threads`
+const selectThread = `SELECT id, agent_id, agent_session_id, main, title, title_source, created_at, updated_at, archived, last_run_id, preview FROM threads`
 
 // scanThread는 *sql.Row와 *sql.Rows를 모두 받는다(둘 다 Scan 메서드가 있다).
 func scanThread(row interface{ Scan(...any) error }) (t Thread, err error) {
 	var created, updated string
-	err = row.Scan(&t.ID, &t.AgentID, &t.AgentSessionID, &t.Title, &t.TitleSource, &created, &updated, &t.Archived, &t.LastRunID, &t.Preview)
+	err = row.Scan(&t.ID, &t.AgentID, &t.AgentSessionID, &t.Main, &t.Title, &t.TitleSource, &created, &updated, &t.Archived, &t.LastRunID, &t.Preview)
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, ErrNotFound
 	}
@@ -290,13 +296,14 @@ func (s *SQLite) Threads(ctx context.Context, q ThreadQuery) (page ThreadPage, e
 		if err != nil {
 			return page, err
 		}
-		at, id, ok := strings.Cut(c, "|")
-		if _, err := parseTime(at); !ok || err != nil || at == "" {
+		main, rest, _ := strings.Cut(c, "|")
+		at, id, ok := strings.Cut(rest, "|")
+		if _, err := parseTime(at); !ok || err != nil || at == "" || main != "0" && main != "1" {
 			return page, ErrBadCursor
 		}
-		where, args = where+` AND (updated_at, id) < (?, ?)`, append(args, at, id)
+		where, args = where+` AND (main, updated_at, id) < (?, ?, ?)`, append(args, main == "1", at, id)
 	}
-	rows, err := s.db.QueryContext(ctx, selectThread+where+` ORDER BY updated_at DESC, id DESC LIMIT ?`, append(args, q.Limit+1)...)
+	rows, err := s.db.QueryContext(ctx, selectThread+where+` ORDER BY main DESC, updated_at DESC, id DESC LIMIT ?`, append(args, q.Limit+1)...)
 	if err != nil {
 		return page, err
 	}
@@ -314,7 +321,11 @@ func (s *SQLite) Threads(ctx context.Context, q ThreadQuery) (page ThreadPage, e
 	if len(page.Threads) > q.Limit { // 하나 더 읽어 다음 쪽이 있는지 안다
 		page.Threads = page.Threads[:q.Limit]
 		last := page.Threads[q.Limit-1]
-		page.Next = cursor(formatTime(last.UpdatedAt) + "|" + last.ID)
+		main := "0"
+		if last.Main {
+			main = "1"
+		}
+		page.Next = cursor(main + "|" + formatTime(last.UpdatedAt) + "|" + last.ID)
 	}
 	return page, nil
 }
