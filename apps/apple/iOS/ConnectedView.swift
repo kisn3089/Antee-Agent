@@ -1,5 +1,5 @@
 // 페어링 뒤 화면. 저장된 host만 믿지 않고 hello → welcome으로 실제 연결을 확인해 보인다.
-// 스트리밍 대화·에이전트 목록은 P1의 다음 PR에서 이 자리를 채운다.
+// 연결되면 에이전트 목록(Shared/AgentListSection)을 보이고, 누르면 대화 화면으로 간다.
 import AgentKit
 import SwiftUI
 
@@ -17,6 +17,8 @@ struct ConnectedView: View {
     @State private var check = Check.checking
     /// "다시 시도"가 올린다. 세션과 함께 .task(id:)의 키라, 바뀌면 이전 확인을 취소하고 새로 한 번만 보낸다.
     @State private var attempt = 0
+    /// 대화 기록·스트림. 페어링이 유지되는 동안(이 화면이 있는 동안) 하나를 쓴다.
+    @State private var chat = ChatStore()
 
     enum Check: Equatable {
         case checking
@@ -69,6 +71,7 @@ struct ConnectedView: View {
                             .textSelection(.enabled)
                     }
                 }
+                if case .connected = check { AgentListSection() }
                 Section {
                     Button("페어링 해제", role: .destructive) { confirming = true }
                 } footer: {
@@ -90,7 +93,13 @@ struct ConnectedView: View {
             // .task(id:): 화면이 뜰 때와 id(세션·시도 횟수)가 바뀔 때마다 실행하고, 바뀌거나 화면이 사라지면 이전 작업을 취소한다
             // (useEffect + 의존성 배열과 비슷). 포그라운드 복귀·노드 재생성은 세션을 새로 만들므로 여기서 함께 다시 확인된다.
             .task(id: CheckKey(session: session, attempt: attempt)) { await verify() }
+            // 커넥터 스트림. 세션이 바뀌면 이전 스트림을 끊고 새 세션으로 이어 받는다(ChatStore가 SSE 순번을 기억).
+            .task(id: session) {
+                guard let session else { return }
+                await chat.run(transport: URLSessionTransport(baseURL: URL(string: "https://\(host)/")!, session: session))
+            }
         }
+        .environment(chat) // 대화 화면(NavigationLink 목적지)까지 전달된다
     }
 
     /// 인증된 요청 하나(hello)로 실제 연결을 확인한다. 커넥터는 hello를 저장하지 않고 매번 답한다(PROTOCOL.md §2).
