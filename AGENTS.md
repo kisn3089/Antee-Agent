@@ -30,6 +30,8 @@ Slack·Telegram으로 받던 알림/지시를 아바타·파일 뷰어·푸시·
 - 결제·주문·메시지 발송·파일 삭제 등 되돌릴 수 없는 작업은 반드시 사용자 승인을 거친다(상태 레코드 `blocked(kind=permission)` → `run.resume` 또는 `approval.respond`, `docs/PROTOCOL.md` §3.2·§6). 이 단계를 우회하는 코드를 쓰지 않는다.
 - 파일 접근은 커넥터 설정의 허용 폴더(allowlist) 안에서만, 기본 읽기 전용. 기본 허용 폴더는 공유 작업 폴더 `/Users/Shared/antee-workspace` 하나다.
 - **두 계정 구조:** 커넥터·에이전트는 별도 macOS 계정, 브리지는 본인 계정. 에이전트 쪽 코드에서 본인 계정의 파일·DB를 직접 읽는 코드를 쓰지 않는다. 반드시 브리지 요청을 거친다.
+- **에이전트 셸 명령은 `(deny default)` Seatbelt 프로필 안에서만 실행한다.** `(allow default)`에 일부만 막는 프로필은 쓰지 않는다(맥미니 실험에서 `open`으로 앱이 샌드박스 밖에서 실행됨). Seatbelt는 계정 분리를 대신하지 않는다. 상세: `docs/DESIGN.md` ADR-026
+- **도구 호출 가드는 보조 장치다.** Hermes `pre_tool_call` 플러그인(`antee-guard`)이 정책(원본은 커넥터 권한 매니페스트)을 적용하고, 콜백 예외는 반드시 `block`으로 돌려준다(Hermes는 훅 예외를 통과시킨다). 사람 승인을 훅 안에서 기다리지 말고 `approve`로 Hermes 승인 흐름에 넘긴다. `approvals.mode`는 `manual` 고정(`smart` 금지). 에이전트가 다른 에이전트 CLI(Claude Code·Codex 등)를 직접 실행하는 경로를 만들지 않는다. 다른 에이전트는 커넥터가 공급자로 실행한다. 상세: `docs/DESIGN.md` ADR-027
 - **화면 세션은 에이전트 계정이 갖는다.** computer use(브라우저·Final Cut 등 GUI 조작)는 에이전트 계정의 콘솔 세션에서만 하고, 본인 계정은 백그라운드 세션에서 브리지만 돈다. 에이전트 계정 브라우저·앱에 결제수단을 저장하지 않는다. 상세: `docs/DESIGN.md` ADR-014
 - **에이전트 브라우저는 전용 Chrome 데이터 폴더만**(`--user-data-dir`, 동기화 꺼짐). 자격 증명 값은 에이전트와 **다른 계정의 브로커만** 다룬다. 브로커 API는 `login(site)`·`fill_otp(challenge_ref)`뿐이고 **값을 돌려주는 API를 만들지 않는다.** 입력 직전 origin 대조, 매 사용 아이폰 승인. 기본은 보안 입력 카드, 1Password는 선택 공급자. 값·인증 코드를 도구 결과·LLM 문맥·이벤트·로그·스크린샷에 넣는 코드를 쓰지 않는다. 상세: `docs/DESIGN.md` ADR-015
 - **단일 계정 모드**(기존 Hermes 사용자가 본인 계정에 `antee setup`으로 설치)에서는 대화·상태·승인·공유 폴더 보기만 켠다. 브리지 사용자 데이터·자격 증명 브로커·computer use·네트워크 필터는 두 계정 구조(`antee setup --split`)에서만 켠다. 사용자의 Hermes 설정 파일은 동의 + 백업 후에만 고치고, Hermes API 키는 0600 키 파일로만 다룬다(인자·plist·로그·출력 금지). 상세: `docs/DESIGN.md` ADR-017
