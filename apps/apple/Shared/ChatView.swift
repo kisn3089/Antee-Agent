@@ -14,6 +14,10 @@ struct ChatView<Notice: View>: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @FocusState private var composing: Bool
+    /// 새 글자를 따라 내려갈지. 위로 올려 읽거나 글자를 선택하는 동안은 화면을 움직이지 않는다.
+    @State private var follow = ScrollFollow()
+    /// 아래 막대의 위쪽 끝(전역 좌표). 내용이 여기까지 보인다.
+    @State private var barTop: CGFloat = 0
 
     var body: some View {
         let items = chat.items(for: agentId)
@@ -37,18 +41,25 @@ struct ChatView<Notice: View>: View {
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     }
-                    Color.clear.frame(height: 1).id(Self.bottom)
+                    // 아래 여백을 겸한다: 여기로 스크롤하면 내용의 진짜 끝이라, 따라가기 판단(ScrollFollow)이 어긋나지 않는다.
+                    Color.clear.frame(height: 16).id(Self.bottom)
                 }
-                .padding()
+                .padding([.horizontal, .top])
+                // onScrollGeometryChange는 iOS 18부터라, 내용 전체의 위치로 스크롤을 안다.
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                    follow.moved(top: $0.minY, distanceToEnd: $0.maxY - barTop)
+                }
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            // 새 항목·스트리밍 글자가 붙으면 맨 아래로. 마지막 항목 내용까지 키로 써서 델타마다 따라간다.
-            .onChange(of: items.last) { proxy.scrollTo(Self.bottom, anchor: .bottom) }
-            .onChange(of: awaiting) { proxy.scrollTo(Self.bottom, anchor: .bottom) }
+            // 새 항목·스트리밍 글자가 붙으면 맨 아래로(맨 아래를 보고 있을 때만). 마지막 항목 내용까지 키로 써서 델타마다 따라간다.
+            .onChange(of: items.last) { if follow.isFollowing { proxy.scrollTo(Self.bottom, anchor: .bottom) } }
+            .onChange(of: awaiting) { if follow.isFollowing { proxy.scrollTo(Self.bottom, anchor: .bottom) } }
         }
         .floatingBar(edge: .top) { header }
-        .floatingBar(edge: .bottom) { inputBar }
+        .floatingBar(edge: .bottom) {
+            inputBar.onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { barTop = $0 }
+        }
         // 사이드바가 열리면(SidebarDrawer가 disabled로 바꿈) 키보드를 내린다.
         .onChange(of: isEnabled) { if !isEnabled { composing = false } }
     }
@@ -125,6 +136,7 @@ struct ChatView<Notice: View>: View {
 
     private func send() {
         guard chat.canSend(to: agentId) else { return }
+        follow.isFollowing = true // 위를 보고 있었어도 방금 보낸 내 메시지로 내려간다
         if chat.send(draft, to: agentId) { draft = "" }
     }
 }

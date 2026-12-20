@@ -14,10 +14,15 @@ struct ConnectedView: View {
     @State private var check = ConnectionCheck.checking
     /// "다시 시도"가 올린다. 세션과 함께 .task(id:)의 키라, 바뀌면 이전 확인을 취소하고 새로 한 번만 보낸다.
     @State private var attempt = 0
+    /// 문제를 보이다가 다시 확인하는 중. 정상일 때의 확인(스트림이 붙을 때마다)은 대화 화면에 알리지 않는다.
+    @State private var recheckingProblem = false
     @State private var selectedAgent: String?
     /// 에이전트별로 쓰던 글. 에이전트를 바꾸거나 화면 폭이 바뀌어 ChatView가 다시 만들어져도 남게 여기에 둔다.
     @State private var drafts: [String: String] = [:]
     @State private var showingSettings = false
+    @State private var columnVisibility = NavigationSplitViewVisibility.automatic
+    @State private var splitWidth: CGFloat = 0
+    @State private var detailWidth: CGFloat = 0
     #if os(iOS)
     @State private var sidebarOpen = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -45,11 +50,8 @@ struct ConnectedView: View {
             .task(id: CheckKey(session: session, attempt: attempt)) { await verify() }
             // 커넥터 스트림. 세션이 바뀌면 이전 스트림을 끊고 새 세션으로 이어 받는다(AnteeClient.openStream).
             .onChange(of: session, initial: true) { client.openStream(host: host, session: session) }
-            // 스트림이 끊겼다 다시 붙거나(잠자기 후 깨어남 등) 쓰는 중에 기기가 해제되면(403) hello도 다시 확인한다.
-            .onChange(of: client.chat.connection) { old, new in
-                if case .waiting = old, new == .connected { retry() }
-                if new == .unpaired { retry() }
-            }
+            // 스트림이 붙거나(잠자기 후 깨어남, 맥이 다시 켜짐 등) 쓰는 중에 기기가 해제되면(403) hello도 다시 확인한다.
+            .onChange(of: client.chat.connection) { _, new in if new.needsCheck { retry() } }
             .environment(client.chat) // 사이드바·대화 화면까지 전달된다
     }
 
@@ -70,16 +72,19 @@ struct ConnectedView: View {
     }
 
     private var split: some View {
-        NavigationSplitView {
-            sidebar {}
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            // 사이드바가 대화를 덮은 배치(iPad 세로)면 대화가 전체 폭을 그대로 쓴다. 그때만 숨기고, 나란한 배치에서는 그대로 둔다.
+            sidebar { if detailWidth >= splitWidth - 1 { columnVisibility = .detailOnly } }
                 .navigationSplitViewColumnWidth(min: 200, ideal: 260, max: 340)
         } detail: {
             detail(onMenu: nil) // 여닫는 버튼은 시스템 도구 막대에 있다
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
                 .navigationTitle("기본 채팅")
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { splitWidth = $0 }
     }
 
     private func sidebar(onOpenChat: @escaping () -> Void) -> some View {
@@ -134,6 +139,14 @@ struct ConnectedView: View {
                 HStack(spacing: 16) { problemActions }
             }
             .font(.footnote)
+        } else if check == .checking, recheckingProblem {
+            HStack {
+                ProgressView().controlSize(.small)
+                Text("연결 확인 중...")
+            }
+            .font(.footnote)
+            .frame(minHeight: 44)
+            .accessibilityElement(children: .combine)
         }
     }
 
@@ -150,6 +163,8 @@ struct ConnectedView: View {
     private func verify() async {
         // 다시 연결 중이면 이전 결과를 그대로 둔다(화면은 "재연결 중..."을 대신 보인다).
         guard let session else { return }
+        // 확인 중에 다시 불리면(세션 교체·재시도) 앞서 정한 값을 그대로 둔다.
+        if check != .checking { recheckingProblem = check.problem != nil }
         check = .checking
         // nil: 세션이 바뀌어 취소된 옛 확인. 새 결과를 덮지 않게 버린다.
         guard let result = await connector.check(appVersion: Self.appVersion, deviceID: nodeID, session: session) else { return }

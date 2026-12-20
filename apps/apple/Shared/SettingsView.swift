@@ -15,6 +15,8 @@ struct SettingsView: View {
     @State private var confirming = false
     @State private var confirmingLogout = false
     @State private var logoutFailed = false
+    /// 로그아웃 요청 중. 시트가 닫히면 실패 알림을 띄울 곳이 없어지므로 끝날 때까지 조작과 닫기를 막는다.
+    @State private var loggingOut = false
 
     var body: some View {
         NavigationStack {
@@ -36,21 +38,29 @@ struct SettingsView: View {
                     Text("이 기기에서만 잊습니다. 커넥터의 기기 목록에서는 지워지지 않습니다.")
                 }
                 Section {
-                    Button("tailnet 로그아웃", role: .destructive) { confirmingLogout = true }
+                    if loggingOut {
+                        ProgressView("로그아웃 중...")
+                    } else {
+                        Button("tailnet 로그아웃", role: .destructive) { confirmingLogout = true }
+                    }
                 } footer: {
                     Text("다시 로그인하기 전까지 커넥터에 연결하지 않습니다. 같은 계정으로 다시 로그인하면 이 기기와 페어링이 그대로 이어집니다.")
                 }
             }
             .formStyle(.grouped)
+            .disabled(loggingOut)
             .navigationTitle("설정")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("완료") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("완료") { dismiss() }.disabled(loggingOut) }
             }
             .confirmationDialog("이 커넥터와의 페어링을 해제할까요?", isPresented: $confirming, titleVisibility: .visible) {
-                Button("페어링 해제", role: .destructive, action: client.unpair)
+                Button("페어링 해제", role: .destructive) {
+                    dismiss() // 해제하면 시트를 띄운 화면이 사라지므로 시트부터 닫는다
+                    client.unpair()
+                }
             }
             .confirmationDialog("tailnet에서 로그아웃할까요?", isPresented: $confirmingLogout, titleVisibility: .visible) {
                 Button("로그아웃", role: .destructive, action: logout)
@@ -58,6 +68,7 @@ struct SettingsView: View {
             // 시트가 떠 있는 동안 뒤 화면(RootView)의 alert는 뜨지 못하므로 여기에 따로 단다.
             .logoutFailedAlert(isPresented: $logoutFailed)
         }
+        .interactiveDismissDisabled(loggingOut)
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 460) // macOS 시트는 내용 크기를 스스로 잡지 못한다
         #endif
@@ -68,7 +79,8 @@ struct SettingsView: View {
         case .checking:
             ProgressView("연결 확인 중...")
         case .connected(let version, let agents):
-            LabeledContent("상태", value: "연결됨")
+            // check는 마지막 hello 결과라, 그 뒤 스트림이 끊겼는지는 스트림 상태로 본다.
+            LabeledContent("상태", value: client.chat.connection == .connected ? "연결됨" : "재연결 중...")
             LabeledContent("커넥터 버전", value: version)
             LabeledContent("에이전트", value: "\(agents)개")
         case .unregistered, .unreachable, .incompatible:
@@ -87,8 +99,10 @@ struct SettingsView: View {
     }
 
     private func logout() {
+        loggingOut = true
         Task {
             do { try await client.logout() } catch { logoutFailed = true } // alert는 VoiceOver가 스스로 읽는다
+            loggingOut = false
         }
     }
 }

@@ -10,6 +10,10 @@ public enum ConnectionState: Sendable, Equatable {
     case waiting(retryIn: Duration)
     /// 403: 기기가 해제됨. 다시 붙지 않는다(다시 페어링해야 함).
     case unpaired
+
+    /// 이 상태가 되면 hello로 연결을 다시 확인해야 하는가: 스트림이 (다시) 열렸거나 기기가 해제됨.
+    /// 직전 상태로 고르지 않는다: 다시 붙을 때는 늘 waiting → connecting → connected라 connected 직전은 waiting이 아니다.
+    public var needsCheck: Bool { self == .connected || self == .unpaired }
 }
 
 public enum ConnectionEvent: Sendable, Equatable {

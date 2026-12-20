@@ -122,6 +122,16 @@ private func take(_ n: Int, from conn: Connection) async -> [String] {
         #expect(c.lastEventIDs.count == 2)
     }
 
+    @Test func recheckAfterReconnectAndUnpair() async {
+        let c = FakeConnector()
+        c.replyStream(.networkError, .events([]), .status(403)) // 처음에 닿지 못함 → 다시 붙음 → 기기 해제
+        var states: [ConnectionState] = []
+        for await e in Connection(transport: InMemoryTransport(connector: c), backoff: Backoff(base: .milliseconds(1))).events() {
+            if case .state(let s) = e { states.append(s) }
+        }
+        #expect(states.filter(\.needsCheck) == [.connected, .unpaired])
+    }
+
     @Test func skipsUndecodableFrame() async {
         let c = FakeConnector()
         c.replyStream(.events([StreamItem(id: "1", data: Data("깨진 JSON".utf8)), StreamItem(id: "2", data: statusData("idle", envID: "ok"))]))
