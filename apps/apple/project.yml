@@ -10,12 +10,15 @@ options:
 packages:
   AgentKit:
     path: Packages/AgentKit
+# 서명·번들 ID 접두사: Signing.xcconfig(커밋) → Local.xcconfig(개인, gitignore, 없어도 됨). 여기 settings에는 DEVELOPMENT_TEAM을 쓰지 않는다
+# (프로젝트 설정이 xcconfig 값을 덮어쓰기 때문). App Group entitlement는 서명이 정해지면 켠다(ADR-024).
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
 settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
-    # 서명은 보류(ADR-024). 팀이 생기면 채우고 App Group entitlement를 켠다.
-    # DEVELOPMENT_TEAM: ""
 targets:
   Antee:
     type: application
@@ -30,7 +33,7 @@ targets:
     scheme: {}
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.antee.app
+        PRODUCT_BUNDLE_IDENTIFIER: $(ANTEE_BUNDLE_PREFIX).app
         TARGETED_DEVICE_FAMILY: "1,2" # iPhone, iPad
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
@@ -72,7 +75,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: Antee
-        PRODUCT_BUNDLE_IDENTIFIER: com.antee.mac
+        PRODUCT_BUNDLE_IDENTIFIER: $(ANTEE_BUNDLE_PREFIX).mac
         ARCHS: arm64 # 커넥터·TailscaleKit macOS 조각이 arm64만이다(build-*.sh)
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"

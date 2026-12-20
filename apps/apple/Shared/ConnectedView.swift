@@ -14,19 +14,11 @@ struct ConnectedView: View {
     @Environment(PairedConnector.self) private var connector
     @State private var confirming = false
     @State private var confirmingLogout = false
-    @State private var check = Check.checking
+    @State private var check = ConnectionCheck.checking
     /// "다시 시도"가 올린다. 세션과 함께 .task(id:)의 키라, 바뀌면 이전 확인을 취소하고 새로 한 번만 보낸다.
     @State private var attempt = 0
     /// 대화 기록·스트림. 페어링이 유지되는 동안(이 화면이 있는 동안) 하나를 쓴다.
     @State private var chat = ChatStore()
-
-    enum Check: Equatable {
-        case checking
-        case connected(version: String, agents: Int)
-        case unregistered // 403: 커넥터 기기 목록에 이 노드가 없다(다른 계정으로 로그인 등)
-        case unreachable // 연결 실패·시간 초과·5xx
-        case incompatible // 421·404 등(주소·버전 불일치), 400·422(hello 거절), welcome이 아닌 2xx
-    }
 
     /// .task(id:)의 키. URLSession은 NSObject라 ==가 같은 객체인지 비교한다(세션 정체성).
     private struct CheckKey: Equatable {
@@ -102,32 +94,20 @@ struct ConnectedView: View {
         .environment(chat) // 대화 화면(NavigationLink 목적지)까지 전달된다
     }
 
-    /// 인증된 요청 하나(hello)로 실제 연결을 확인한다. 커넥터는 hello를 저장하지 않고 매번 답한다(PROTOCOL.md §2).
+    /// 인증된 요청 하나(hello)로 실제 연결을 확인한다(판정은 AgentKit `PairedConnector.check`). 커넥터는 hello를 저장하지 않고 매번 답한다(PROTOCOL.md §2).
     private func verify() async {
         // 다시 연결 중이면 이전 결과를 그대로 둔다(아래 "재연결 중..." 오버레이와 스피너가 겹치지 않게).
         guard let session else { return }
         check = .checking
-        // deviceId: 참고용. 커넥터는 WhoIs로 식별하고 이 값은 무시한다.
-        let hello = Antee.Hello(appVersion: Self.appVersion, deviceId: nodeID ?? "unknown")
-        do {
-            let welcome = try await connector.hello(hello, session: session)
-            guard !Task.isCancelled else { return } // 세션이 바뀐 뒤 도착한 옛 응답은 버린다
-            check = .connected(version: welcome.connectorVersion, agents: welcome.agents.count)
-        } catch {
-            // 세션이 바뀌어 취소된 옛 확인이 새 결과를 덮지 않게(invalidateAndCancel은 URLError로 올 수 있어 Task 상태로 본다).
-            if Task.isCancelled || error is CancellationError { return }
-            // 화면 Text만 바뀌면 VoiceOver가 알리지 않아 직접 읽어 준다.
-            switch error as? ConnectorError {
-            case .forbidden?:
-                check = .unregistered
-                AccessibilityNotification.Announcement("이 기기가 커넥터에 등록되지 않았습니다.").post()
-            case .misconfigured?, .rejected?, .invalidResponse?:
-                check = .incompatible
-                AccessibilityNotification.Announcement("커넥터 주소나 버전이 맞지 않습니다.").post()
-            case .unavailable?, nil: // nil: 계약 밖 에러는 연결 실패로 본다
-                check = .unreachable
-                AccessibilityNotification.Announcement("커넥터에 닿지 못했습니다.").post()
-            }
+        // nil: 세션이 바뀌어 취소된 옛 확인. 새 결과를 덮지 않게 버린다.
+        guard let result = await connector.check(appVersion: Self.appVersion, deviceID: nodeID, session: session) else { return }
+        check = result
+        // 화면 Text만 바뀌면 VoiceOver가 알리지 않아 직접 읽어 준다.
+        switch result {
+        case .unregistered: AccessibilityNotification.Announcement("이 기기가 커넥터에 등록되지 않았습니다.").post()
+        case .incompatible: AccessibilityNotification.Announcement("커넥터 주소나 버전이 맞지 않습니다.").post()
+        case .unreachable: AccessibilityNotification.Announcement("커넥터에 닿지 못했습니다.").post()
+        case .checking, .connected: break
         }
     }
 

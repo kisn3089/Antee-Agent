@@ -4,3 +4,6 @@ DerivedData/
 
 # build-tailscalekit.sh 결과와 libtailscale 소스(ADR-025). 커밋하지 않는다.
 Vendor/
+
+# 개인 서명 값(Signing.xcconfig가 있으면 읽는다). 예시는 Local.xcconfig.example
+Local.xcconfig

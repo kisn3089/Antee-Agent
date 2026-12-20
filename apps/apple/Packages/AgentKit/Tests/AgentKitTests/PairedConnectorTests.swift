@@ -59,4 +59,23 @@ private func freshDefaults() -> UserDefaults { UserDefaults(suiteName: "paired-t
         d.set("evil.example.com", forKey: PairedConnector.hostKey)
         #expect(PairedConnector(defaults: d).host == nil)
     }
+
+    @Test func connectionCheckMapsHelloErrors() async throws {
+        #expect(ConnectionCheck(helloError: ConnectorError.forbidden) == .unregistered)
+        #expect(ConnectionCheck(helloError: ConnectorError.misconfigured(status: 421)) == .incompatible)
+        #expect(ConnectionCheck(helloError: ConnectorError.rejected(status: 422, error: nil)) == .incompatible)
+        #expect(ConnectionCheck(helloError: ConnectorError.invalidResponse) == .incompatible)
+        #expect(ConnectionCheck(helloError: ConnectorError.unavailable(status: 503)) == .unreachable)
+        #expect(ConnectionCheck(helloError: URLError(.timedOut)) == .unreachable) // 계약 밖 에러
+
+        let c = FakeConnector()
+        c.replyFrames(.status(200, welcomeData))
+        let t = StubURLProtocol.transport(for: c)
+        let store = PairedConnector(defaults: freshDefaults())
+        #expect(await store.check(appVersion: "0.1", deviceID: nil, session: t.session) == .unregistered) // 페어링 전
+        try await store.pair(try #require(PairingLink(URL(string: "antee://pair?host=\(t.baseURL.host()!)&token=TOK")!)), session: t.session)
+        guard case .connected? = await store.check(appVersion: "0.1", deviceID: "nABC", session: t.session) else {
+            Issue.record("페어링 뒤 연결됨이 아님"); return
+        }
+    }
 }

@@ -1,0 +1,7 @@
+// 로컬 실행용 서명 설정. 이 파일을 Local.xcconfig로 복사해 값을 채운다(Local.xcconfig는 커밋하지 않는다).
+// Xcode에서 고른 팀은 `xcodegen generate`가 프로젝트를 다시 만들 때 사라지므로 여기에 둔다.
+//   cp Local.xcconfig.example Local.xcconfig
+// 팀 ID: Xcode → Settings → Accounts에서 개인 팀(Personal Team) 선택 → 팀 ID(10자리), 또는 키체인의 "Apple Development" 인증서 OU.
+DEVELOPMENT_TEAM = ABCDE12345
+// 개인 팀은 다른 사람이 쓰는 번들 ID를 받을 수 없어 겹치지 않는 접두사를 쓴다. 앱 ID는 <접두사>.app(iOS)·<접두사>.mac(macOS).
+ANTEE_BUNDLE_PREFIX = com.yourname.antee

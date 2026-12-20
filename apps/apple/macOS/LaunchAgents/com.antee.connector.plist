@@ -4,6 +4,7 @@
   맥 앱 서버 모드의 커넥터 LaunchAgent(ADR-028). 앱 번들 Contents/Library/LaunchAgents/에 들어가고
   SMAppService.agent(plistName:)가 등록·해제한다. 앱 창을 닫아도 돌고, 로그인하면 다시 시작한다.
   비밀(Hermes 키·tailnet 키)은 여기 넣지 않는다(ADR-017). 커넥터가 설정 폴더 ~/.antee에서 0600 파일로 읽는다.
+  AssociatedBundleIdentifiers는 두지 않는다: SMAppService로 번들에서 등록한 작업은 시스템이 앱에 연결해 보이고, 번들 ID가 Local.xcconfig 접두사로 바뀔 수 있다.
   레이블은 `antee setup`(P1.5) LaunchAgent와 같다: 둘을 함께 설치하면 launchd가 두 번째를 거절해 커넥터가 둘 뜨지 않는다.
 -->
 <plist version="1.0">
@@ -16,10 +17,6 @@
 	<array>
 		<string>connector</string>
 		<string>daemon</string>
-	</array>
-	<key>AssociatedBundleIdentifiers</key>
-	<array>
-		<string>com.antee.mac</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

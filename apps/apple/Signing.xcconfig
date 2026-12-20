@@ -1,0 +1,5 @@
+// 서명·번들 ID 기본값(ADR-024·028). project.yml이 모든 타깃에 건다. 값은 여기서 정하고 개인 값은 Local.xcconfig로 덮어쓴다.
+// Local.xcconfig는 gitignore라 없을 수 있다(CI): `#include?`는 파일이 없으면 조용히 넘어간다.
+ANTEE_BUNDLE_PREFIX = com.antee
+DEVELOPMENT_TEAM =
+#include? "Local.xcconfig"
