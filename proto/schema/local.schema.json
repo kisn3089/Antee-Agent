@@ -5,7 +5,7 @@
   "description": "커넥터 로컬 소켓(설정 폴더 run/connector.sock, 0600) 응답 한 줄. 요청은 명령 한 줄(state | pair). 같은 macOS 계정의 맥 앱 서버 화면과 `connector pair`만 쓴다 (PROTOCOL.md §2 \"로컬 소켓\", DESIGN.md ADR-028). 비밀은 pair 응답의 1회용 토큰(link 안)뿐이다",
   "type": "object",
   "properties": {
-    "state": { "type": "string", "description": "starting | needs-login | needs-machine-auth | running. 오류 응답이면 빈 값" },
+    "state": { "type": "string", "enum": ["starting", "needs-login", "needs-machine-auth", "running"], "description": "커넥터 단계. 오류 응답에도 현재 단계를 넣는다" },
     "authUrl": { "type": "string", "description": "needs-login일 때 tailnet 로그인 주소" },
     "host": { "type": "string", "description": "running일 때 커넥터 MagicDNS 이름" },
     "devices": { "type": "integer", "minimum": 0, "description": "running일 때 페어링한 기기 수" },

@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
@@ -97,6 +99,23 @@ func TestPairCommand(t *testing.T) {
 	}
 	st := &localState{}
 	go servePairing(ln, st)
+
+	// 아무것도 보내지 않는 연결이 있어도 다른 요청은 바로 답한다(연결마다 고루틴).
+	idle, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idle.Close()
+	start := time.Now()
+	if r, err := askLocal(sock, "state"); err != nil || r.State != protocol.LocalStateStarting {
+		t.Fatalf("상태 %+v, %v", r, err)
+	}
+	if d := time.Since(start); d > 500*time.Millisecond {
+		t.Errorf("놀고 있는 연결 때문에 %v 기다림", d)
+	}
+	if r, err := askLocal(sock, "devices.json"); err == nil || r.State != protocol.LocalStateStarting {
+		t.Errorf("모르는 요청 %+v, %v: 오류와 함께 현재 단계를 줘야 함", r, err)
+	}
 
 	// 로그인 전: 상태는 로그인 주소를 주고, 페어링 토큰은 내지 않는다.
 	var out bytes.Buffer

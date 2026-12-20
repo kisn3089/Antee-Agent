@@ -22,6 +22,8 @@ import Testing
         return home
     }
 
+    private func remove(_ urls: URL...) { for u in urls { try? FileManager.default.removeItem(at: u) } }
+
     private func perm(_ url: URL) throws -> Int {
         try #require(FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))[.posixPermissions] as? Int)
     }
@@ -38,20 +40,40 @@ import Testing
         #expect(env == ["API_SERVER_ENABLED": "true", "API_SERVER_KEY": "quoted value", "API_SERVER_PORT": "9000", "EMPTY": ""])
     }
 
+    @Test func parseEnvQuotesAndEdgeCases() {
+        let env = ServerSetup.parseEnv("A=\"abc\" # 주석\r\nexport\tB=v\r\nC='x # y'\nD=\"q\\\"e\\nf\"\nE=\"abc\" junk\nF=\"open\nG=a#b\n")
+        #expect(env["A"] == "abc") // 닫는 따옴표 뒤 주석은 값이 아니다(따옴표까지 키로 복사하지 않음)
+        #expect(env["B"] == "v") // export + 탭, CRLF
+        #expect(env["C"] == "x # y")
+        #expect(env["D"] == "q\"e\nf") // 큰따옴표 안 \" \n 풀기
+        #expect(env["E"] == nil && env["F"] == nil) // 닫는 따옴표 뒤 쓰레기·닫지 않은 따옴표는 줄을 버린다
+        #expect(env["G"] == "a#b") // 공백 없는 #은 값의 일부
+    }
+
     @Test func checkStates() throws {
-        #expect(ServerSetup(home: try home(env: nil)).check() == .hermesNotFound)
-        #expect(ServerSetup(home: try home(env: "API_SERVER_KEY=\(secret)")).check() == .apiServerOff)
-        #expect(ServerSetup(home: try home(env: "API_SERVER_ENABLED=true")).check() == .apiServerOff)
-        #expect(ServerSetup(home: try home(env: "API_SERVER_ENABLED=true\nAPI_SERVER_KEY=k\nAPI_SERVER_HOST=0.0.0.0")).check() == .notLoopback("0.0.0.0"))
-        let noCLI = ServerSetup(home: try home(env: "API_SERVER_ENABLED=true\nAPI_SERVER_KEY=k", cli: false))
-        guard case .hermesCLIMissing = noCLI.check() else { Issue.record("hermes CLI 없이 준비됨"); return }
-        #expect(ServerSetup(home: try home(env: "API_SERVER_ENABLED=1\nAPI_SERVER_KEY=k\nAPI_SERVER_PORT=9000")).check() == .ready(port: 9000))
+        let cases: [(String?, Bool, ServerSetup.Check?)] = [
+            (nil, true, .hermesNotFound),
+            ("API_SERVER_KEY=\(secret)", true, .apiServerOff),
+            ("API_SERVER_ENABLED=true", true, .apiServerOff),
+            ("API_SERVER_ENABLED=true\nAPI_SERVER_KEY=k\nAPI_SERVER_HOST=0.0.0.0", true, .notLoopback("0.0.0.0")),
+            ("API_SERVER_ENABLED=true\nAPI_SERVER_KEY=k", false, nil), // hermesCLIMissing(경로)
+            ("API_SERVER_ENABLED=1\nAPI_SERVER_KEY=k\nAPI_SERVER_PORT=9000", true, .ready(port: 9000)),
+        ]
+        for (env, cli, want) in cases {
+            let h = try home(env: env, cli: cli)
+            defer { remove(h) }
+            let got = ServerSetup(home: h).check()
+            if let want { #expect(got == want) } else if case .hermesCLIMissing = got {} else { Issue.record("hermes CLI 없이 \(got)") }
+        }
     }
 
     @Test func writeConfigMakesPrivateFiles() throws {
-        let setup = ServerSetup(home: try home(env: "API_SERVER_ENABLED=true\nAPI_SERVER_KEY=\(secret)"))
+        let h = try home(env: "API_SERVER_ENABLED=true\nAPI_SERVER_KEY=\(secret)")
+        defer { remove(h) }
+        let setup = ServerSetup(home: h)
         try setup.writeConfig()
         #expect(setup.check() == .configured)
+        #expect(throws: ServerSetup.SetupError.alreadyConfigured) { try setup.writeConfig() } // 있는 설정은 덮어쓰지 않는다
         #expect(try String(contentsOf: setup.keyURL, encoding: .utf8) == secret + "\n")
         #expect(try perm(setup.keyURL) == 0o600) // 커넥터 readKey가 그룹·다른 사용자 권한을 거절한다
         #expect(try perm(setup.configURL) == 0o600)
@@ -64,9 +86,35 @@ import Testing
     }
 
     @Test func writeConfigRefusesWhenNotReady() throws {
-        let setup = ServerSetup(home: try home(env: "API_SERVER_ENABLED=false\nAPI_SERVER_KEY=\(secret)"))
-        #expect(throws: (any Error).self) { try setup.writeConfig() }
+        let h = try home(env: "API_SERVER_ENABLED=false\nAPI_SERVER_KEY=\(secret)")
+        defer { remove(h) }
+        let setup = ServerSetup(home: h)
+        #expect(throws: ServerSetup.SetupError.notReady) { try setup.writeConfig() }
         #expect(!FileManager.default.fileExists(atPath: setup.configURL.path()))
+    }
+
+    @Test func writeConfigKeepsDifferentKeyFile() throws {
+        let h = try home(env: "API_SERVER_ENABLED=true\nAPI_SERVER_KEY=\(secret)")
+        defer { remove(h) }
+        let setup = ServerSetup(home: h)
+        try FileManager.default.createDirectory(at: setup.keyURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "other-key\n".write(to: setup.keyURL, atomically: true, encoding: .utf8)
+        #expect(throws: ServerSetup.SetupError.keyFileExists) { try setup.writeConfig() }
+        #expect(try String(contentsOf: setup.keyURL, encoding: .utf8) == "other-key\n")
+        #expect(!FileManager.default.fileExists(atPath: setup.configURL.path()))
+        // 지난 시도가 남긴 같은 키 파일이면 이어서 설정을 만든다.
+        try (secret + "\n").write(to: setup.keyURL, atomically: true, encoding: .utf8)
+        try setup.writeConfig()
+        #expect(setup.check() == .configured)
+    }
+
+    /// Swift 생성기는 문자열 enum을 String으로 두므로 손으로 적은 값이 스키마 enum과 같은지 본다.
+    @Test func localStateValuesMatchSchema() throws {
+        let schema = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../../../../proto/schema/local.schema.json").standardized
+        struct Schema: Decodable { struct P: Decodable { struct S: Decodable { let `enum`: [String] }; let state: S }; let properties: P }
+        let s = try JSONDecoder().decode(Schema.self, from: Data(contentsOf: schema))
+        #expect(s.properties.state.enum == LocalStateValue.all)
     }
 
     @Test func serverStateMapping() {

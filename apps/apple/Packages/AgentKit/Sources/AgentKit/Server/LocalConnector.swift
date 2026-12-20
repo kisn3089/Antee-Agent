@@ -21,14 +21,14 @@ public enum ServerState: Sendable, Equatable {
 
     public init(_ reply: LocalReply) {
         switch reply.state {
-        case "needs-login":
+        case LocalStateValue.needsLogin:
             if let url = reply.authUrl.flatMap(URL.init(string:)), url.scheme == "https", url.host() == TailnetLogin.loginHost {
                 self = .needsLogin(url)
             } else {
                 self = .starting
             }
-        case "needs-machine-auth": self = .needsMachineAuth
-        case "running":
+        case LocalStateValue.needsMachineAuth: self = .needsMachineAuth
+        case LocalStateValue.running:
             if let host = reply.host, PairingLink.isHostName(host) {
                 self = .running(host: host, devices: Int(reply.devices))
             } else {
@@ -37,6 +37,16 @@ public enum ServerState: Sendable, Equatable {
         default: self = .starting
         }
     }
+}
+
+/// LocalReply.state 값. 원천은 proto/schema/local.schema.json의 enum이다(Swift 생성기는 문자열 enum을 String으로 두므로
+/// 여기 적고, 스키마와 같은지는 테스트가 본다).
+enum LocalStateValue {
+    static let starting = "starting"
+    static let needsLogin = "needs-login"
+    static let needsMachineAuth = "needs-machine-auth"
+    static let running = "running"
+    static let all = [starting, needsLogin, needsMachineAuth, running]
 }
 
 public enum LocalConnector {

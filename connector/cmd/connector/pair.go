@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"rsc.io/qr"
+	"tailscale.com/ipn"
 
 	"antee/connector/protocol"
 )
@@ -86,40 +87,46 @@ func (s *localState) reply(cmd string) protocol.LocalReply {
 	var r protocol.LocalReply
 	switch {
 	case s.authURL != "": // 실행 중에 노드 키가 만료돼도 다시 로그인 주소를 보인다
-		r = protocol.LocalReply{State: "needs-login", AuthURL: s.authURL}
-	case s.backend == "NeedsMachineAuth":
-		r = protocol.LocalReply{State: "needs-machine-auth"}
-	case s.issue != nil && s.backend == "Running":
-		r = protocol.LocalReply{State: "running", Host: s.host, Devices: int64(s.devices())}
+		r = protocol.LocalReply{State: protocol.LocalStateNeedsLogin, AuthURL: s.authURL}
+	case s.backend == ipn.NeedsMachineAuth.String():
+		r = protocol.LocalReply{State: protocol.LocalStateNeedsMachineAuth}
+	case s.issue != nil && s.backend == ipn.Running.String():
+		r = protocol.LocalReply{State: protocol.LocalStateRunning, Host: s.host, Devices: int64(s.devices())}
 	default:
-		r = protocol.LocalReply{State: "starting"}
+		r = protocol.LocalReply{State: protocol.LocalStateStarting}
 	}
 	switch cmd {
 	case "state":
 	case "pair":
-		if r.State == "running" {
+		if r.State == protocol.LocalStateRunning {
 			r.Link = s.issue()
 		} else {
 			r.Error = "커넥터가 아직 tailnet에 연결되지 않음"
 		}
-	default:
-		r = protocol.LocalReply{Error: "모르는 요청"}
+	default: // 오류 응답에도 현재 단계는 넣는다(state는 스키마 enum 필수)
+		r = protocol.LocalReply{State: r.State, Error: "모르는 요청"}
 	}
 	return r
 }
 
 // servePairing은 연결마다 요청 한 줄을 읽고 응답 한 줄을 주고 닫는다. ln을 닫으면 끝난다.
+// 연결마다 고루틴으로 처리한다: 아무것도 보내지 않는 연결 하나가 다른 요청(앱의 2초 상태 조회)을 막지 않게.
 func servePairing(ln net.Listener, st *localState) {
 	for {
 		c, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		c.SetDeadline(time.Now().Add(5 * time.Second))
-		line, _ := bufio.NewReader(io.LimitReader(c, 64)).ReadString('\n')
-		json.NewEncoder(c).Encode(st.reply(strings.TrimSpace(line)))
-		c.Close()
+		go serveLocal(c, st)
 	}
+}
+
+func serveLocal(c net.Conn, st *localState) {
+	defer c.Close()
+	c.SetReadDeadline(time.Now().Add(time.Second)) // 요청은 짧은 한 줄이라 오래 기다리지 않는다
+	line, _ := bufio.NewReader(io.LimitReader(c, 64)).ReadString('\n')
+	c.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	json.NewEncoder(c).Encode(st.reply(strings.TrimSpace(line)))
 }
 
 // askLocal은 실행 중인 커넥터 소켓에 요청 한 줄을 보내고 응답을 읽는다.

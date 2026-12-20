@@ -27,6 +27,7 @@ final class ServerModel {
 
     var isOn: Bool { service == .enabled || service == .requiresApproval }
 
+    /// 화면이 뜰 때와 "다시 확인"·설정·토글 뒤에만 부른다(.env를 읽으므로 2초 폴링에는 넣지 않는다).
     func refresh() {
         check = setup.check()
         service = agent.status
@@ -37,6 +38,10 @@ final class ServerModel {
         do {
             try setup.writeConfig()
             message = nil
+        } catch ServerSetup.SetupError.keyFileExists {
+            message = "~/.antee/secrets/hermes.key가 이미 있고 지금 Hermes 키와 다릅니다. 덮어쓰지 않았습니다. 그 파일을 확인한 뒤 다시 시도하세요."
+        } catch ServerSetup.SetupError.alreadyConfigured {
+            message = nil // 다른 쪽이 먼저 만들었다. 아래 refresh가 "설정됨"으로 바꾼다
         } catch {
             message = "설정을 만들지 못했습니다. 아래 상태를 확인하고 다시 시도하세요."
         }
@@ -63,15 +68,16 @@ final class ServerModel {
 
     /// 화면이 보이는 동안 2초마다 커넥터 상태를 묻는다(.task가 화면이 사라지면 취소한다).
     func poll() async {
+        refresh()
         while !Task.isCancelled {
-            refresh()
+            service = agent.status
             if service == .enabled {
                 do {
                     state = ServerState(try await LocalConnector.ask("state", socketPath: setup.socketPath))
                     logTail = ""
                 } catch {
                     state = nil
-                    logTail = Self.tail(of: setup.logURL)
+                    logTail = await Self.tail(of: setup.logURL)
                 }
             }
             try? await Task.sleep(for: .seconds(2))
@@ -89,9 +95,16 @@ final class ServerModel {
         }
     }
 
-    /// 로그 끝 20줄. 로그는 커넥터가 0600으로 쓰고 키를 넣지 않는다(tailnet 로그인 주소는 들어갈 수 있다).
-    private static func tail(of url: URL) -> String {
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return "" }
-        return text.split(separator: "\n", omittingEmptySubsequences: true).suffix(20).joined(separator: "\n")
+    /// 로그 끝 8KB 안의 마지막 20줄. 파일 읽기는 메인 스레드 밖(detached)에서 한다.
+    /// 로그는 커넥터가 0600으로 쓰고 키를 넣지 않는다(tailnet 로그인 주소는 들어갈 수 있다).
+    private static func tail(of url: URL) async -> String {
+        await Task.detached {
+            guard let h = try? FileHandle(forReadingFrom: url) else { return "" }
+            defer { try? h.close() }
+            guard let end = try? h.seekToEnd() else { return "" }
+            try? h.seek(toOffset: end > 8192 ? end - 8192 : 0)
+            let text = String(decoding: (try? h.readToEnd()) ?? Data(), as: UTF8.self)
+            return text.split(separator: "\n", omittingEmptySubsequences: true).suffix(20).joined(separator: "\n")
+        }.value
     }
 }

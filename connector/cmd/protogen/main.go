@@ -80,6 +80,7 @@ var goConsts = []constSpec{
 	{"Kind", schemaStatus, "StatusRecord", "kind", "state=blocked의 kind"},
 	{"Source", schemaStatus, "StatusRecord", "source", "상태 레코드 source 값(§4.3)"},
 	{"Msg", schemaAntee, rootKey, "", "Antee 확장 메시지(ch=antee) body의 type 값(§6)"},
+	{"LocalState", schemaLocal, rootKey, "state", "로컬 소켓 응답 state 값(PROTOCOL.md §2 \"로컬 소켓\")"},
 	{"Decision", schemaAntee, "ApprovalRespond", "decision", "approval.respond의 decision 값. always(영구 허용)는 없다: Hermes는 경로가 아니라 규칙 패턴 전체를 영구 허용한다(§6)"},
 }
 

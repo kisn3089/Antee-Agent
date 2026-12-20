@@ -61,7 +61,9 @@ func showAuthURL(ctx context.Context, lc *local.Client, w io.Writer, ls *localSt
 			if st.AuthURL != "" && st.AuthURL != last {
 				last = st.AuthURL
 				fmt.Fprintf(w, "\ntailnet 로그인이 필요합니다. 이 링크를 열거나 QR을 폰으로 찍으세요:\n%s\n", last)
-				printQR(w, last)
+				if isTerminal(w) { // daemon 모드(로그 파일)에는 글자 QR을 남기지 않는다
+					printQR(w, last)
+				}
 			}
 		}
 		select {
@@ -70,6 +72,16 @@ func showAuthURL(ctx context.Context, lc *local.Client, w io.Writer, ls *localSt
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+// isTerminal은 w가 터미널(문자 장치)인가다.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
 }
 
 // owner는 커넥터 노드를 로그인한 사용자의 로그인 이름이다. 태그 노드(인증 키로 태그를 붙여 띄움)면 없다.

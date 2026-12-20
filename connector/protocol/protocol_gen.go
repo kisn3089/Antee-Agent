@@ -295,6 +295,14 @@ const (
 	MsgAgentResume     = "agent.resume"
 )
 
+// 로컬 소켓 응답 state 값(PROTOCOL.md §2 "로컬 소켓") (proto/schema/local.schema.json).
+const (
+	LocalStateStarting         = "starting"
+	LocalStateNeedsLogin       = "needs-login"
+	LocalStateNeedsMachineAuth = "needs-machine-auth"
+	LocalStateRunning          = "running"
+)
+
 // approval.respond의 decision 값. always(영구 허용)는 없다: Hermes는 경로가 아니라 규칙 패턴 전체를 영구 허용한다(§6) (proto/schema/antee.schema.json).
 const (
 	DecisionOnce    = "once"

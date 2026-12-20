@@ -120,17 +120,20 @@ struct ServerView: View {
             HStack {
                 Spacer()
                 // QR은 스캐너가 읽도록 흰 바탕·검은 칸 그대로 둔다(다크 모드에서도 반전하지 않음). 확대 시 흐려지지 않게 보간을 끈다.
-                Image(decorative: qr, scale: 1)
+                Image(qr, scale: 1, label: Text("페어링 QR 코드"))
                     .interpolation(.none)
                     .resizable()
                     .frame(width: 220, height: 220)
-                    .accessibilityLabel("페어링 QR 코드")
                 Spacer()
             }
             HStack {
                 Button("링크 복사") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(link, forType: .string)
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(link, forType: .string)
+                    // 1회용 토큰이 든 링크: 클립보드 관리자에게 기록하지 말라고 알린다(nspasteboard.org 관례)
+                    pb.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+                    AccessibilityNotification.Announcement("링크를 복사했습니다").post()
                 }
                 Button("새 QR 만들기") { Task { await model.makePairingLink() } }
             }

@@ -117,6 +117,9 @@ func (g *Gate) Identify(r *http.Request) (string, error) {
 	return p.NodeID, nil
 }
 
+// maxTokens는 동시에 살아 있는 페어링 토큰 상한이다.
+const maxTokens = 16
+
 // Issue는 새 페어링 토큰을 만든다(10분, 1회용). 만료된 토큰은 이때 지운다.
 func (g *Gate) Issue() string {
 	t := rand.Text() // 128비트 이상 무작위
@@ -127,6 +130,15 @@ func (g *Gate) Issue() string {
 		if now.After(exp) {
 			delete(g.tokens, k)
 		}
+	}
+	if len(g.tokens) >= maxTokens { // 쓰지 않은 토큰이 무한히 쌓이지 않게 가장 오래된 것을 버린다
+		var oldest string
+		for k, exp := range g.tokens {
+			if oldest == "" || exp.Before(g.tokens[oldest]) {
+				oldest = k
+			}
+		}
+		delete(g.tokens, oldest)
 	}
 	g.tokens[t] = now.Add(TokenTTL)
 	return t

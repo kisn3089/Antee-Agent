@@ -90,6 +90,8 @@ func logToFile() error {
 	return syscall.Dup2(int(f.Fd()), 2)
 }
 
+// shortcut: 수신함 잠금 전에 열어서, 이미 도는 커넥터가 있을 때 두 번째 실행이 1MB 넘은 로그를 비울 수 있다.
+// 설정 오류도 로그에 남기려고 잠금 전에 연다. 로그를 잃는 일이 문제가 되면 잠금 뒤에 비우도록 옮긴다.
 func openLog(home string) (*os.File, error) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return nil, err
