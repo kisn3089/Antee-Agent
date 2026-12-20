@@ -5,10 +5,14 @@ public struct URLSessionTransport: ConnectorTransport {
     /// 커넥터 주소 `https://<MagicDNS 이름>/`(PairingLink.connectorURL).
     public let baseURL: URL
     let session: URLSession
+    /// POST(pair·frames)에만 거는 요청 시간 제한(초). nil이면 세션 기본값(60초). 스트림(GET)에는 걸지 않는다.
+    /// 세션 설정을 바꾸지 않고 이 전송 인스턴스에서만 쓴다(같은 세션을 쓰는 SSE·큐에 영향 없음).
+    let postTimeout: TimeInterval?
 
-    public init(baseURL: URL, session: URLSession = .shared) {
+    public init(baseURL: URL, session: URLSession = .shared, postTimeout: TimeInterval? = nil) {
         self.baseURL = baseURL
         self.session = session
+        self.postTimeout = postTimeout
     }
 
     public func pair(token: String) async throws {
@@ -42,6 +46,7 @@ public struct URLSessionTransport: ConnectorTransport {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = body
+        if let postTimeout { req.timeoutInterval = postTimeout }
         let (data, response) = try await call { try await session.data(for: req) }
         try Self.check(response, body: data)
         return data
