@@ -18,7 +18,7 @@ targets:
   Antee:
     type: application
     platform: iOS
-    sources: [iOS]
+    sources: [iOS, Shared] # Shared/: iOS·macOS 공용 SwiftUI 화면
     dependencies:
       - package: AgentKit
       # 내장 tailnet 노드(ADR-025). 소스에서 빌드한 서명 없는 동적 프레임워크라 앱에 넣으면서 앱 서명으로 서명한다.

@@ -1,5 +1,6 @@
 // 손으로 쓴 파일. 커넥터 스트림 연결·재연결(PROTOCOL.md §2 "커넥터→앱", DESIGN.md §8.7).
 import Foundation
+import os
 
 public enum ConnectionState: Sendable, Equatable {
     case connecting
@@ -29,14 +30,28 @@ public struct Backoff: Sendable {
     func delay(attempt: Int) -> Duration { min(cap, base * (1 << min(attempt, 20))) } // 시프트 넘침 방지로 20에서 멈춤
 }
 
-/// 커넥터 스트림을 끊기지 않게 유지한다. 마지막 SSE id를 기억해 다시 붙을 때 `Last-Event-ID`로 보낸다.
+/// 마지막으로 받은 SSE id(커넥터 순번). `Connection`을 새로 만들어도(노드를 다시 만들어 세션이 바뀔 때 등) 같은 커서를 넘기면
+/// 끊긴 지점부터 이어 받는다. 커서 없이 새로 붙으면 커넥터는 welcome + 스냅숏만 보내 그 사이 대화 이벤트를 놓친다.
+/// final class + 잠금: 여러 Task가 함께 읽고 쓰는 값이라 참조 하나를 잠금으로 지킨다(Sendable).
+public final class StreamCursor: Sendable {
+    private let value = OSAllocatedUnfairLock<String?>(initialState: nil)
+    public init() {}
+    public var lastEventID: String? {
+        get { value.withLock { $0 } }
+        set { value.withLock { $0 = newValue } }
+    }
+}
+
+/// 커넥터 스트림을 끊기지 않게 유지한다. 마지막 SSE id를 `cursor`에 기억해 다시 붙을 때 `Last-Event-ID`로 보낸다.
 public struct Connection: Sendable {
     public let transport: any ConnectorTransport
     public var backoff: Backoff
+    public let cursor: StreamCursor
 
-    public init(transport: any ConnectorTransport, backoff: Backoff = Backoff()) {
+    public init(transport: any ConnectorTransport, backoff: Backoff = Backoff(), cursor: StreamCursor = StreamCursor()) {
         self.transport = transport
         self.backoff = backoff
+        self.cursor = cursor
     }
 
     /// 상태 변화와 받은 봉투를 순서대로 내보낸다. 403이면 `.unpaired`를 내고 끝난다.
@@ -44,7 +59,7 @@ public struct Connection: Sendable {
     /// 시퀀스를 그만 읽으면(for await를 도는 Task 취소, 화면 이탈) 재연결과 HTTP 연결도 끝난다.
     /// 읽을 수 없는 봉투(디코딩 실패)는 건너뛴다: 같은 순번을 다시 받아도 같으므로 멈추는 것보다 낫다.
     public func events() -> AsyncStream<ConnectionEvent> {
-        let loop = ReconnectLoop(transport: transport, backoff: backoff)
+        let loop = ReconnectLoop(transport: transport, backoff: backoff, cursor: cursor)
         return AsyncStream { await loop.next() }
     }
 }
@@ -62,13 +77,14 @@ private final class ReconnectLoop: @unchecked Sendable {
     private let transport: any ConnectorTransport
     private let backoff: Backoff
     private var phase = Phase.open
-    private var lastEventID: String?
+    private let cursor: StreamCursor
     private var attempt = 0
     private var announced = false // .connecting을 이번 시도에 이미 알렸는가
 
-    init(transport: any ConnectorTransport, backoff: Backoff) {
+    init(transport: any ConnectorTransport, backoff: Backoff, cursor: StreamCursor) {
         self.transport = transport
         self.backoff = backoff
+        self.cursor = cursor
     }
 
     func next() async -> ConnectionEvent? {
@@ -84,7 +100,7 @@ private final class ReconnectLoop: @unchecked Sendable {
                 }
                 announced = false
                 do {
-                    phase = .read(try await transport.openStream(lastEventID: lastEventID).makeAsyncIterator())
+                    phase = .read(try await transport.openStream(lastEventID: cursor.lastEventID).makeAsyncIterator())
                     return .state(.connected)
                 } catch ConnectorError.forbidden {
                     phase = .done
@@ -97,7 +113,7 @@ private final class ReconnectLoop: @unchecked Sendable {
                     if let item = try await items.next() {
                         phase = .read(items)
                         attempt = 0 // 첫 이벤트를 받은 뒤에야 초기화: 열자마자 끊기는 반복이 최소 대기로 폭주하지 않게
-                        if let id = item.id { lastEventID = id }
+                        if let id = item.id { cursor.lastEventID = id }
                         if let env = try? JSONDecoder().decode(Envelope.self, from: item.data) { return .frame(env) }
                         continue
                     }

@@ -190,10 +190,12 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 
 공용 패키지 `AgentKit`:
 - `Protocol/` — `proto/`에서 생성된 모델
-- `Client/` — 페어링(`PairingLink`, 페어링한 커넥터 기억 `PairedConnector`: host만 저장, 비밀 없음, 요청 세션은 호출마다 받음), 내장 tailnet 로그인 단계 해석(`TailnetLogin`: 노드 상태 JSON → 화면 단계, TailscaleKit에 의존하지 않음), 전송 계약 `ConnectorTransport`(구현 `URLSessionTransport`: SSE + POST), 재연결(`Connection`: `Last-Event-ID`, 지수 백오프, 403이면 중단)
+- `Client/` — 페어링(`PairingLink`, 페어링한 커넥터 기억 `PairedConnector`: host만 저장, 비밀 없음, 요청 세션은 호출마다 받음), 내장 tailnet 로그인 단계 해석(`TailnetLogin`: 노드 상태 JSON → 화면 단계, TailscaleKit에 의존하지 않음), 전송 계약 `ConnectorTransport`(구현 `URLSessionTransport`: SSE + POST), 재연결(`Connection`: `Last-Event-ID`, 지수 백오프, 403이면 중단. SSE 순번은 `StreamCursor`에 두어 세션이 바뀌어 `Connection`을 새로 만들어도 이어 받음)
 - `Queue/` — 오프라인 이벤트 큐. App Group 컨테이너의 `outbox/`에 프레임당 파일 하나, 2xx 후 삭제. 앱·위젯·NSE·App Intents가 공유하고 워치는 아이폰이 중계(ADR-021)
 - `Crypto/` — 기기 키 쌍 생성, 키체인(App Group 공유) 저장, 복호화
 - `State/` — 상태 레코드 저장소(`StatusStore`: upsert·clear·snapshot, 에이전트당 256개)와 아바타 표현 상태 합성(PROTOCOL.md §4.6)
+  - 대화 기록(`ChatStore`): 스트림 하나를 읽어 AG-UI 이벤트로 메시지·도구 작업 로그를 쌓고(같은 봉투 id는 한 번만), 상태 레코드는 `StatusStore`에 넘긴다. 보내기(`run.start`·`run.cancel`)는 `Outbox`에 넣은 뒤 비운다. 취소할 실행·상태 표시는 상태 레코드에서만 읽는다. 큐 폴더는 App Group이 없으면(서명 전, ADR-024) 앱의 Application Support
+- 공용 화면 `apps/apple/Shared/` — 에이전트 목록·대화·도구 작업 로그 줄·상태 표시. iOS·macOS 타깃이 함께 컴파일한다(UIKit 전용 API 금지)
 
 ### 5.3 push-gateway (TypeScript, Cloudflare Workers)
 
