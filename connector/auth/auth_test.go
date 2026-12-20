@@ -90,6 +90,9 @@ func TestPairAndIdentify(t *testing.T) {
 			t.Errorf("%s %s → %d, %d여야 함", s.from, s.body, got, s.want)
 		}
 	}
+	if g.Count() != 1 {
+		t.Errorf("기기 수 %d, 1이어야 함", g.Count())
+	}
 	if id, err := identify(g, "phone"); err != nil || id != "n-phone" {
 		t.Errorf("페어링 뒤 = %q, %v", id, err)
 	}

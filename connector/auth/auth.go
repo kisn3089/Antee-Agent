@@ -132,6 +132,13 @@ func (g *Gate) Issue() string {
 	return t
 }
 
+// Count는 페어링한 기기 수다(맥 앱 서버 화면 표시용, 로컬 소켓으로만 나간다).
+func (g *Gate) Count() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.devices)
+}
+
 // ServeHTTP는 POST /v1/pair다(server.Config.Pair). 본문 {token}. 성공 204.
 // 허용 사용자가 아니면 토큰을 건드리지 않고 403: 다른 사용자가 토큰을 태워 없애지 못하게.
 func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {

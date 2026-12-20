@@ -25,7 +25,8 @@ import (
 // joinTailnet은 커넥터를 tailnet 노드로 띄운다(별도 tailscaled 없이, 상태는 설정 폴더의 tsnet/).
 // 처음이면 로그인 URL을 링크와 QR로 w에 보여 주고, 로그인될 때까지(또는 ctx 취소까지) 기다린다.
 // 실행 중에 로그인이 풀려도(노드 키 만료) 다시 보여 주도록 URL 감시는 ctx가 끝날 때까지 계속한다.
-func joinTailnet(ctx context.Context, home, hostname string, w io.Writer) (*tsnet.Server, *local.Client, *ipnstate.Status, error) {
+// 로그인 단계·주소는 ls(소켓 상태)에도 적어 맥 앱이 터미널 없이 받게 한다.
+func joinTailnet(ctx context.Context, home, hostname string, w io.Writer, ls *localState) (*tsnet.Server, *local.Client, *ipnstate.Status, error) {
 	if err := checkTSEnv(); err != nil {
 		return nil, nil, nil, err
 	}
@@ -38,7 +39,7 @@ func joinTailnet(ctx context.Context, home, hostname string, w io.Writer) (*tsne
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	go showAuthURL(ctx, lc, w)
+	go showAuthURL(ctx, lc, w, ls)
 	st, err := ts.Up(ctx)
 	if err != nil {
 		ts.Close()
@@ -52,13 +53,16 @@ func joinTailnet(ctx context.Context, home, hostname string, w io.Writer) (*tsne
 }
 
 // showAuthURL은 로그인이 필요한 동안 인증 URL이 바뀔 때마다 링크와 QR을 보여 준다(폰으로 찍어 로그인).
-func showAuthURL(ctx context.Context, lc *local.Client, w io.Writer) {
+func showAuthURL(ctx context.Context, lc *local.Client, w io.Writer, ls *localState) {
 	var last string
 	for {
-		if st, err := lc.Status(ctx); err == nil && st.AuthURL != "" && st.AuthURL != last {
-			last = st.AuthURL
-			fmt.Fprintf(w, "\ntailnet 로그인이 필요합니다. 이 링크를 열거나 QR을 폰으로 찍으세요:\n%s\n", last)
-			printQR(w, last)
+		if st, err := lc.Status(ctx); err == nil {
+			ls.setTailnet(st.BackendState, st.AuthURL)
+			if st.AuthURL != "" && st.AuthURL != last {
+				last = st.AuthURL
+				fmt.Fprintf(w, "\ntailnet 로그인이 필요합니다. 이 링크를 열거나 QR을 폰으로 찍으세요:\n%s\n", last)
+				printQR(w, last)
+			}
 		}
 		select {
 		case <-ctx.Done():

@@ -20,6 +20,7 @@ const (
 	schemaAntee       = "proto/schema/antee.schema.json"
 	schemaToolSummary = "proto/schema/tool-summary.schema.json"
 	schemaPair        = "proto/schema/pair.schema.json"
+	schemaLocal       = "proto/schema/local.schema.json"
 	schemaAGUI        = "proto/vendor/ag-ui/1.0/schema.json"
 
 	goOut    = "connector/protocol/protocol_gen.go"
@@ -57,6 +58,7 @@ var goTypes = []struct{ file, def, name string }{
 	{schemaAntee, "AgentHalt", "AgentHalt"},
 	{schemaAntee, "AgentResume", "AgentResume"},
 	{schemaPair, rootKey, "PairRequest"},
+	{schemaLocal, rootKey, "LocalReply"},
 }
 
 // goEmbed: allOf로 합쳐지는 AG-UI 정의 중 펼치지 않고 구조체에 이름 없이 넣을(embed) 것. 필드는 맨 뒤에 온다.
@@ -88,6 +90,7 @@ var swiftFiles = []struct{ file, out, ns, root string }{
 	{schemaStatus, "Status.gen.swift", "", "StatusBody"},
 	{schemaToolSummary, "ToolSummary.gen.swift", "", "ToolSummary"},
 	{schemaPair, "Pair.gen.swift", "", "PairRequest"},
+	{schemaLocal, "Local.gen.swift", "", "LocalReply"},
 	{schemaAntee, "Antee.gen.swift", "Antee", "Message"},
 	{schemaAGUI, "AGUI.gen.swift", "AGUI", ""},
 }
@@ -117,7 +120,7 @@ func main() {
 // generate는 저장소 루트 기준 경로 → 파일 내용을 돌려준다.
 func generate(root string) (map[string][]byte, error) {
 	files := map[string]*file{}
-	for _, rel := range []string{schemaEnvelope, schemaStatus, schemaAntee, schemaToolSummary, schemaPair, schemaAGUI} {
+	for _, rel := range []string{schemaEnvelope, schemaStatus, schemaAntee, schemaToolSummary, schemaPair, schemaLocal, schemaAGUI} {
 		b, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
 			return nil, err

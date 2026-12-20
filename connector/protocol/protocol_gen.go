@@ -241,6 +241,16 @@ type PairRequest struct {
 	Token string `json:"token"`
 }
 
+// LocalReply는 proto/schema/local.schema.json에서 생성했다.
+type LocalReply struct {
+	State   string `json:"state"`
+	AuthURL string `json:"authUrl,omitempty"`
+	Host    string `json:"host,omitempty"`
+	Devices int64  `json:"devices"`
+	Link    string `json:"link,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
 // 상태 프레임 op(§4.7) (proto/schema/status.schema.json).
 const (
 	OpUpsert   = "upsert"
