@@ -241,6 +241,35 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         #expect(store.items(for: "hermes").compactMap(tool).first?.phase == .running)
     }
 
+    /// "답하는 중" 점: 일하는 중(상태 레코드)이고 자라나는 글자·도구 줄이 없을 때만 보인다.
+    @Test func awaitingOutputFollowsRunRecordAndTranscript() {
+        let store = ChatStore(outbox: nil)
+        func run(_ state: String) {
+            store.apply(.frame(env(#"{"v":1,"id":"\#(UUID().uuidString)","ch":"status","ts":"2026-12-17T09:00:00Z","agentId":"hermes","body":{"op":"upsert","record":{"agentId":"hermes","id":"run/r1","state":"\#(state)"}}}"#)))
+        }
+        func event(_ body: String) {
+            store.apply(.frame(env(#"{"v":1,"id":"\#(UUID().uuidString)","ch":"agui","ts":"2026-12-17T09:00:00Z","agentId":"hermes","runId":"r1","body":\#(body)}"#)))
+        }
+        run("working")
+        #expect(!store.isAwaitingOutput(from: "hermes")) // 아직 연결 전
+        store.apply(.state(.connected))
+        #expect(store.isAwaitingOutput(from: "hermes"))
+        event(#"{"type":"TEXT_MESSAGE_START","messageId":"m1","role":"assistant"}"#)
+        #expect(store.isAwaitingOutput(from: "hermes")) // 빈 말풍선 대신 점
+        event(#"{"type":"TEXT_MESSAGE_CONTENT","messageId":"m1","delta":"안녕"}"#)
+        #expect(!store.isAwaitingOutput(from: "hermes"))
+        event(#"{"type":"TEXT_MESSAGE_END","messageId":"m1"}"#)
+        #expect(store.isAwaitingOutput(from: "hermes")) // 실행은 계속된다
+        event(#"{"type":"TOOL_CALL_START","toolCallId":"t1","toolCallName":"terminal"}"#)
+        #expect(!store.isAwaitingOutput(from: "hermes")) // 도구 줄이 진행 중을 보인다
+        event(#"{"type":"TOOL_CALL_RESULT","messageId":"m2","toolCallId":"t1","content":""}"#)
+        #expect(store.isAwaitingOutput(from: "hermes"))
+        run("blocked")
+        #expect(!store.isAwaitingOutput(from: "hermes")) // 사람을 기다린다
+        run("done")
+        #expect(!store.isAwaitingOutput(from: "hermes"))
+    }
+
     /// 보내면 RUN_STARTED(실행 연결)까지, 실행 중에는 상태 레코드가 끝날 때까지 다음 메시지를 막는다.
     @Test func canSendWaitsForRun() async throws {
         let fake = FakeConnector()

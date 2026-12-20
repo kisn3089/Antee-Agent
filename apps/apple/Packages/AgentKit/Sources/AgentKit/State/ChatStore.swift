@@ -92,6 +92,17 @@ public final class ChatStore {
             .id.map { String($0.dropFirst(prefix.count)) }
     }
 
+    /// 에이전트가 일하고 있는데 화면에 자라나는 것(글자·진행 중 도구 줄)이 없는가. 화면의 "답하는 중" 점에 쓴다.
+    /// 일하는 중인지는 상태 레코드(`run/<runId>` working)로만 보고, 끊긴 동안과 사람을 기다리는 동안(blocked)은 false.
+    public func isAwaitingOutput(from agentId: String) -> Bool {
+        guard status.isOnline, status.blockedChild(of: agentId) == nil, activeRunId(of: agentId) != nil else { return false }
+        switch transcripts[agentId]?.items.last?.kind {
+        case .message(let m): return !m.isStreaming || m.text.allSatisfy(\.isWhitespace)
+        case .tool(let t): return t.phase != .running
+        case .notice, nil: return true
+        }
+    }
+
     /// 새 메시지를 보낼 수 있는가: 보내는 중인 프레임이 없고, 진행 중인 실행(상태 레코드)이 없고,
     /// 마지막 사용자 메시지가 아직 실행으로 이어지지 않은(RUN_STARTED 전) 상태가 아닐 때. 같은 대화에 실행이 겹쳐 시작되지 않게 막는다.
     /// shortcut: 커넥터가 run.start를 받은 뒤 RUN_STARTED 전에 재시작하면 그 메시지는 실행 id를 받지 못해 앱을 다시 켤 때까지 보내기가 막힌다. 세션 저장(MESSAGES_SNAPSHOT)과 함께 푼다.

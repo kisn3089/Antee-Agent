@@ -12,42 +12,27 @@ struct RootView: View {
     var body: some View {
         // "로그인됨"과 "세션 준비됨"을 나눈다: 포그라운드 복귀로 노드를 다시 만드는 동안에도 화면(입력·진행 중 페어링)을 유지한다.
         if tailnet.loggedIn {
-            Group {
-                // 로그아웃해도 페어링은 잊지 않는다: 같은 계정으로 다시 로그인하면 같은 노드라 QR 없이 이어진다(ADR-025).
-                if let host = connector.host {
-                    ConnectedView(host: host, session: tailnet.session, nodeID: tailnet.nodeID, onUnpair: client.unpair, onLogout: logout)
-                } else {
-                    PairingView(session: tailnet.session, onLogout: logout)
-                }
-            }
-            .overlay(alignment: .bottom) { reconnecting }
-            .alert("tailnet에서 로그아웃하지 못했습니다", isPresented: $logoutFailed) {
-                Button("확인", role: .cancel) {}
-            } message: {
-                Text("tailnet에 연결된 상태에서 다시 시도하세요.")
+            // 로그아웃해도 페어링은 잊지 않는다: 같은 계정으로 다시 로그인하면 같은 노드라 QR 없이 이어진다(ADR-025).
+            if let host = connector.host {
+                ConnectedView(host: host, session: tailnet.session, nodeID: tailnet.nodeID)
+            } else {
+                PairingView(session: tailnet.session, onLogout: logout)
+                    .overlay(alignment: .bottom) { reconnecting }
+                    .logoutFailedAlert(isPresented: $logoutFailed)
             }
         } else {
             TailnetLoginView(login: tailnet.login, failed: tailnet.failed, onRetry: { Task { await tailnet.restart() } })
         }
     }
 
-    /// 노드를 다시 만드는 중·실패 표시. 화면 아래에 작게 띄운다.
+    /// 페어링 화면 아래에 작게 띄운다. 연결 화면은 입력창을 가리지 않게 스스로 자리를 잡는다(ConnectedView).
     @ViewBuilder private var reconnecting: some View {
         if tailnet.session == nil {
-            HStack {
-                if tailnet.failed {
-                    Text("tailnet에 다시 연결하지 못했습니다.")
-                    Button("다시 시도") { Task { await tailnet.restart() } }
-                } else {
-                    ProgressView()
-                    Text("재연결 중...")
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(.regularMaterial, in: Capsule())
-            .padding()
-            .accessibilityElement(children: .combine)
+            ReconnectingView()
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.regularMaterial, in: Capsule())
+                .padding()
         }
     }
 
