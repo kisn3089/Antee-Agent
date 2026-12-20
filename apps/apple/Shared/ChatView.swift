@@ -20,7 +20,7 @@ struct ChatView: View {
                             .padding(.top, 40)
                     }
                     ForEach(items) { item in
-                        ChatItemRow(item: item)
+                        ChatItemRow(item: item, agentId: agentId)
                     }
                     // 승인 화면은 다음 단계(P2). 지금은 상태 레코드의 blocked만 알린다.
                     if let blocked = chat.status.blockedChild(of: agentId) {
@@ -72,7 +72,8 @@ struct ChatView: View {
                     Button(action: send) {
                         Image(systemName: "arrow.up.circle.fill").font(.title2)
                     }
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    // 보내는 중이거나 앞 메시지가 아직 실행으로 이어지기 전이면 막는다(같은 대화에 실행이 겹치지 않게, ChatStore.canSend).
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !chat.canSend(to: agentId))
                     .accessibilityLabel("보내기")
                 }
             }
@@ -83,6 +84,7 @@ struct ChatView: View {
     }
 
     private func send() {
+        guard chat.canSend(to: agentId) else { return }
         if chat.send(draft, to: agentId) { draft = "" }
     }
 }
@@ -90,6 +92,7 @@ struct ChatView: View {
 /// 대화 항목 하나. 사용자 메시지는 오른쪽 말풍선, 에이전트 답은 왼쪽 본문, 도구는 접힌 작업 로그 줄.
 struct ChatItemRow: View {
     let item: ChatItem
+    let agentId: String
 
     var body: some View {
         switch item.kind {
@@ -107,14 +110,18 @@ struct ChatItemRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("나: \(m.text)\(m.failure.map { ", 실패: \($0)" } ?? "")")
         case .message(let m):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 // 앞 빈 줄(Hermes 첫 델타가 "\n\n"로 시작)은 보이지 않게 다듬는다. 원문은 그대로 둔다.
                 Text(m.text.trimmingCharacters(in: .whitespacesAndNewlines))
                     .textSelection(.enabled)
-                if m.isStreaming { ProgressView().controlSize(.small) }
+                if m.isStreaming { ProgressView().controlSize(.small).accessibilityLabel("답하는 중") }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(agentId): \(m.text.trimmingCharacters(in: .whitespacesAndNewlines))\(m.isStreaming ? ", 답하는 중" : "")")
         case .tool(let t):
             ToolActivityRow(tool: t)
         case .notice(let text, let isError):

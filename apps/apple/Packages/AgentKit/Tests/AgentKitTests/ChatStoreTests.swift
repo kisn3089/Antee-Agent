@@ -118,6 +118,7 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         await eventually { fake.frames.count == 1 && store.pendingCount == 0 }
         let sent = try #require(fake.frames.first)
         #expect(sent.ch == Channel.antee)
+        #expect(sent.agentId == "hermes") // 커넥터 error가 봉투 agentId를 복사한다
         #expect(try sent.decodeBody(Antee.Message.self) == .runStart(Antee.RunStart(agentId: "hermes", threadId: nil, input: "안녕")))
         #expect(outbox.pendingCount == 0) // 2xx를 받은 파일은 지운다
         #expect(store.items(for: "hermes").map(\.id) == [sent.id]) // 사용자 메시지 = 봉투 id
@@ -155,7 +156,7 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         let fake = FakeConnector()
         fake.replyFrames(.networkError, .networkError, .networkError)
         let outbox = try tempOutbox()
-        let store = ChatStore(outbox: outbox)
+        let store = ChatStore(outbox: outbox, backoff: Backoff(base: .seconds(60))) // 자동 재시도가 끼지 않게
         let stream = Task { await store.run(transport: InMemoryTransport(connector: fake)) }
         defer { stream.cancel() }
         await eventually { store.connection == .connected }
@@ -189,5 +190,62 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         #expect(store.cancel(agentId: "hermes"))
         await eventually { fake.frames.count == 1 }
         #expect(try fake.frames.first?.decodeBody(Antee.Message.self) == .runCancel(Antee.RunCancel(runId: "r1")))
+    }
+
+    /// 스트림은 붙어 있는데 POST가 503이면 다음 재연결을 기다리지 않고 백오프로 다시 보낸다.
+    @Test func unavailableRetriesWithBackoff() async throws {
+        let fake = FakeConnector()
+        fake.replyFrames(.status(503), .status(503))
+        let outbox = try tempOutbox()
+        let store = ChatStore(outbox: outbox, backoff: Backoff(base: .milliseconds(10)))
+        let stream = Task { await store.run(transport: InMemoryTransport(connector: fake)) }
+        defer { stream.cancel() }
+        await eventually { store.connection == .connected }
+        store.send("하나", to: "hermes")
+        await eventually { outbox.pendingCount == 0 && store.pendingCount == 0 }
+        #expect(fake.frames.count == 3) // 503, 503, 204
+        #expect(Set(fake.frames.map(\.id)).count == 1)
+    }
+
+    /// 커넥터가 재시작하면 RUN_FINISHED 없이 상태 스냅숏만 온다. 실행 레코드가 사라지면 열린 메시지·도구를 닫는다.
+    @Test func snapshotWithoutRunRecordClosesOpenItems() throws {
+        let frames = try golden("run-basic")
+        let store = ChatStore(outbox: nil)
+        let firstText = frames.firstIndex { $0.body["type"] == .string("TEXT_MESSAGE_CONTENT") }!
+        for f in frames[...firstText] { store.apply(.frame(f)) }
+        #expect(store.items(for: "hermes").compactMap(message).first?.isStreaming == true)
+
+        store.apply(.frame(env(#"{"v":1,"id":"s","ch":"status","ts":"2026-12-17T09:00:00Z","body":{"op":"snapshot","records":[{"agentId":"hermes","id":null,"state":"idle"}]}}"#)))
+        let items = store.items(for: "hermes")
+        #expect(items.compactMap(message).allSatisfy { !$0.isStreaming })
+        #expect(items.compactMap(tool).allSatisfy { $0.phase == .cancelled })
+    }
+
+    /// 실행 레코드가 아직 working이면 닫지 않는다.
+    @Test func workingRunRecordKeepsItemsOpen() throws {
+        let frames = try golden("run-basic")
+        let store = ChatStore(outbox: nil)
+        let firstTool = frames.firstIndex { $0.body["type"] == .string("TOOL_CALL_START") }!
+        for f in frames[...(firstTool + 2)] { store.apply(.frame(f)) } // START, ACTIVITY_SNAPSHOT, 상태 upsert(working)
+        #expect(store.items(for: "hermes").compactMap(tool).first?.phase == .running)
+    }
+
+    /// 보내면 RUN_STARTED(실행 연결)까지, 실행 중에는 상태 레코드가 끝날 때까지 다음 메시지를 막는다.
+    @Test func canSendWaitsForRun() async throws {
+        let fake = FakeConnector()
+        let store = ChatStore(outbox: try tempOutbox())
+        let stream = Task { await store.run(transport: InMemoryTransport(connector: fake)) }
+        defer { stream.cancel() }
+        await eventually { store.connection == .connected }
+        #expect(store.canSend(to: "hermes"))
+        store.send("하나", to: "hermes")
+        await eventually { store.pendingCount == 0 }
+        #expect(!store.canSend(to: "hermes")) // 큐는 비었지만 아직 RUN_STARTED 전
+
+        store.apply(.frame(env(#"{"v":1,"id":"r.0","ch":"agui","ts":"2026-12-17T09:00:00Z","agentId":"hermes","threadId":"t1","runId":"r","body":{"type":"RUN_STARTED","threadId":"t1","runId":"r"}}"#)))
+        store.apply(.frame(try JSONDecoder().decode(Envelope.self, from: statusData("working", id: "run/r"))))
+        #expect(!store.canSend(to: "hermes")) // 실행 중
+        store.apply(.frame(try JSONDecoder().decode(Envelope.self, from: statusData("done", id: "run/r"))))
+        #expect(store.canSend(to: "hermes"))
     }
 }

@@ -5,17 +5,13 @@ import SwiftUI
 
 struct AgentStatusView: View {
     let agentId: String
-    /// false면 점만 그린다(목록 행 등 좁은 자리).
-    var showsText = true
     @Environment(ChatStore.self) private var chat
 
     var body: some View {
         let state = chat.status.avatar(for: agentId)
         HStack(spacing: 6) {
             Circle().fill(Self.color(state)).frame(width: 8, height: 8)
-            if showsText {
-                Text(text(state)).lineLimit(1)
-            }
+            Text(text(state)).lineLimit(1)
         }
         .font(.footnote)
         .foregroundStyle(.secondary)

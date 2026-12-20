@@ -68,10 +68,16 @@ public final class ChatStore {
     @ObservationIgnored private var seen: Set<String> = []
     @ObservationIgnored private var seenOrder: [String] = []
     static let seenLimit = 4096
+    /// 큐 비우기 재시도 Task(503·연결 실패면 백오프로 다시). 스트림(`run`)이 끝나면 함께 취소한다.
+    @ObservationIgnored private var flushTask: Task<Void, Never>?
+    /// 지금 도는 `run` 호출의 번호. 세션이 바뀌어 겹친 옛 `run`이 끝나면서 새 `run`의 재시도를 취소하지 않게 한다.
+    @ObservationIgnored private var runGeneration = 0
+    @ObservationIgnored private let backoff: Backoff
 
     /// outbox: nil이면(큐 폴더를 만들지 못함) 보내기는 실패로 보인다. 기본은 `Outbox.defaultContainer()`.
-    public init(outbox: Outbox? = try? Outbox(container: Outbox.defaultContainer()), status: StatusStore = StatusStore()) {
+    public init(outbox: Outbox? = try? Outbox(container: Outbox.defaultContainer()), status: StatusStore = StatusStore(), backoff: Backoff = Backoff()) {
         self.outbox = outbox
+        self.backoff = backoff
         self.status = status
         pendingCount = outbox?.pendingCount ?? 0
     }
@@ -86,15 +92,31 @@ public final class ChatStore {
             .id.map { String($0.dropFirst(prefix.count)) }
     }
 
+    /// 새 메시지를 보낼 수 있는가: 보내는 중인 프레임이 없고, 진행 중인 실행(상태 레코드)이 없고,
+    /// 마지막 사용자 메시지가 아직 실행으로 이어지지 않은(RUN_STARTED 전) 상태가 아닐 때. 같은 대화에 실행이 겹쳐 시작되지 않게 막는다.
+    /// shortcut: 커넥터가 run.start를 받은 뒤 RUN_STARTED 전에 재시작하면 그 메시지는 실행 id를 받지 못해 앱을 다시 켤 때까지 보내기가 막힌다. 세션 저장(MESSAGES_SNAPSHOT)과 함께 푼다.
+    public func canSend(to agentId: String) -> Bool {
+        guard pendingCount == 0, activeRunId(of: agentId) == nil else { return false }
+        if let last = transcripts[agentId]?.items.last(where: { if case .message(let m) = $0.kind { m.role == .user } else { false } }),
+           case .message(let m) = last.kind, m.failure == nil, last.runId == nil { return false }
+        return true
+    }
+
     // MARK: - 스트림
 
     /// 커넥터 스트림을 읽는다. 부른 Task가 취소되거나(화면 이탈·세션 교체) 기기가 해제(403)될 때까지 돌아오지 않는다.
     /// 세션이 바뀌면 새 전송으로 다시 부른다: 대화 기록·SSE 순번은 이 객체에 남아 끊긴 지점부터 이어 받는다.
     public func run(transport: any ConnectorTransport) async {
         self.transport = transport
-        for await event in Connection(transport: transport, cursor: cursor).events() {
+        runGeneration += 1
+        let generation = runGeneration
+        for await event in Connection(transport: transport, backoff: backoff, cursor: cursor).events() {
             apply(event)
-            if event == .state(.connected) { Task { await flush() } } // 재연결 = 큐 비우기(ADR-021). 스트림 읽기를 막지 않게 따로
+            if event == .state(.connected) { startFlush() } // 재연결 = 큐 비우기(ADR-021). 스트림 읽기를 막지 않게 따로
+        }
+        if generation == runGeneration { // 아직 새 run이 시작되지 않았을 때만(세션 교체 중 겹침)
+            flushTask?.cancel()
+            flushTask = nil
         }
     }
 
@@ -111,9 +133,13 @@ public final class ChatStore {
         case Channel.agui:
             guard firstTime(env.id), let agent = env.agentId, let event = try? env.decodeBody(AGUI.Event.self) else { return }
             applyAGUI(event, env: env, agent: agent)
+        case Channel.status:
+            closeStaleRuns() // StatusStore가 이미 받았다
         case Channel.antee:
             switch try? env.decodeBody(Antee.Message.self) {
-            case .welcome(let w)?: agents = w.agents
+            case .welcome(let w)?:
+                agents = w.agents
+                closeStaleRuns()
             case .error(let e)?:
                 guard firstTime(env.id) else { return }
                 if let rid = e.requestId, markFailed(rid, reason: e.message) { return }
@@ -121,7 +147,33 @@ public final class ChatStore {
                 if let agent = env.agentId { append(ChatItem(id: env.id, runId: env.runId, kind: .notice(e.message, isError: true)), to: agent) }
             default: break
             }
-        default: break // status는 StatusStore가 받았다
+        default: break
+        }
+    }
+
+    /// 상태 레코드로 보아 끝난 실행의 열린 메시지·도구를 닫는다. 커넥터 재시작이나 보관 범위 밖 재연결이면
+    /// RUN_FINISHED·RUN_ERROR가 오지 않고(실행이 다시 붙지 않음) 상태 스냅숏만 오기 때문이다. 판단은 레코드로만 한다(AGENTS.md).
+    private func closeStaleRuns() {
+        for (agent, t) in transcripts {
+            var open: Set<String> = []
+            for item in t.items {
+                guard let run = item.runId else { continue }
+                switch item.kind {
+                case .message(let m) where m.isStreaming: open.insert(run)
+                case .tool(let tool) where tool.phase == .running: open.insert(run)
+                default: break
+                }
+            }
+            guard !open.isEmpty else { continue }
+            let records = Dictionary(status.children(of: agent).compactMap { r in r.id.map { ($0, r.state) } }, uniquingKeysWith: { a, _ in a })
+            for run in open {
+                switch records["run/" + run] {
+                case "working", "blocked": continue
+                case "done": close(run: run, agent: agent, tools: .done)
+                case "error": close(run: run, agent: agent, tools: .failed)
+                default: close(run: run, agent: agent, tools: .cancelled) // idle(취소) 또는 레코드 없음(커넥터 재시작으로 사라짐)
+                }
+            }
         }
     }
 
@@ -156,6 +208,11 @@ public final class ChatStore {
             updateTool(s.toolCallId, agent: agent) { $0.summary = s.summary }
         case .runStarted(let e):
             threads[agent] = e.threadId
+            // 이 대화의 마지막 사용자 메시지가 아직 실행 전이면 이 실행으로 잇는다(run.start는 runId를 모르고, canSend가 한 번에 하나만 보내게 한다).
+            if let i = transcripts[agent]?.items.lastIndex(where: { if case .message(let m) = $0.kind { m.role == .user } else { false } }),
+               transcripts[agent]?.items[i].runId == nil {
+                transcripts[agent]?.items[i].runId = e.runId
+            }
         case .runFinished(let e):
             let cancelled = if case .cancelled? = e.outcome { true } else { false }
             close(run: e.runId, agent: agent, tools: cancelled ? .cancelled : .done)
@@ -178,7 +235,7 @@ public final class ChatStore {
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return false }
         let frame: Envelope
-        do { frame = try Envelope(ch: Channel.antee, body: Antee.RunStart(agentId: agentId, threadId: threads[agentId], input: input)) } catch { return false }
+        do { frame = try Envelope(ch: Channel.antee, body: Antee.RunStart(agentId: agentId, threadId: threads[agentId], input: input), agentId: agentId) } catch { return false }
         var message = ChatMessage(role: .user, text: input, isStreaming: false)
         let queued = enqueue(frame)
         if !queued { message.failure = "보낼 수 없습니다: 기기에 저장하지 못했습니다." }
@@ -197,14 +254,30 @@ public final class ChatStore {
     private func enqueue(_ frame: Envelope) -> Bool {
         guard let outbox, (try? outbox.enqueue(frame)) != nil else { return false }
         pendingCount = outbox.pendingCount
-        Task { await flush() }
+        startFlush()
         return true
     }
 
-    /// 큐를 보낸다. 커넥터가 거절한(4xx) 사용자 메시지는 실패로 표시한다. 겹쳐 불러도 된다(Outbox.flush).
-    /// shortcut: 스트림은 붙어 있는데 POST만 5xx로 실패하면 다음 재연결·보내기까지 큐에 남는다. 자주 보이면 백오프 재시도를 넣는다.
-    public func flush() async {
-        guard let outbox, let transport else { return }
+    /// 큐 비우기를 (다시) 시작한다. 503·연결 실패로 멈추면 백오프로 다시 시도하고, 스트림이 끝나면(`run` 종료) 취소된다.
+    /// 스트림이 없을 때(transport nil)는 아무것도 하지 않는다: 다음 `.connected`에서 비운다.
+    private func startFlush() {
+        guard transport != nil else { return }
+        flushTask?.cancel()
+        flushTask = Task { [backoff] in
+            var attempt = 0
+            while !Task.isCancelled, case .unavailable? = await flushOnce() {
+                do { try await Task.sleep(for: backoff.delay(attempt: attempt)) } catch { return } // 취소되면 sleep이 바로 던진다
+                attempt += 1
+            }
+        }
+    }
+
+    /// 큐를 한 번 보낸다. 커넥터가 거절한(4xx) 사용자 메시지는 실패로 표시한다. 겹쳐 불러도 된다(Outbox.flush).
+    public func flush() async { _ = await flushOnce() }
+
+    /// 멈춘 이유를 돌려준다(nil = 끝까지 보냄).
+    private func flushOnce() async -> ConnectorError? {
+        guard let outbox, let transport else { return nil }
         let result = await outbox.flush(via: transport)
         for r in result.rejected {
             guard let frame = r.frame else { continue }
@@ -213,6 +286,7 @@ public final class ChatStore {
             markFailed(frame.id, reason: reason)
         }
         pendingCount = outbox.pendingCount
+        return result.stopped
     }
 
     // MARK: - 대화 기록 다루기
@@ -220,7 +294,11 @@ public final class ChatStore {
     private func firstTime(_ id: String) -> Bool {
         guard seen.insert(id).inserted else { return false }
         seenOrder.append(id)
-        if seenOrder.count > Self.seenLimit { seen.remove(seenOrder.removeFirst()) }
+        if seenOrder.count > Self.seenLimit { // 상한에서 오래된 절반을 한 번에 버린다(이벤트마다 배열 앞을 지우지 않게)
+            let drop = seenOrder.count / 2
+            seen.subtract(seenOrder[..<drop])
+            seenOrder.removeFirst(drop)
+        }
         return true
     }
 

@@ -25,7 +25,7 @@ public struct Outbox: Sendable {
     /// 큐를 둘 컨테이너: App Group 컨테이너가 있으면 그것, 없으면 이 앱의 Application Support.
     /// shortcut: 서명·App Group entitlement 전(ADR-024)에는 App Group 컨테이너가 nil이라 앱 전용 폴더에 쌓이고
     /// 위젯·NSE·App Intents와 나눌 수 없다. 서명을 켜면 같은 코드로 App Group으로 옮겨 가며, 그때 앱 폴더에 남은 파일을 옮기는 처리를 넣는다.
-    public static func defaultContainer(appGroup: String = appGroup) throws -> URL {
+    public static func defaultContainer() throws -> URL {
         let fm = FileManager.default
         if let group = fm.containerURL(forSecurityApplicationGroupIdentifier: appGroup) { return group }
         // 번들 id 폴더: 샌드박스 밖 macOS에서는 Application Support가 모든 앱의 공용 폴더라 outbox/가 섞이지 않게 한다.
