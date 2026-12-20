@@ -1,4 +1,5 @@
-# XcodeGen 설정(ADR-024). Antee.xcodeproj는 이 파일에서 만들고 커밋하지 않는다: `cd apps/apple && xcodegen generate`
+# XcodeGen 설정(ADR-024). Antee.xcodeproj는 이 파일에서 만들고 커밋하지 않는다.
+# 처음 한 번: `sh scripts/build-tailscalekit.sh`(Vendor/TailscaleKit.xcframework, ADR-025) → `xcodegen generate`
 name: Antee
 options:
   bundleIdPrefix: com.antee
@@ -20,6 +21,10 @@ targets:
     sources: [iOS]
     dependencies:
       - package: AgentKit
+      # 내장 tailnet 노드(ADR-025). 소스에서 빌드한 서명 없는 동적 프레임워크라 앱에 넣으면서 앱 서명으로 서명한다.
+      - framework: Vendor/TailscaleKit.xcframework
+        embed: true
+        codeSign: true
     scheme: {}
     settings:
       base:

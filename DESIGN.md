@@ -1,7 +1,7 @@
 # Antee 설계 문서
 
 - 작성: 2026-12-11
-- 상태: 초안 v0.21 (P0 착수 전) — v0.2: 앱 이름 Antee 확정 / v0.3: 센서·데이터 소스 문서(SENSORS.md) 분리, 접근 로그 추가 / v0.4: 두 계정 구조, 센서 브리지(Swift, ADR-008), 공유 작업 폴더, 권한 단계, P3.5 추가 / v0.5: 프로토콜 문서(PROTOCOL.md) 분리, AG-UI 채택(ADR-009), 상태 레코드 = OSC 7501 의미 체계(ADR-010), 아바타 상태 재정의 / v0.6: 권한 문서(PERMISSIONS.md), JSON 매니페스트 기반 설정(ADR-011), 메일 Mail 앱 경유(ADR-012), 에이전트 네트워크 권한 / v0.7: 생성형 UI 문서(GENERATIVE-UI.md), A2UI v1.0 채택(ADR-013), Apple 카탈로그 / v0.8: computer use를 위해 에이전트 계정을 화면 세션(콘솔) 계정으로, 본인 계정은 백그라운드 세션으로(ADR-014) / v0.9: 에이전트 전용 Chrome 데이터 폴더, 계정 공유는 전용 보관함 + 커넥터 입력(ADR-015) / v0.10: ADR-015를 자격 증명 브로커로 재작성 — 보안 입력 카드 기본, 1Password 선택, origin 대조, OTP 불투명 참조, P3.7 추가 / v0.11: 기존 Hermes 사용자 설치(ADR-017) — Homebrew tap + `antee setup`, 단일 계정 모드, P1.5 추가 / v0.12: 아바타 착용(소품 슬롯, `antee_avatar` 도구, 이미지로 소품 만들기, ADR-018) / v0.13: 화면 테마(시스템 따름·화이트·블랙)와 다크 모드 규칙(§8.9) / v0.14: 브로커 구현 방향(Go, 공급자 분리, 숨김 계정 LaunchDaemon, CDP pipe), 인증 코드 본인 기기 알림(Face ID·Touch ID로 열람), 채우기+제출 한 동작·쿠키 재사용 우선·DevTools 금지 정책·확장 입력 경로, 에이전트 무GUI 분리안 기각(Skydive식 실시간 화면 대비) / v0.15: Hermes `browser_vault`에서 차용/배제(ADR-015), `antee setup`의 `browser_vault` 경고(ADR-017), 공식 Hermes Mobile 앱과의 관계(ADR-019) / v0.16: 아바타를 Rive + 소품 슬롯에서 상태별 루프 영상으로 변경, 착용은 보류(ADR-018 개정) / v0.17: 앱 오프라인 큐는 App Group의 프레임당 파일 하나, 워치는 아이폰 중계(ADR-021), 터미널 에이전트 OSC 7501 수집 보류(ADR-022) / v0.18: 킬 스위치 — 앱 밖 승인 감지 시 게이트웨이 정지, 앱의 정지·재개, 메타 뮤즈 안전 장치 비교(ADR-023) / v0.19: iOS 앱 뼈대 — XcodeGen 프로젝트, 서명 보류, 페어링 저장(ADR-024) / v0.20: 에이전트 셸 명령은 deny-default Seatbelt로 감싸고 계정 분리는 유지(ADR-025, 맥미니 탈출 실험) / v0.21: 도구 호출 가드 — Hermes `pre_tool_call` 플러그인 + root 점검기, `manual` + 허용 목록, 다른 에이전트 직접 실행 금지(ADR-026), ADR-025 셸 쓰기 범위 개정
+- 상태: 초안 v0.21 (P0 착수 전) — v0.2: 앱 이름 Antee 확정 / v0.3: 센서·데이터 소스 문서(SENSORS.md) 분리, 접근 로그 추가 / v0.4: 두 계정 구조, 센서 브리지(Swift, ADR-008), 공유 작업 폴더, 권한 단계, P3.5 추가 / v0.5: 프로토콜 문서(PROTOCOL.md) 분리, AG-UI 채택(ADR-009), 상태 레코드 = OSC 7501 의미 체계(ADR-010), 아바타 상태 재정의 / v0.6: 권한 문서(PERMISSIONS.md), JSON 매니페스트 기반 설정(ADR-011), 메일 Mail 앱 경유(ADR-012), 에이전트 네트워크 권한 / v0.7: 생성형 UI 문서(GENERATIVE-UI.md), A2UI v1.0 채택(ADR-013), Apple 카탈로그 / v0.8: computer use를 위해 에이전트 계정을 화면 세션(콘솔) 계정으로, 본인 계정은 백그라운드 세션으로(ADR-014) / v0.9: 에이전트 전용 Chrome 데이터 폴더, 계정 공유는 전용 보관함 + 커넥터 입력(ADR-015) / v0.10: ADR-015를 자격 증명 브로커로 재작성 — 보안 입력 카드 기본, 1Password 선택, origin 대조, OTP 불투명 참조, P3.7 추가 / v0.11: 기존 Hermes 사용자 설치(ADR-017) — Homebrew tap + `antee setup`, 단일 계정 모드, P1.5 추가 / v0.12: 아바타 착용(소품 슬롯, `antee_avatar` 도구, 이미지로 소품 만들기, ADR-018) / v0.13: 화면 테마(시스템 따름·화이트·블랙)와 다크 모드 규칙(§8.9) / v0.14: 브로커 구현 방향(Go, 공급자 분리, 숨김 계정 LaunchDaemon, CDP pipe), 인증 코드 본인 기기 알림(Face ID·Touch ID로 열람), 채우기+제출 한 동작·쿠키 재사용 우선·DevTools 금지 정책·확장 입력 경로, 에이전트 무GUI 분리안 기각(Skydive식 실시간 화면 대비) / v0.15: Hermes `browser_vault`에서 차용/배제(ADR-015), `antee setup`의 `browser_vault` 경고(ADR-017), 공식 Hermes Mobile 앱과의 관계(ADR-019) / v0.16: 아바타를 Rive + 소품 슬롯에서 상태별 루프 영상으로 변경, 착용은 보류(ADR-018 개정) / v0.17: 앱 오프라인 큐는 App Group의 프레임당 파일 하나, 워치는 아이폰 중계(ADR-021), 터미널 에이전트 OSC 7501 수집 보류(ADR-022) / v0.18: 킬 스위치 — 앱 밖 승인 감지 시 게이트웨이 정지, 앱의 정지·재개, 메타 뮤즈 안전 장치 비교(ADR-023) / v0.19: iOS 앱 뼈대 — XcodeGen 프로젝트, 서명 보류, 페어링 저장(ADR-024) / v0.20: 에이전트 셸 명령은 deny-default Seatbelt로 감싸고 계정 분리는 유지(ADR-026, 맥미니 탈출 실험) / v0.21: 도구 호출 가드 — Hermes `pre_tool_call` 플러그인 + root 점검기, `manual` + 허용 목록, 다른 에이전트 직접 실행 금지(ADR-027), ADR-026 셸 쓰기 범위 개정
 - 독자: 개발자 본인 + Claude Code. 기능을 추가하거나 구조를 바꿀 때 이 문서의 원칙(§2)과 결정 기록(§12)을 먼저 확인한다.
 
 ---
@@ -112,7 +112,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - **두 계정 구조:** 에이전트는 별도 macOS 계정에서 격리 실행하고, 사용자 데이터 접근은 본인 계정의 브리지를 통해서만 한다. 상세: §5.4, `docs/SENSORS.md` §3.
 - **세션 배치 (ADR-014):** 에이전트 계정이 맥미니의 화면(콘솔) 세션을 차지한다. 브라우저·Final Cut 등 GUI 앱 조작(computer use)은 이 세션에서 한다. 본인 계정은 빠른 사용자 전환으로 로그인만 해 둔 백그라운드 세션이며, 화면이 필요 없는 브리지만 돈다.
 
-- **연결 ①:** 앱이 포그라운드일 때. iOS 기기는 시스템 Tailscale 앱(VPN)으로 tailnet에 참가한 상태를 전제한다(MVP). 앱이 Tailscale을 내장하는 방식은 후순위.
+- **연결 ①:** 앱이 포그라운드일 때. iOS 앱은 **자기 안에 tailnet 노드를 내장**(libtailscale `TailscaleKit`)해 커넥터에 직접 연결한다. 시스템 Tailscale 앱(VPN)은 쓰지 않으며 켜져 있어도 무시한다. 로그인은 앱 안 브라우저로 한다(ADR-025).
 - **연결 ②:** 앱이 백그라운드·종료 상태일 때. 커넥터가 알림 내용을 기기 공개키로 암호화해 게이트웨이에 보내고, 게이트웨이는 APNs로 전달만 한다.
 - **멀티 서버:** 커넥터는 머신마다 하나씩 설치한다. 앱은 여러 커넥터를 등록해 각 커넥터의 에이전트들을 "에이전트 카드"로 나열한다.
 
@@ -181,7 +181,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 
 | 타깃 | 역할 |
 |---|---|
-| iOS/iPadOS 앱 | 메인 단말. 대화, 아바타, 파일, 승인, 설정 |
+| iOS/iPadOS 앱 | 메인 단말. 대화, 아바타, 파일, 승인, 설정. 내장 tailnet 노드(`iOS/Tailnet.swift`, ADR-025)는 이 타깃에만 있다 |
 | macOS 앱 | 같은 SwiftUI 코드 재사용 + 메뉴바 상주. 추후 커넥터 내장 옵션 (Rex의 macOS 앱이 서버를 내장하는 방식과 유사) |
 | watchOS 앱 | 알림, 승인/거절, 컴플리케이션(에이전트 상태), 음성 지시 |
 | Notification Service Extension | 암호화된 푸시 복호화 후 표시 |
@@ -190,7 +190,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 
 공용 패키지 `AgentKit`:
 - `Protocol/` — `proto/`에서 생성된 모델
-- `Client/` — 페어링(`PairingLink`, 페어링한 커넥터 기억 `PairedConnector`: host만 저장, 비밀 없음), 전송 계약 `ConnectorTransport`(구현 `URLSessionTransport`: SSE + POST), 재연결(`Connection`: `Last-Event-ID`, 지수 백오프, 403이면 중단)
+- `Client/` — 페어링(`PairingLink`, 페어링한 커넥터 기억 `PairedConnector`: host만 저장, 비밀 없음, 요청 세션은 호출마다 받음), 내장 tailnet 로그인 단계 해석(`TailnetLogin`: 노드 상태 JSON → 화면 단계, TailscaleKit에 의존하지 않음), 전송 계약 `ConnectorTransport`(구현 `URLSessionTransport`: SSE + POST), 재연결(`Connection`: `Last-Event-ID`, 지수 백오프, 403이면 중단)
 - `Queue/` — 오프라인 이벤트 큐. App Group 컨테이너의 `outbox/`에 프레임당 파일 하나, 2xx 후 삭제. 앱·위젯·NSE·App Intents가 공유하고 워치는 아이폰이 중계(ADR-021)
 - `Crypto/` — 기기 키 쌍 생성, 키체인(App Group 공유) 저장, 복호화
 - `State/` — 상태 레코드 저장소(`StatusStore`: upsert·clear·snapshot, 에이전트당 256개)와 아바타 표현 상태 합성(PROTOCOL.md §4.6)
@@ -253,8 +253,8 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 | 기기 분실 | 커넥터에서 기기 등록 해제 → 토큰·공개키 폐기 |
 | 에이전트의 임의 외부 연결 (SSH·DB·SMTP 등) | Antee macOS 앱의 Network Extension 콘텐츠 필터가 에이전트 계정 프로세스의 연결만 판정. 프로토콜별 차단/연결마다 승인, 접근 로그. 상세: `docs/PERMISSIONS.md` §5.2 |
 | computer use 중 되돌릴 수 없는 클릭 (결제·발송·삭제) | 에이전트 계정 브라우저·앱에 결제수단을 저장하지 않는다. 본인 계정 로그인은 ADR-015 경로로 공유한 사이트만. 최종 확정 클릭 전 승인 요청(`blocked(kind=permission)`). 클릭 단위 강제 방식은 §14 |
-| 에이전트 셸 명령의 파일 파괴·반출 (`rm -rf`, `curl \| sh` 등) | Hermes terminal 명령을 `(deny default)` Seatbelt 프로필로 감싼다. 쓰기는 공유 작업 폴더만, 네트워크는 허용 도메인 프록시만. GUI 우회는 계정 경계·네트워크 필터 몫. 상세: ADR-025 |
-| 에이전트가 가드레일을 끄거나 우회 (플러그인·설정 수정, 다른 에이전트·터미널 실행) | 도구 호출마다 Antee 가드 플러그인이 정책 대조(허용·승인·차단). 같은 계정이라 경계는 아니므로, root 점검기가 플러그인·설정·Hermes 코어 해시를 감시하다 어긋나면 게이트웨이를 멈춤. 상세: ADR-026 |
+| 에이전트 셸 명령의 파일 파괴·반출 (`rm -rf`, `curl \| sh` 등) | Hermes terminal 명령을 `(deny default)` Seatbelt 프로필로 감싼다. 쓰기는 공유 작업 폴더만, 네트워크는 허용 도메인 프록시만. GUI 우회는 계정 경계·네트워크 필터 몫. 상세: ADR-026 |
+| 에이전트가 가드레일을 끄거나 우회 (플러그인·설정 수정, 다른 에이전트·터미널 실행) | 도구 호출마다 Antee 가드 플러그인이 정책 대조(허용·승인·차단). 같은 계정이라 경계는 아니므로, root 점검기가 플러그인·설정·Hermes 코어 해시를 감시하다 어긋나면 게이트웨이를 멈춤. 상세: ADR-027 |
 | 공유한 계정의 비밀번호 유출 | 값은 에이전트와 다른 계정의 브로커만 다룬다. 값을 돌려주는 API 없음, 입력 직전 origin 대조, 매 사용 아이폰 승인, 인증 코드는 불투명 참조, 접근 로그에는 `account_ref`만. 상세: ADR-015 |
 | 사용자 데이터 과다 수집 (Muse 메시지 논란 유형) | 명시적으로 켠 경로로만 수집, 모든 접근을 접근 로그로 기록하고 앱에서 열람, 민감정보는 단말에서 가림. 상세: `docs/SENSORS.md` |
 
@@ -415,6 +415,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 ├── go.work                # connector·broker 모듈 묶음 (broker/ 생성 시 추가)
 ├── apps/apple/
 │   ├── project.yml        # XcodeGen 설정. Antee.xcodeproj는 여기서 생성하고 커밋하지 않음 (ADR-024)
+│   ├── scripts/build-tailscalekit.sh  # libtailscale 고정 커밋 → Vendor/TailscaleKit.xcframework (커밋하지 않음, ADR-025)
 │   ├── Shared/            # SwiftUI 화면 (플랫폼 공용, macOS 타깃이 생길 때 iOS/에서 옮김)
 │   ├── iOS/ macOS/ watchOS/
 │   ├── macOS/Bridge/      # 브리지 (로그인 항목/헬퍼)
@@ -436,7 +437,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 | P1.5 | 설치기: Homebrew tap, `antee setup`(Hermes 공급자 탐지·호환 게이트·동의 후 API 서버 켜기·키 복사), LaunchAgent, tsnet 로그인 QR, 앱 페어링 QR, 단일 계정 모드, `browser_vault` 경고, `antee uninstall` (ADR-017) | 1–2주 | API 서버가 꺼진 기존 Hermes 사용자 맥(본인 계정)에서 `brew install` + `antee setup`만으로 아이폰 앱 대화가 됨. `.env` 백업이 생기고, 키가 `ps`·launchd plist·로그·터미널 출력 어디에도 없음. Hermes는 `127.0.0.1` 유지. 호환 안 되는 Hermes는 이유와 함께 중단. 단일 계정 모드에서 브리지·브로커·computer use가 `needs_setup`으로 보임. `antee uninstall` 뒤 `.env` 해시가 설치 전과 같고, LaunchAgent가 없고, tailnet에서 노드가 사라짐 |
 | P2 | push-gateway, 기기 등록, 암호화 푸시, NSE, 승인 액션, 루틴 + App Intents 4종 | 2–3주 | 앱 종료 상태에서 승인 알림 수신 → 버튼으로 승인 → 에이전트가 진행. 단축어로 루틴 실행 성공 |
 | P2.5 | 생성형 UI: A2UI 검증·저장(커넥터), `antee_ui` MCP 도구, SwiftUI 렌더러(기본 카탈로그 + Map·Chart·FilePreview·OpenLink), `ask` 모드 ↔ `blocked(question)` | 2–3주 | Hermes가 `antee_ui.show(mode=ask)`로 선택지를 띄우고, iPhone에서 고른 값이 도구 결과로 에이전트에 돌아감. 카탈로그 밖 surface는 커넥터가 거절. 재연결 후 열린 surface 복원 |
-| P2.2 | 도구 호출 가드: `antee-guard` 플러그인(허용·승인·차단, 감싸기, 가림, 기록), Hermes 고정 설정, root 점검기 `com.antee.guardd`, `antee update-agent` (ADR-026) | 1–2주 | ADR-026 성공 기준 4개를 맥미니 실측 스크립트로 통과. 단일 계정 모드에서는 플러그인만 설치되고 앱에 "가드레일만"이 보임 |
+| P2.2 | 도구 호출 가드: `antee-guard` 플러그인(허용·승인·차단, 감싸기, 가림, 기록), Hermes 고정 설정, root 점검기 `com.antee.guardd`, `antee update-agent` (ADR-027) | 1–2주 | ADR-027 성공 기준 4개를 맥미니 실측 스크립트로 통과. 단일 계정 모드에서는 플러그인만 설치되고 앱에 "가드레일만"이 보임 |
 | P3 | macOS 앱 (공용 SwiftUI + 메뉴바) | 2주 | Mac에서 같은 세션이 동기화되어 보임 |
 | P3.5 | 브리지: 두 계정 구조, 공유 작업 폴더, 메시지 실시간 감시, 승인 후 복사, 접근 로그 (사진·단축어 실행은 이후) | 2–3주 | 단일 계정 모드에서 `antee setup --split`으로 전환하면 재페어링 없이 같은 기기로 이어지고, 본인 계정의 API 서버 설정이 원복됨. 새 iMessage/SMS가 수 초 안에 커넥터에 `sensor.event`로 도착. 승인 후 파일 복사 동작. 접근 기록 화면에 표시 |
 | P3.7 | 자격 증명 브로커 ① 보안 입력 카드(1회용·저장) + origin 대조 + `login`·`fill_otp` ② 1Password 선택 공급자 (§14-13·15 실측 후) | 2–3주 | ①: 아이폰 카드로 입력한 값으로 에이전트가 로그인하고, 도구 결과·로그·스크린샷 어디에도 값이 없음. 다른 origin 페이지에서는 입력 거부. 문자 OTP가 `challenge_ref`로만 전달됨 ②: `op://` 참조 항목이 Face ID 승인 후에만 조회됨 |
@@ -661,7 +662,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
   - **실행 위치:** 커넥터는 **Hermes가 도는 계정**의 LaunchAgent(`~/Library/LaunchAgents/com.antee.connector.plist`)로 등록한다. sudo가 필요 없다. 같은 계정이어야 `127.0.0.1:8642`와 `~/.hermes`를 그대로 쓸 수 있다.
   - **단일 계정 모드:** 기존 사용자는 대개 본인 계정에서 Hermes를 돌린다. 이 경우 커넥터는 `mode: single`로 동작하고 **대화·상태·승인(P0–P2 범위)과 공유 작업 폴더 파일 보기**만 켠다. 계정 분리에 기대는 기능 — 브리지의 사용자 데이터 소스, 승인 후 복사, 자격 증명 브로커(ADR-015), computer use(ADR-014), 에이전트 네트워크 필터(`PERMISSIONS.md` §5.2) — 는 끈다. 앱에는 권한 매니페스트의 소스 `status: needs_setup`과 설명 문구("두 계정 구조로 전환하면 켤 수 있습니다")로 보인다. 앱 화면을 따로 하드코딩하지 않는다.
   - **분리 전환:** `antee setup --split`이 두 계정 구조로 옮긴다. 에이전트 계정 생성·공유 작업 폴더 ACL(`SETUP-MACMINI.md` §1) → 그 계정에 Hermes 새로 설치·모델 재인증 → 커넥터 상태(`~/.antee`: tsnet 노드 상태·기기 목록·DB)를 sudo로 옮겨 **재페어링 없이** 이어짐 → 본인 계정의 API 서버 설정을 백업으로 되돌림. 본인 계정의 `~/.hermes`(세션·메모리·자격 증명)는 옮기지 않는다. 본인 데이터가 섞여 있을 수 있어서다. `config.yaml`의 일반 설정만 사용자가 고르면 가져온다.
-  - **가드 설치 (ADR-026):** 두 모드 모두 `antee-guard` 플러그인을 설치하고 Hermes 고정 설정을 동의 후 적용한다. `--split`은 추가로 sudo로 Seatbelt 프로필·root 점검기를 `/Library/Application Support/Antee/`에 설치한다. 단일 계정 모드는 sudo를 요구하지 않는다.
+  - **가드 설치 (ADR-027):** 두 모드 모두 `antee-guard` 플러그인을 설치하고 Hermes 고정 설정을 동의 후 적용한다. `--split`은 추가로 sudo로 Seatbelt 프로필·root 점검기를 `/Library/Application Support/Antee/`에 설치한다. 단일 계정 모드는 sudo를 요구하지 않는다.
   - **Hermes `browser_vault` 경고:** `antee setup`은 Hermes의 `browser_vault`(browser 툴셋)가 켜져 있으면 경고하고 끄기를 제안한다(바꾸지는 않는다, 동의 후에만). 단일 계정 모드에서는 보관함 키가 본인 계정에 있어 에이전트가 터미널로 읽을 수 있고, 분리 모드에서도 보관함이 에이전트 계정 안에 있어 브로커(ADR-015)의 계정 경계를 대신하지 못한다. 근거는 ADR-015 "Hermes `browser_vault`에서 차용/배제".
   - **tsnet 로그인:** 처음 실행하면 tsnet 인증 URL을 터미널에 링크와 QR로 띄운다(폰으로 찍어 로그인). 로그인한 tailnet 사용자를 `auth.allow_users`의 기본값으로 넣는다.
   - **앱 페어링:** `antee setup` 마지막 단계(또는 `antee pair`)가 QR을 띄운다. 내용은 커넥터의 tailnet 노드 이름(MagicDNS)과 1회용 페어링 토큰(10분 만료, 1회 사용)뿐이다. 앱은 tailnet 안에서 토큰을 커넥터에 보내고, 커넥터는 토큰 확인 **그리고** `WhoIs`가 허용 사용자일 때만 그 기기를 기기 목록에 넣는다. QR에 Hermes 키나 장기 비밀을 넣지 않는다.
@@ -806,7 +807,28 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
   - **SwiftPM 앱 패키지·Tuist:** SwiftPM만으로는 iOS 앱 번들·Info.plist·entitlement를 다루기 어렵고, Tuist는 Swift로 설정을 쓰는 대신 도구가 더 무겁다. XcodeGen이 YAML 한 파일로 충분하다.
 - 대가: 처음 클론한 사람은 `brew install xcodegen` 후 생성해야 연다. 시뮬레이터·실기기 실행 검증은 시뮬레이터 복구·서명 설정 뒤로 미뤘다.
 
-### ADR-025 에이전트 셸 명령은 deny-default Seatbelt로 감싼다 (계정 분리는 유지)
+### ADR-025 iOS 앱은 tailnet 노드를 내장한다 (시스템 Tailscale 앱 불필요)
+- 맥락: 연결 ①은 시스템 Tailscale 앱(VPN)을 전제했다(§14-4). 사용자가 Tailscale 앱 설치·VPN 켜기 없이 Antee 하나로 쓰기를 원했다(2026-12-18 사용자 결정).
+- 요구사항: 목적 — Antee만 설치한 아이폰이 커넥터에 연결된다. 대상 — 본인 iPhone·iPad의 iOS 앱 프로세스(위젯·NSE·워치는 tailnet에 참가하지 않는다: 위젯은 App Group을 읽고 NSE는 푸시를 받는다). 제약 — 인증 키(auth key)를 어디에도 두지 않는다(QR·커넥터 포함), 노드 개인 키는 비밀로 다룬다. 성공 기준 — Tailscale 앱이 없는 아이폰에서 앱 안 tailnet 로그인 → QR 페어링 → "연결됨", 앱을 다시 켜도 재로그인 없음, 커넥터 `auth.allow_users`에 없는 계정은 403. 범위 밖 — 대화(다음 PR), 위젯·NSE·워치의 tailnet 참가, macOS 앱, App Store 제출.
+- 추가 요구(2026-12-18 사용자): "로그아웃 후 동일한 계정으로 재로그인하면 이전 기록이 모두 살아야 하고, 다른 기기로 잡히면 안 된다." 커넥터는 기기를 StableNodeID로 기억하므로(`devices.json`), 로그아웃이 노드 신원(머신 키)을 지우면 안 된다.
+- 결정:
+  - **내장만:** 앱은 항상 자기 노드(github.com/tailscale/libtailscale `swift/TailscaleKit`)로 연결한다. 시스템 Tailscale VPN은 쓰지 않고 켜져 있어도 무시한다. 커넥터 요청은 모두 `URLSessionConfiguration.tailscaleSession(node)`(노드가 연 127.0.0.1 SOCKS5 프록시)로 만든 세션으로 보낸다. 앱이 자기 노드 신원을 가지므로 같은 기기의 브라우저·다른 앱과 tailnet 신원을 나누지 않는다.
+  - **로그인:** `authKey: nil`이면 tsnet이 시작하면서 대화형 로그인을 열고 로그인 주소를 노드 상태(`ipnstate.Status.AuthURL`)에 둔다. 앱은 `statusJSON()`을 1초마다 읽어 `BackendState`(NeedsLogin·NeedsMachineAuth·Running)를 화면 단계로 바꾼다(`AgentKit` `TailnetLogin`). IPN 버스 long-poll(`watchIPNBus`)은 조용한 tailnet에서 60초마다 끊겨(tailscale#21220) 재구독이 필요해 쓰지 않는다. 로그인 주소는 `https://login.tailscale.com`만 받아 **앱 안 Safari(`SFSafariViewController`)**로 연다. Tailscale 로그인은 앱으로 돌아오는 콜백 주소가 없어 `ASWebAuthenticationSession`은 끝낼 시점을 모르고, 시스템 Safari로 나가면 앱이 일시정지돼 로그인을 기다리는 노드가 끊긴다. Running이 되면 시트를 앱이 닫는다. 기기 승인이 켜진 tailnet이면 NeedsMachineAuth 안내를 보인다.
+  - **노드 수명은 앱 타깃 `iOS/Tailnet.swift` 한 곳:** TailscaleKit은 iOS 바이너리라 macOS `swift test`로 도는 AgentKit에 넣지 않는다. 테스트할 만한 순수 로직(상태 JSON → 단계)만 AgentKit에 둔다. `PairedConnector.pair`는 세션을 호출마다 받는다(노드를 다시 만들 때마다 세션이 바뀌므로 저장하지 않음).
+  - **포그라운드 복귀:** 일시정지된 앱의 127.0.0.1 리스너는 iOS가 회수하고 TailscaleKit `loopback()`은 그 주소를 캐시해 다시 열지 않는다. 그래서 백그라운드에서 돌아오면(scenePhase `.background` → `.active`) 노드를 닫고 새로 만든다. 상태 폴더가 남아 재로그인은 없다. 화면은 "로그인됨"(저장된 플래그, 노드가 NeedsLogin을 알리면 해제)으로 고르고 "세션 준비됨"과 나눈다. 다시 만드는 동안 기존 화면 위에 "재연결 중..."(스피너)만 띄워 입력·진행 중 페어링을 잃지 않는다. 로그인 전에는 다시 만들지 않는다: 로그인 중 암호 관리자·인증 앱에 다녀오면 로그인 주소가 바뀌고 Safari 시트가 닫혀 처음부터 다시 해야 하고, 로그인 전에는 세션(루프백 리스너)도 없기 때문이다(2026-12-18). 백그라운드 연결은 없다(연결 ②가 맡음).
+  - **연결 화면은 실제 연결을 확인한다(2026-12-18 사용자 요구):** 저장된 host만으로 "연결됨"을 보이지 않는다. 화면이 뜰 때와 세션이 바뀔 때(노드 재생성·포그라운드 복귀)마다 내장 노드 세션으로 `hello`를 한 번 보낸다(`deviceId`는 참고용으로 이 노드의 StableNodeID. 커넥터는 WhoIs로 식별하고 무시한다). welcome → "연결됨"(커넥터 버전·에이전트 수), 403 → "이 기기가 등록되지 않음"(안내 + "tailnet 로그아웃 (다른 계정으로 로그인)" + 확인 대화상자 뒤의 "페어링 해제하고 새 QR로 페어링", 저장한 host를 자동으로 지우지 않음), 연결 실패·시간 초과·5xx → "커넥터에 닿지 못함"(다시 시도), 421·404·400·422·welcome이 아닌 2xx → "커넥터 주소나 버전이 맞지 않음". hello만 15초 시간 제한(`URLSessionTransport.postTimeout`, 세션 설정은 그대로라 SSE·큐에 영향 없음). 다시 시도는 `.task(id:)` 키(세션 + 시도 횟수)를 바꿔 이전 확인을 취소한다. 연결 화면에 이 기기의 StableNodeID(상태 JSON `Self.ID`, `AgentKit` `TailnetLogin.nodeID`)를 "이 기기 ID"로 작게 보여, 커넥터 `devices.json`의 `nodeId`와 대조해 "로그아웃 → 같은 계정 재로그인 → 같은 기기"를 실기기에서 확인한다.
+  - **로그아웃 = LocalAPI `POST /localapi/v0/logout`, 상태 폴더와 페어링은 그대로:** tsnet 로그아웃은 노드 키를 만료시키고 로그인 프로필만 지우며, 머신 키(`_machinekey`)는 상태 폴더에 남는다. TailscaleKit의 `LocalAPIClient.logout()`은 internal이라 같은 요청(루프백 주소 + `Basic tsnet:<localAPIKey>` + `Sec-Tailscale: localapi`)을 앱이 직접 보낸다. 그다음 노드를 다시 만든다(tsnet은 시작할 때만 대화형 로그인을 연다). 같은 머신 키 + 같은 계정으로 다시 로그인하면 제어 서버가 같은 노드(StableNodeID)로 잡아 커넥터 `devices.json` 항목이 그대로 맞으므로, **페어링(커넥터 host)을 잊지 않고** QR 없이 바로 연결된다. 다른 계정으로 로그인하면 Tailscale 쪽에서 다른 노드가 되어 커넥터가 403을 준다(페어링 화면의 403 안내, 연결 화면의 "이 기기가 등록되지 않음" → 사용자가 누르면 페어링 화면). 앱이 먼저 페어링을 지우지 않는다. 계정을 바꿀 수 있게 페어링 화면에도 로그아웃을 둔다. 로그아웃 요청이 실패하면(연결 끊김) 로그인 상태를 그대로 두고 알린다. `down()`은 쓰지 않는다(tailscale#21005: 실제로는 up을 부름). "같은 머신 키 + 같은 계정 → 같은 StableNodeID"는 제어 서버 동작이라 실기기에서만 확인할 수 있다(실기기 점검 목록: 로그아웃 → 같은 계정 재로그인 → QR 없이 연결됨, 연결 화면의 "이 기기 ID"가 커넥터 `devices.json`의 `nodeId`와 같음).
+  - **노드 키 보관:** 상태 폴더 `Application Support/tailscale`. 파일 보호 `completeUntilFirstUserAuthentication`(안의 새 파일이 물려받음), iCloud·기기 백업 제외(복원된 다른 기기가 같은 노드 키를 쓰지 않게). TailscaleKit 로거를 넘기지 않아(nil) Go·Swift 로그를 앱 로그로 내보내지 않는다. tsnet이 진단 로그를 log.tailscale.com으로 올리는 logtail은 빌드 태그 `ts_omit_logtail`로 바이너리에서 뺀다(로거와 무관하게 켜지기 때문). 비영구 노드(`ephemeral`)는 재시작마다 재로그인이라 쓰지 않는다. 호스트 이름은 `antee-iphone`·`antee-ipad`(중복은 Tailscale이 번호를 붙임).
+  - **빌드:** libtailscale은 릴리스·태그·Package.swift가 없어 `apps/apple/scripts/build-tailscalekit.sh`가 고정 커밋(`6e39932d`, 2026-12-07)을 받아 Go 정적 라이브러리(태그 `ios,ts_omit_logtail`, Makefile이 `-tags ios`를 고정해 스크립트가 직접 `go build`) + xcodebuild로 `Vendor/TailscaleKit.xcframework`(기기 arm64 + 시뮬레이터 arm64·x86_64, 서명 없음)를 만든다. 업스트림 프로젝트의 최소 버전 18.1을 17.0으로 덮어쓴다(클라이언트 API는 17에서 동작, `Listener`만 18). 바이너리는 커밋하지 않는다. `project.yml`이 embed + 앱 서명으로 넣는다. CI Swift job은 스크립트 해시를 키로 xcframework를 캐시한다. 앱 크기 +약 22MB(압축 약 8MB).
+  - shortcut: 로그인 주소 호스트를 `login.tailscale.com`으로 고정했다. Headscale 같은 자체 제어 서버를 지원하게 되면 설정에서 받는다.
+  - shortcut: App Store 제출에는 프레임워크의 PrivacyInfo.xcprivacy가 필요하다(libtailscale PR #57 미병합). 제출(P7) 전에 넣는다.
+- 대안:
+  - **시스템 Tailscale 앱 의존(기존 MVP):** 코드는 없지만 사용자가 앱 두 개를 설치하고 VPN을 켜 둬야 한다. 기각.
+  - **인증 키를 QR·커넥터로 전달:** 로그인 단계를 없애지만 tailnet 가입 비밀이 QR·커넥터에 남는다. 기각.
+  - **Network Extension(Packet Tunnel)로 VPN 구현:** 시스템 전체 VPN이 되어 Tailscale 앱과 충돌하고 entitlement·심사 부담이 크다. 기각.
+- 대가: 앱이 Go 런타임을 포함해 커진다. 포그라운드 복귀마다 노드 재연결(수 초)이 든다. SOCKS5 경유 HTTPS(`*.ts.net`, Let's Encrypt)는 실기기에서 아직 확인하지 않았다(시뮬레이터 런타임 없음, 서명 없음).
+
+### ADR-026 에이전트 셸 명령은 deny-default Seatbelt로 감싼다 (계정 분리는 유지)
 - 요구사항 (2026-12-18 사용자 답):
   - 목적: 에이전트 계정 안에서 셸 명령이 일으킬 수 있는 피해(파일 파괴·데이터 반출)를 커널 수준에서 줄인다. 근거 틀은 OWASP Agentic Top 10 ASI05와 Meta Agents Rule of Two(§15).
   - 대상: 맥미니 `antee` 계정에서 Hermes terminal 도구가 실행하는 셸 명령.
@@ -849,11 +871,11 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
   - **`shortcuts` CLI를 허용하는 것은 의도적으로 열어 두는 탈출구다.** 단축어의 "셸 스크립트 실행" 동작은 샌드박스 밖에서 돌 것으로 본다(실측 전, §14-23 ②). Antee 폴더 제한은 프로필 밖에서 강제해야 한다.
   - GUI 우회(computer use로 터미널 앱을 열고 입력)는 막지 못한다. 이 경로는 계정 경계·네트워크 필터·승인의 몫이다. 셸 Seatbelt는 LLM의 실수를 막는 장치이고, 인젝션에 넘어간 에이전트 전체를 막는 경계가 아니다.
   - `antee` 계정에서 TCC 자동화(Apple Events) 확인창을 실수로 허용하면, 샌드박스 밖 GUI 경로가 넓어진다.
-- 개정 (2026-12-18, ADR-026): 셸 쓰기 허용을 `$HOME`(`/Users/antee`)과 공유 작업 폴더로 넓힌다. 대신 `~/.hermes` 전체 쓰기와 Hermes 자격 증명 저장소 읽기(`.env`·`auth.json`·`mcp-tokens/` 등, Hermes `agent/file_safety.py` 목록과 같은 범위)는 막는다. 프로필은 root 소유로 두고, 감싸기는 Antee 가드 플러그인의 `modify`가 한다(§14-23 ① 후보).
+- 개정 (2026-12-18, ADR-027): 셸 쓰기 허용을 `$HOME`(`/Users/antee`)과 공유 작업 폴더로 넓힌다. 대신 `~/.hermes` 전체 쓰기와 Hermes 자격 증명 저장소 읽기(`.env`·`auth.json`·`mcp-tokens/` 등, Hermes `agent/file_safety.py` 목록과 같은 범위)는 막는다. 프로필은 root 소유로 두고, 감싸기는 Antee 가드 플러그인의 `modify`가 한다(§14-23 ① 후보).
 
-### ADR-026 도구 호출 가드: Hermes 플러그인 훅 + 계정 밖 변조 감지
+### ADR-027 도구 호출 가드: Hermes 플러그인 훅 + 계정 밖 변조 감지
 - 요구사항 (2026-12-18 사용자 답):
-  - 목적: 에이전트가 도구를 부르기 직전에 Antee 정책을 코드로 적용한다. 허용 목록 자동 허용, 승인 요청 띄우기, 브로커·키 파일 직접 접근 차단, 다른 에이전트 CLI·터미널 앱 실행 차단, 도구 결과의 민감정보 가림, 호출 기록. **보안 경계가 아니라 보조 장치(가드레일)다.** 경계는 계정 분리(ADR-014)·브로커(ADR-015)·Seatbelt(ADR-025)·OS 실행 통제가 맡는다.
+  - 목적: 에이전트가 도구를 부르기 직전에 Antee 정책을 코드로 적용한다. 허용 목록 자동 허용, 승인 요청 띄우기, 브로커·키 파일 직접 접근 차단, 다른 에이전트 CLI·터미널 앱 실행 차단, 도구 결과의 민감정보 가림, 호출 기록. **보안 경계가 아니라 보조 장치(가드레일)다.** 경계는 계정 분리(ADR-014)·브로커(ADR-015)·Seatbelt(ADR-026)·OS 실행 통제가 맡는다.
   - 대상: Hermes. 두 계정 구조의 `antee` 계정과 단일 계정 모드(ADR-017) 모두에 설치한다. 단일 계정 모드에서는 소유권 보호·Seatbelt·변조 감지가 없으므로 실수 방지 장치로만 동작한다.
   - 제약: 정책 원본은 커넥터(권한 매니페스트, ADR-011)에 두고 플러그인은 받아서 적용만 한다. 플러그인 안의 오류는 막는 쪽(fail-closed). 훅 판단은 네트워크 없이 캐시한 정책만 보고 p99 20ms 이내. 사람 승인 대기는 훅이 아니라 Hermes 승인 흐름이 맡는다.
   - 성공 기준 (맥미니 실측): ① 셸·파일 도구로 `.env`를 읽으려 하면 막힌다 ② 플러그인 파일을 고치거나 플러그인을 끄려 하면 막힌다 ③ 그래도 꺼지면 계정 밖 점검기가 감지해 게이트웨이를 멈추고 앱에 보인다 ④ 매니페스트에서 `ask`인 도구는 아이폰 승인 후에만 실행된다.
@@ -873,7 +895,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
     | 층 | 계정 | 막는 것 | 성격 |
     |---|---|---|---|
     | 계정 분리·브로커 (ADR-014·015) | 다른 계정 | 본인 데이터, 자격 증명 값 | 경계 |
-    | Seatbelt (ADR-025) | `antee`, 셸 명령만 | 셸의 파일·네트워크·실행 | 경계(셸 한정) |
+    | Seatbelt (ADR-026) | `antee`, 셸 명령만 | 셸의 파일·네트워크·실행 | 경계(셸 한정) |
     | OS 실행 통제 (§14-24) | 시스템 | GUI로 띄우는 앱·바이너리 | 경계(GUI) |
     | 가드 플러그인 (이 ADR) | `antee` 안 | 도구 단위 정책, 승인 요청, 가림, 기록 | 가드레일 |
     | Hermes 내장 보호 | `antee` 안 | 파일 도구·명령 탐지 | 가드레일 |
@@ -953,7 +975,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 1. ~~앱 이름~~ → Antee로 확정 (ADR-007). 남은 일: 도메인(`{{domain}}` 치환), 동명 앱·상표 확인, Siri 인식 실측.
 2. **푸시 게이트웨이 남용 방지:** 커넥터 인증을 어떻게 할지 (설치별 토큰 발급? App Attest?).
 3. ~~Hermes 승인 흐름 연동~~ → 대부분 확정 (2026-12-15 캡처, `PROTOCOL.md` §3.3 확정 사항). `approval`은 `blocked(kind=permission)`, `clarify`는 `blocked(kind=question)`으로 매핑한다. API 세션에 clarify 도구를 켜고(`platform_toolsets.api_server`) 대기 시간은 300초(`agent.clarify_timeout`, 승인과 같은 값)로 정했다(2026-12-16). 2026-12-16 캡처로 `clarify.request`/`clarify.settled`와 `answer`(문자열) 확정. 다중 질문(질문마다 prompt가 차례로)·다중 선택(JSON 배열 문자열)도 확정. 건너뛰기는 `answer: ""`(2026-12-16 캡처).
-4. **iOS Tailscale 내장(libtailscale) 여부:** MVP는 시스템 Tailscale 앱 의존. 내장 시 사용자 경험과 기술 난이도를 비교 필요.
+4. ~~iOS Tailscale 내장(libtailscale) 여부~~ → 내장만 쓰기로 확정 (ADR-025, 2026-12-18). 남은 일: 실기기에서 SOCKS5 경유 HTTPS 확인, App Store용 PrivacyInfo.xcprivacy.
 5. **Claude Code 어댑터:** Agent SDK 직접 호출과 tmux/Rex 세션 연동 중 선택.
 6. ~~맥미니 커넥터 실행 형태~~ → 두 계정 구조로 방향 결정 (커넥터·에이전트는 별도 계정, 브리지는 본인 계정). 남은 일: 로컬 소켓 권한 구성, FileVault 사용 시 재부팅 후 두 계정 로그인 운영 방식.
 7. **아바타 에셋:** 기본 상태 영상 5개를 무엇으로 만들지(생성 서비스, 직접 제작, 외주). 착용과 같은 도구를 쓸 가능성이 커서 18번과 함께 정한다.
@@ -961,7 +983,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 9. **수익 모델:** 무료 + 프로(멀티 커넥터, 커스텀 아바타 등)? Muse는 무료와 월 $20·$100 두 가지 구독 구조.
 10. **생성형 UI 남은 질문:** AG-UI 안에서 A2UI를 싣는 공식 방식, Hermes MCP 장시간 도구 호출, Siri 대화형 스니펫 범위. `docs/GENERATIVE-UI.md` §11.
 11. **computer use 세션 (ADR-014) 실측:** ① 빠른 사용자 전환 뒤 본인 계정 백그라운드 세션에서 메시지 DB 감시·EventKit·`shortcuts run`이 계속 되는지 ② 모니터 없는 맥미니의 해상도(더미 HDMI·가상 디스플레이 필요 여부) ③ App Store로 산 Final Cut이 `antee`에서 실행되는지 ④ 화면 기록 권한 주기적 재확인 프롬프트가 무인 운용을 멈추는지 ⑤ 화면을 아이폰에 보여주는 방식(커넥터가 스크린샷·프레임을 tailnet으로 전송, `ch: antee` 확장 여부).
-12. **computer use 승인 강제:** "결제" 클릭과 일반 클릭은 같은 클릭이라 커넥터가 구분할 수 없다. 에이전트 쪽 도구 정책(확정 버튼 전 승인 요청), 결제수단 미저장, 네트워크 필터(PERMISSIONS.md §5.2) 중 무엇으로 어디까지 강제할지. → 앱 실행·입력은 ADR-026 가드 훅이 일부 막는다. 확정 버튼 클릭 단위 강제는 아직 열려 있다.
+12. **computer use 승인 강제:** "결제" 클릭과 일반 클릭은 같은 클릭이라 커넥터가 구분할 수 없다. 에이전트 쪽 도구 정책(확정 버튼 전 승인 요청), 결제수단 미저장, 네트워크 필터(PERMISSIONS.md §5.2) 중 무엇으로 어디까지 강제할지. → 앱 실행·입력은 ADR-027 가드 훅이 일부 막는다. 확정 버튼 클릭 단위 강제는 아직 열려 있다.
 13. **에이전트 Chrome 로그인 실측 (ADR-015):** ① 에이전트 Chrome 프로필에서 구글 로그인이 되는지. 화면 기반 조작(디버깅 포트 없음)과 CDP 연결 두 경우를 각각 확인 ② 사람이 디버깅 포트 없이 한 번 로그인한 쿠키를 CDP 실행에서 재사용할 수 있는지 ③ 브로커 입력 방식: CDP pipe(채우기+제출 한 동작) 또는 확장 + Native Messaging. 구글 로그인 차단 여부를 두 방식에서 각각 확인 ④ `DeveloperToolsAvailability=2`를 사용자별 관리 설정으로 걸었을 때 `antee`가 풀 수 없는지, Cmd+Opt+I·`chrome://inspect`가 막히는지.
 14. **비밀번호 자동 변경:** 에이전트가 사용한 뒤 비밀번호를 바꿀지와 그 절차(새 값을 보관함에 먼저 저장 → 변경 제출 → 새 값으로 로그인 확인). 다른 기기 세션 로그아웃 영향과 승인 여부. 서비스 계정 토큰은 읽기 전용이므로 쓰기 권한 범위도 정해야 한다.
 15. **브로커 계정 위치 (ADR-015):** 방향은 **Go 브로커 + 숨김 별도 계정 + LaunchDaemon**(ADR-015 구현 방향). 확정 조건 실측: ① 숨김 계정 LaunchDaemon에서 0600 파일 저장·Unix 소켓 서버 동작 ② `antee` 화면 세션의 실행기가 Chrome을 `--remote-debugging-pipe`로 띄우고 디스크립터를 SCM_RIGHTS로 브로커에 넘길 수 있는지 ③ 에이전트가 실행기를 바꿔치기하거나 디버깅 포트를 연 Chrome을 따로 띄우는 것을 막는 방법(실행기 루트 소유 설치, 브로커의 Chrome 프로세스 확인). 실패하면 후보: 브리지 포함, 같은 계정 + 서명된 Swift 헬퍼(ADR-015 대안). 결정 전까지 브로커 코드를 쓰지 않는다.
@@ -978,9 +1000,9 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 20. **인증 코드 알림 실측 (§8.4):** ① Secure Enclave 생체 인증 키로 브리지가 암호화한 코드를 알림 탭 후 Face ID로 여는 흐름 ② Mac 앱의 Touch ID 열람(Touch ID 없는 Mac은 로그인 암호) ③ 메일 인증 코드 감지: Mail 앱 경유(ADR-012)로 새 메일을 실시간 감지할 수 있는지 ④ 워치 표시 범위(코드 미표시, 도착 알림만)
 21. **실시간 화면 computer use (Skydive식):** 에이전트가 화면을 실시간 영상으로 보며 조작하는 방식(OpenAI Skydive, 2026-12-14)을 Antee가 막지 않아야 한다. 요구: 화면 캡처·입력은 에이전트 계정 화면 세션 안에서(ADR-014), 같은 영상을 아이폰에서 Muse처럼 실시간으로 보고(§14-11 ⑤) 끼어들기(일시정지·중단)할 수 있게. 실시간 영상에서도 비밀번호·코드 칸 가림(ADR-015)이 유지되는지.
 22. **호환 `mobile_*` 도구 (ADR-019):** 확장성을 남기기로 결정(2026-12-17). 커넥터의 도구 노출 계층을 프로바이더 계약으로 두어 공식 Hermes Mobile 커넥터와 같은 이름·의미의 `mobile_*` 도구를 MCP로 낼 수 있게 한다. 남은 것은 구현 시점과 공식 도구 변경을 따라가는 방법이다. 승인 의미는 Antee 규칙(작업별 승인)을 유지한다.
-23. **에이전트 셸 Seatbelt 구현 (ADR-025):** ① Hermes terminal 명령을 감싸는 방법. 내장 기능이 없으므로 후보는 업스트림 기능 요청, `local` 백엔드 앞단 셸 래퍼, **ADR-026 가드 훅의 `modify`(1순위)**다. Hermes 업데이트에 깨지지 않아야 한다. ② `(deny default)`에서 `shortcuts run`이 돌려면 어떤 mach 서비스를 열어야 하는지, 그것이 `open`·Apple Events 경로도 함께 여는지, 단축어의 "셸 스크립트 실행" 동작이 샌드박스 밖에서 도는지. ③ 허용 도메인 프록시를 어디에 둘지(커넥터 내장 여부)와 네트워크 필터(`PERMISSIONS.md` §5.2)의 역할 분담. ④ 성공 기준 실측 스크립트(우회 경로 차단 + 공유 폴더 쓰기·`shortcuts`·`git` 정상).
-24. **GUI 실행 통제 (ADR-026):** `antee` 계정에서 허용 목록 밖 앱·바이너리 실행을 OS 수준에서 막는 수단. 후보: Endpoint Security `AUTH_EXEC`(시스템 확장, Apple entitlement 신청 필요), Santa(오픈소스, 외부 의존성). 허용 목록에 넣을 앱(Chrome 전용 프로필, Final Cut 등)과 `shortcuts` 실행 경로의 관계도 정한다.
-25. **가드 플러그인 실측 (ADR-026):** ① terminal 감싸기를 `pre_tool_call` `modify`로 할 때 Hermes 내장 탐지·`approvals.deny`가 감싼 뒤 문자열을 보는지, 대안 위치(`tool_execution` middleware) ② 플러그인 파일이 바뀌면 재시작 없이 다시 불러오는지(점검기 주기 결정) ③ 맥미니 `config.yaml`의 승인 대기 값(180초로 보임)과 `approvals.timeout` 기본 300초의 관계 ④ 점검기의 `launchctl bootout`이 `antee` gui 도메인의 `ai.hermes.gateway`를 확실히 멈추는지, 다시 켜지지 않게 하는 방법 ⑤ 성공 기준 4개 실측 스크립트.
+23. **에이전트 셸 Seatbelt 구현 (ADR-026):** ① Hermes terminal 명령을 감싸는 방법. 내장 기능이 없으므로 후보는 업스트림 기능 요청, `local` 백엔드 앞단 셸 래퍼, **ADR-027 가드 훅의 `modify`(1순위)**다. Hermes 업데이트에 깨지지 않아야 한다. ② `(deny default)`에서 `shortcuts run`이 돌려면 어떤 mach 서비스를 열어야 하는지, 그것이 `open`·Apple Events 경로도 함께 여는지, 단축어의 "셸 스크립트 실행" 동작이 샌드박스 밖에서 도는지. ③ 허용 도메인 프록시를 어디에 둘지(커넥터 내장 여부)와 네트워크 필터(`PERMISSIONS.md` §5.2)의 역할 분담. ④ 성공 기준 실측 스크립트(우회 경로 차단 + 공유 폴더 쓰기·`shortcuts`·`git` 정상).
+24. **GUI 실행 통제 (ADR-027):** `antee` 계정에서 허용 목록 밖 앱·바이너리 실행을 OS 수준에서 막는 수단. 후보: Endpoint Security `AUTH_EXEC`(시스템 확장, Apple entitlement 신청 필요), Santa(오픈소스, 외부 의존성). 허용 목록에 넣을 앱(Chrome 전용 프로필, Final Cut 등)과 `shortcuts` 실행 경로의 관계도 정한다.
+25. **가드 플러그인 실측 (ADR-027):** ① terminal 감싸기를 `pre_tool_call` `modify`로 할 때 Hermes 내장 탐지·`approvals.deny`가 감싼 뒤 문자열을 보는지, 대안 위치(`tool_execution` middleware) ② 플러그인 파일이 바뀌면 재시작 없이 다시 불러오는지(점검기 주기 결정) ③ 맥미니 `config.yaml`의 승인 대기 값(180초로 보임)과 `approvals.timeout` 기본 300초의 관계 ④ 점검기의 `launchctl bootout`이 `antee` gui 도메인의 `ai.hermes.gateway`를 확실히 멈추는지, 다시 켜지지 않게 하는 방법 ⑤ 성공 기준 4개 실측 스크립트.
 
 ## 15. 참고 자료
 
