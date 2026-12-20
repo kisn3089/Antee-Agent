@@ -19,7 +19,7 @@ struct AnteeMacApp: App {
                 ClientRoot(client: client) // iOS 앱과 같은 클라이언트(Shared/)
                     .tabItem { Label("연결", systemImage: "link") }
             }
-            .frame(minWidth: 520, minHeight: 560)
+            .frame(minWidth: 640, minHeight: 560)
         }
     }
 }

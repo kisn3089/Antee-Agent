@@ -1,5 +1,5 @@
-// 페어링 뒤 화면. 저장된 host만 믿지 않고 hello → welcome으로 실제 연결을 확인해 보인다.
-// 연결되면 에이전트 목록(Shared/AgentListSection)을 보이고, 누르면 대화 화면으로 간다.
+// 페어링 뒤 화면의 틀(DESIGN.md §8.1): 사이드바 + 대화. 아이폰은 서랍(SidebarDrawer), iPad·Mac은 NavigationSplitView.
+// 저장된 host만 믿지 않고 hello → welcome으로 실제 연결을 확인한다. 결과와 복구 동작은 대화 화면 알림과 설정 시트에 보인다.
 import AgentKit
 import SwiftUI
 
@@ -7,18 +7,21 @@ struct ConnectedView: View {
     let host: String
     /// 내장 노드 세션(Tailnet.session). 노드를 다시 만들 때마다 바뀌고, 바뀔 때마다 다시 확인한다. nil이면 다시 연결 중.
     let session: URLSession?
-    /// 이 기기의 StableNodeID. 커넥터 `devices.json`의 `nodeId`와 대조용으로 보인다.
     let nodeID: String?
-    let onUnpair: () -> Void
-    let onLogout: () -> Void
     @Environment(PairedConnector.self) private var connector
-    @State private var confirming = false
-    @State private var confirmingLogout = false
+    /// 대화 기록·스트림은 앱 수명의 AnteeClient가 갖는다(창을 닫거나 탭을 바꿔도 이어진다).
+    @Environment(AnteeClient.self) private var client
     @State private var check = ConnectionCheck.checking
     /// "다시 시도"가 올린다. 세션과 함께 .task(id:)의 키라, 바뀌면 이전 확인을 취소하고 새로 한 번만 보낸다.
     @State private var attempt = 0
-    /// 대화 기록·스트림은 앱 수명의 AnteeClient가 갖는다(창을 닫거나 탭을 바꿔도 이어진다).
-    @Environment(AnteeClient.self) private var client
+    @State private var selectedAgent: String?
+    /// 에이전트별로 쓰던 글. 에이전트를 바꾸거나 화면 폭이 바뀌어 ChatView가 다시 만들어져도 남게 여기에 둔다.
+    @State private var drafts: [String: String] = [:]
+    @State private var showingSettings = false
+    #if os(iOS)
+    @State private var sidebarOpen = false
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
 
     /// .task(id:)의 키. URLSession은 NSObject라 ==가 같은 객체인지 비교한다(세션 정체성).
     private struct CheckKey: Equatable {
@@ -26,103 +29,166 @@ struct ConnectedView: View {
         let attempt: Int
     }
 
+    /// 고른 에이전트가 목록에서 사라졌거나 아직 고르지 않았으면 첫 에이전트.
+    private var agentId: String? {
+        let agents = client.chat.agents
+        return (agents.first { $0.id == selectedAgent } ?? agents.first)?.id
+    }
+
     var body: some View {
-        NavigationStack {
-            List {
-                Section("커넥터") {
-                    LabeledContent("주소", value: host)
-                        .textSelection(.enabled)
-                    switch check {
-                    case .checking:
-                        ProgressView("연결 확인 중...")
-                    case .connected(let version, let agents):
-                        LabeledContent("상태", value: "연결됨")
-                        LabeledContent("커넥터 버전", value: version)
-                        LabeledContent("에이전트", value: "\(agents)개")
-                    case .unregistered:
-                        Text("이 기기가 등록되지 않음").foregroundStyle(.red)
-                        Text("커넥터가 이 기기를 알지 못합니다. 다른 tailnet 계정으로 로그인했거나 커넥터에서 기기가 지워졌을 수 있습니다. 같은 계정으로 다시 로그인하거나 새 QR로 다시 페어링하세요.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                        Button("tailnet 로그아웃 (다른 계정으로 로그인)", action: onLogout)
-                        // 403만으로 자동 삭제하지 않는다. 사용자가 확인 대화상자에서 고를 때만 잊는다.
-                        Button("페어링 해제하고 새 QR로 페어링", role: .destructive) { confirming = true }
-                    case .unreachable:
-                        Text("커넥터에 닿지 못함").foregroundStyle(.red)
-                        Text("맥과 커넥터가 켜져 있고 같은 tailnet에 있는지 확인하세요.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                        Button("다시 시도") { attempt += 1 }
-                    case .incompatible:
-                        Text("커넥터 주소나 버전이 맞지 않습니다. 다시 페어링하거나 앱·커넥터를 업데이트하세요.")
-                            .foregroundStyle(.red)
-                        Button("다시 시도") { attempt += 1 }
-                    }
-                    if let nodeID {
-                        LabeledContent("이 기기 ID", value: nodeID)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                }
-                if case .connected = check { AgentListSection() }
-                Section {
-                    Button("페어링 해제", role: .destructive) { confirming = true }
-                } footer: {
-                    Text("이 기기에서만 잊습니다. 커넥터의 기기 목록에서는 지워지지 않습니다.")
-                }
-                Section {
-                    Button("tailnet 로그아웃", role: .destructive) { confirmingLogout = true }
-                } footer: {
-                    Text("다시 로그인하기 전까지 커넥터에 연결하지 않습니다. 같은 계정으로 다시 로그인하면 이 기기와 페어링이 그대로 이어집니다.")
-                }
-            }
-            .navigationTitle("Antee")
-            .confirmationDialog("이 커넥터와의 페어링을 해제할까요?", isPresented: $confirming, titleVisibility: .visible) {
-                Button("페어링 해제", role: .destructive, action: onUnpair)
-            }
-            .confirmationDialog("tailnet에서 로그아웃할까요?", isPresented: $confirmingLogout, titleVisibility: .visible) {
-                Button("로그아웃", role: .destructive, action: onLogout)
+        frame
+            .sheet(isPresented: $showingSettings) {
+                SettingsView(host: host, nodeID: nodeID, check: check, onRetry: retry)
             }
             // .task(id:): 화면이 뜰 때와 id(세션·시도 횟수)가 바뀔 때마다 실행하고, 바뀌거나 화면이 사라지면 이전 작업을 취소한다
             // (useEffect + 의존성 배열과 비슷). 포그라운드 복귀·노드 재생성은 세션을 새로 만들므로 여기서 함께 다시 확인된다.
             .task(id: CheckKey(session: session, attempt: attempt)) { await verify() }
             // 커넥터 스트림. 세션이 바뀌면 이전 스트림을 끊고 새 세션으로 이어 받는다(AnteeClient.openStream).
             .onChange(of: session, initial: true) { client.openStream(host: host, session: session) }
-            // 스트림이 끊겼다 다시 붙으면(잠자기 후 깨어남 등) hello도 다시 확인한다.
+            // 스트림이 끊겼다 다시 붙거나(잠자기 후 깨어남 등) 쓰는 중에 기기가 해제되면(403) hello도 다시 확인한다.
             .onChange(of: client.chat.connection) { old, new in
-                if case .waiting = old, new == .connected { attempt += 1 }
+                if case .waiting = old, new == .connected { retry() }
+                if new == .unpaired { retry() }
             }
-        }
-        .environment(client.chat) // 대화 화면(NavigationLink 목적지)까지 전달된다
+            .environment(client.chat) // 사이드바·대화 화면까지 전달된다
     }
+
+    @ViewBuilder private var frame: some View {
+        #if os(iOS)
+        if horizontalSizeClass == .compact {
+            SidebarDrawer(isOpen: $sidebarOpen) {
+                sidebar { sidebarOpen = false }
+            } content: {
+                detail { sidebarOpen = true }
+            }
+        } else {
+            split
+        }
+        #else
+        split
+        #endif
+    }
+
+    private var split: some View {
+        NavigationSplitView {
+            sidebar {}
+                .navigationSplitViewColumnWidth(min: 200, ideal: 260, max: 340)
+        } detail: {
+            detail(onMenu: nil) // 여닫는 버튼은 시스템 도구 막대에 있다
+                .navigationTitle("기본 채팅")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+        }
+    }
+
+    private func sidebar(onOpenChat: @escaping () -> Void) -> some View {
+        SidebarView(agentId: agentId, onSelectAgent: { selectedAgent = $0 }, onOpenChat: onOpenChat, onSettings: { showingSettings = true })
+    }
+
+    @ViewBuilder private func detail(onMenu: (() -> Void)?) -> some View {
+        if let agentId {
+            ChatView(agentId: agentId, draft: .init(get: { drafts[agentId] ?? "" }, set: { drafts[agentId] = $0 }), onMenu: onMenu) { notice }
+                .id(agentId) // 에이전트를 바꾸면 스크롤 위치 등 화면 상태를 새로 시작한다
+        } else {
+            noAgent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .floatingBar(edge: .top) {
+                    if let onMenu {
+                        MenuButton(action: onMenu)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal)
+                    }
+                }
+        }
+    }
+
+    /// 에이전트 목록을 아직 받지 못했을 때 대화 자리에 보인다.
+    @ViewBuilder private var noAgent: some View {
+        if session == nil {
+            ReconnectingView()
+        } else if let problem = check.problem {
+            ContentUnavailableView {
+                Label(problem.title, systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(problem.detail)
+            } actions: {
+                problemActions
+            }
+        } else if check == .checking {
+            ProgressView("연결 확인 중...")
+        } else if client.chat.connection == .connected {
+            ContentUnavailableView("등록된 에이전트가 없습니다.", systemImage: "person.slash")
+        } else {
+            ProgressView("커넥터 스트림에 연결 중...")
+        }
+    }
+
+    /// 대화 중 연결 문제. 입력창 바로 위에 보인다.
+    @ViewBuilder private var notice: some View {
+        if session == nil {
+            ReconnectingView()
+        } else if let problem = check.problem {
+            VStack(alignment: .leading, spacing: 0) {
+                Label(problem.title, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                HStack(spacing: 16) { problemActions }
+            }
+            .font(.footnote)
+        }
+    }
+
+    @ViewBuilder private var problemActions: some View {
+        if check != .unregistered { // 403은 다시 시도해도 같다. 설정에서 계정을 바꾸거나 다시 페어링한다
+            Button(action: retry) { Text("다시 시도").frame(minHeight: 44) }
+        }
+        Button { showingSettings = true } label: { Text("설정 열기").frame(minHeight: 44) }
+    }
+
+    private func retry() { attempt += 1 }
 
     /// 인증된 요청 하나(hello)로 실제 연결을 확인한다(판정은 AgentKit `PairedConnector.check`). 커넥터는 hello를 저장하지 않고 매번 답한다(PROTOCOL.md §2).
     private func verify() async {
-        // 다시 연결 중이면 이전 결과를 그대로 둔다(아래 "재연결 중..." 오버레이와 스피너가 겹치지 않게).
+        // 다시 연결 중이면 이전 결과를 그대로 둔다(화면은 "재연결 중..."을 대신 보인다).
         guard let session else { return }
         check = .checking
         // nil: 세션이 바뀌어 취소된 옛 확인. 새 결과를 덮지 않게 버린다.
         guard let result = await connector.check(appVersion: Self.appVersion, deviceID: nodeID, session: session) else { return }
         check = result
         // 화면 Text만 바뀌면 VoiceOver가 알리지 않아 직접 읽어 준다.
-        switch result {
-        case .unregistered: AccessibilityNotification.Announcement("이 기기가 커넥터에 등록되지 않았습니다.").post()
-        case .incompatible: AccessibilityNotification.Announcement("커넥터 주소나 버전이 맞지 않습니다.").post()
-        case .unreachable: AccessibilityNotification.Announcement("커넥터에 닿지 못했습니다.").post()
-        case .checking, .connected: break
-        }
+        if let problem = result.problem { AccessibilityNotification.Announcement(problem.title).post() }
     }
 
     private static var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
 }
 
+/// 내장 노드를 다시 만드는 중·실패 표시(session이 nil일 때). 페어링·대화·설정 화면이 함께 쓴다.
+struct ReconnectingView: View {
+    @Environment(Tailnet.self) private var tailnet
+
+    var body: some View {
+        HStack {
+            if tailnet.failed {
+                Text("tailnet에 다시 연결하지 못했습니다.")
+                Button { Task { await tailnet.restart() } } label: { Text("다시 시도").frame(minHeight: 44) }
+            } else {
+                ProgressView().controlSize(.small)
+                Text("재연결 중...")
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 #Preview("라이트") {
-    ConnectedView(host: "mac-mini.tail1234.ts.net", session: nil, nodeID: "nABC123CNTRL", onUnpair: {}, onLogout: {})
+    ConnectedView(host: "mac-mini.tail1234.ts.net", session: nil, nodeID: "nABC123CNTRL")
         .environment(PairedConnector(defaults: UserDefaults(suiteName: "preview")!))
         .environment(AnteeClient())
+        .environment(Tailnet())
 }
 #Preview("다크") {
-    ConnectedView(host: "mac-mini.tail1234.ts.net", session: nil, nodeID: "nABC123CNTRL", onUnpair: {}, onLogout: {})
+    ConnectedView(host: "mac-mini.tail1234.ts.net", session: nil, nodeID: "nABC123CNTRL")
         .environment(PairedConnector(defaults: UserDefaults(suiteName: "preview")!))
         .environment(AnteeClient())
+        .environment(Tailnet())
         .preferredColorScheme(.dark)
 }

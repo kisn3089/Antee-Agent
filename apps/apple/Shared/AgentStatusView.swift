@@ -9,20 +9,22 @@ struct AgentStatusView: View {
 
     var body: some View {
         let state = chat.status.avatar(for: agentId)
+        let text = Self.text(for: agentId, in: chat.status)
         HStack(spacing: 6) {
             Circle().fill(Self.color(state)).frame(width: 8, height: 8)
-            Text(text(state)).lineLimit(1)
+            Text(text).lineLimit(1)
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("상태: \(text(state))")
+        .accessibilityLabel("상태: \(text)")
     }
 
     /// 루트 레코드의 msg(커넥터가 만든 문구: 도구 진행·승인 요약)가 있으면 그것, 없으면 상태 이름.
-    private func text(_ state: AvatarState) -> String {
-        if state != .offline, let msg = chat.status.root(of: agentId)?.msg, !msg.isEmpty { return msg }
-        return Self.label(state)
+    static func text(for agentId: String, in status: StatusStore) -> String {
+        let state = status.avatar(for: agentId)
+        if state != .offline, let msg = status.root(of: agentId)?.msg, !msg.isEmpty { return msg }
+        return label(state)
     }
 
     static func label(_ state: AvatarState) -> String {

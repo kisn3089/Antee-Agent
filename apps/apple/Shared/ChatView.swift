@@ -1,15 +1,23 @@
-// 대화 화면(DESIGN.md §8.1): 메시지 사이에 도구 작업 로그, 아래 입력 줄. iOS·macOS 공용이라 UIKit 전용 API를 쓰지 않는다.
-// 화면은 ChatStore의 대화 기록과 StatusStore의 상태 레코드를 그리기만 한다.
+// 대화 화면(DESIGN.md §8.1): 위에 아바타와 이름·상태, 가운데 말풍선과 도구 작업 로그, 아래 둥근 입력창. 메시지는 위·아래 막대 밑으로 지나간다.
+// iOS·macOS 공용이라 UIKit 전용 API를 쓰지 않는다. ChatStore의 대화 기록과 StatusStore의 상태 레코드를 그리기만 한다.
 import AgentKit
 import SwiftUI
 
-struct ChatView: View {
+struct ChatView<Notice: View>: View {
     let agentId: String
+    @Binding var draft: String
+    /// 사이드바 열기. nil이면 메뉴 버튼이 없다(iPad·Mac).
+    let onMenu: (() -> Void)?
+    /// 연결 문제 알림. 입력창 위에 보인다.
+    @ViewBuilder let notice: Notice
     @Environment(ChatStore.self) private var chat
-    @State private var draft = ""
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @FocusState private var composing: Bool
 
     var body: some View {
         let items = chat.items(for: agentId)
+        let awaiting = chat.isAwaitingOutput(from: agentId)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -22,6 +30,7 @@ struct ChatView: View {
                     ForEach(items) { item in
                         ChatItemRow(item: item, agentId: agentId)
                     }
+                    if awaiting { TypingIndicator(agentId: agentId) }
                     // 승인 화면은 다음 단계(P2). 지금은 상태 레코드의 blocked만 알린다.
                     if let blocked = chat.status.blockedChild(of: agentId) {
                         Label(blocked.msg.map { "승인 필요 — 다음 단계: \($0)" } ?? "승인 필요 — 다음 단계", systemImage: "hand.raised")
@@ -33,54 +42,85 @@ struct ChatView: View {
                 .padding()
             }
             .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
             // 새 항목·스트리밍 글자가 붙으면 맨 아래로. 마지막 항목 내용까지 키로 써서 델타마다 따라간다.
             .onChange(of: items.last) { proxy.scrollTo(Self.bottom, anchor: .bottom) }
+            .onChange(of: awaiting) { proxy.scrollTo(Self.bottom, anchor: .bottom) }
         }
-        .safeAreaInset(edge: .bottom) { inputBar }
-        .navigationTitle(agentId)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                VStack(spacing: 0) {
-                    Text(agentId).font(.headline)
-                    AgentStatusView(agentId: agentId)
-                }
-            }
-        }
+        .floatingBar(edge: .top) { header }
+        .floatingBar(edge: .bottom) { inputBar }
+        // 사이드바가 열리면(SidebarDrawer가 disabled로 바꿈) 키보드를 내린다.
+        .onChange(of: isEnabled) { if !isEnabled { composing = false } }
     }
 
-    private static let bottom = "bottom"
+    private static var bottom: String { "bottom" } // 제네릭 타입에는 저장 static을 둘 수 없다
+
+    private var header: some View {
+        // 가로로 든 아이폰은 높이가 낮아 아바타와 이름표를 옆으로 놓는다.
+        let short = verticalSizeClass == .compact
+        let layout = short ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 4))
+        return ZStack(alignment: .topLeading) {
+            if let onMenu { MenuButton(action: onMenu) }
+            layout {
+                AvatarView(state: chat.status.avatar(for: agentId), size: short ? 40 : 60)
+                VStack(spacing: 0) {
+                    Text(agentId).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    AgentStatusView(agentId: agentId)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .floatingSurface(in: RoundedRectangle(cornerRadius: 16))
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 52) // 긴 상태 문구가 메뉴 버튼(44pt)을 덮지 않게
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 6)
+    }
 
     private var inputBar: some View {
         let running = chat.activeRunId(of: agentId) != nil
+        // 보내는 중이거나 앞 메시지가 아직 실행으로 이어지기 전이면 막는다(같은 대화에 실행이 겹치지 않게, ChatStore.canSend).
+        let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && chat.canSend(to: agentId)
         return VStack(alignment: .leading, spacing: 4) {
+            notice.padding(.horizontal, 8)
             if chat.pendingCount > 0 {
                 Label("보내는 중 \(chat.pendingCount)개", systemImage: "arrow.up.circle")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
             }
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 0) {
                 TextField("메시지", text: $draft, axis: .vertical)
                     .lineLimit(1...5)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .focused($composing)
                     .onSubmit(send)
+                    .padding(.leading, 16)
+                    .padding(.vertical, 11)
                 if running {
-                    Button(action: { chat.cancel(agentId: agentId) }) {
-                        Image(systemName: "stop.circle.fill").font(.title2)
-                    }
-                    .accessibilityLabel("실행 중단")
+                    inputButton("stop.circle.fill", label: "실행 중단") { chat.cancel(agentId: agentId) }
                 } else {
-                    Button(action: send) {
-                        Image(systemName: "arrow.up.circle.fill").font(.title2)
-                    }
-                    // 보내는 중이거나 앞 메시지가 아직 실행으로 이어지기 전이면 막는다(같은 대화에 실행이 겹치지 않게, ChatStore.canSend).
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !chat.canSend(to: agentId))
-                    .accessibilityLabel("보내기")
+                    inputButton("arrow.up.circle.fill", label: "보내기", action: send).disabled(!canSend)
                 }
             }
+            .floatingSurface(in: RoundedRectangle(cornerRadius: 22))
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
-        .background(.bar)
+    }
+
+    private func inputButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 28)) // 44pt 안의 아이콘이라 글자 크기를 따라 키우지 않는다
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(label)
     }
 
     private func send() {
@@ -89,7 +129,47 @@ struct ChatView: View {
     }
 }
 
-/// 대화 항목 하나. 사용자 메시지는 오른쪽 말풍선, 에이전트 답은 왼쪽 본문, 도구는 접힌 작업 로그 줄.
+/// 말풍선 하나. 에이전트는 왼쪽 회색, 나는 오른쪽 옅은 강조색. 넓은 창에서도 한 줄이 너무 길어지지 않게 폭을 제한한다.
+private struct Bubble: View {
+    let text: String
+    let isUser: Bool
+
+    var body: some View {
+        let side: Alignment = isUser ? .trailing : .leading
+        Text(text)
+            .textSelection(.enabled)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(
+                isUser ? AnyShapeStyle(.tint.opacity(0.18)) : AnyShapeStyle(.fill.tertiary),
+                in: UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: isUser ? 20 : 6, bottomTrailingRadius: isUser ? 6 : 20, topTrailingRadius: 20)
+            )
+            .frame(maxWidth: 560, alignment: side)
+            .frame(maxWidth: .infinity, alignment: side)
+            .padding(isUser ? .leading : .trailing, 40)
+    }
+}
+
+/// 답을 기다리는 동안의 점 세 개. "동작 줄이기"가 켜져 있으면 움직이지 않는다.
+private struct TypingIndicator: View {
+    let agentId: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Image(systemName: "ellipsis")
+            .font(.title2)
+            .foregroundStyle(.secondary)
+            .symbolEffect(.variableColor.iterative, isActive: !reduceMotion)
+            .frame(minHeight: 24)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(.fill.tertiary, in: Capsule())
+            .accessibilityElement()
+            .accessibilityLabel("\(agentId): 답하는 중")
+    }
+}
+
+/// 대화 항목 하나. 사용자 메시지는 오른쪽, 에이전트 답은 왼쪽 말풍선, 도구는 접힌 작업 로그 줄.
 struct ChatItemRow: View {
     let item: ChatItem
     let agentId: String
@@ -98,11 +178,7 @@ struct ChatItemRow: View {
         switch item.kind {
         case .message(let m) where m.role == .user:
             VStack(alignment: .trailing, spacing: 4) {
-                Text(m.text)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(.fill.secondary, in: RoundedRectangle(cornerRadius: 16))
+                Bubble(text: m.text, isUser: true)
                 if let failure = m.failure {
                     Label(failure, systemImage: "exclamationmark.circle")
                         .font(.caption)
@@ -113,15 +189,14 @@ struct ChatItemRow: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("나: \(m.text)\(m.failure.map { ", 실패: \($0)" } ?? "")")
         case .message(let m):
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                // 앞 빈 줄(Hermes 첫 델타가 "\n\n"로 시작)은 보이지 않게 다듬는다. 원문은 그대로 둔다.
-                Text(m.text.trimmingCharacters(in: .whitespacesAndNewlines))
-                    .textSelection(.enabled)
-                if m.isStreaming { ProgressView().controlSize(.small).accessibilityLabel("답하는 중") }
+            // 앞 빈 줄(Hermes 첫 델타가 "\n\n"로 시작)은 보이지 않게 다듬는다. 원문은 그대로 둔다.
+            // 아직 글자가 없으면 빈 말풍선 대신 TypingIndicator가 보인다.
+            let text = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty {
+                Bubble(text: text, isUser: false)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(agentId): \(text)\(m.isStreaming ? ", 답하는 중" : "")")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(agentId): \(m.text.trimmingCharacters(in: .whitespacesAndNewlines))\(m.isStreaming ? ", 답하는 중" : "")")
         case .tool(let t):
             ToolActivityRow(tool: t)
         case .notice(let text, let isError):
