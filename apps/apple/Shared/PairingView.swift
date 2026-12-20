@@ -1,8 +1,11 @@
 // 페어링 화면: QR 스캔 또는 링크 붙여넣기 → host 확인 → POST /v1/pair (PROTOCOL.md §2 "페어링").
+// macOS(ADR-028)는 카메라 스캔 없이 링크 붙여넣기만 한다. 서버 맥 화면에서 링크를 복사해 온다.
 import AgentKit
-import AVFoundation
 import SwiftUI
+#if os(iOS)
+import AVFoundation
 import VisionKit
+#endif
 
 struct PairingView: View {
     /// 내장 tailnet 노드를 거치는 세션(Tailnet.session). 시스템 Tailscale이 켜져 있어도 그쪽으로 보내지 않는다. nil이면 다시 연결 중.
@@ -12,10 +15,12 @@ struct PairingView: View {
     @Environment(PairedConnector.self) private var connector
     @Environment(\.openURL) private var openURL
     @State private var pasted = ""
+    #if os(iOS)
     /// 사용자가 "카메라로 스캔"을 누른 뒤에만 스캐너를 띄운다(권한도 그때 묻는다).
     @State private var scanning = false
     /// 설정 앱에서 카메라 권한을 바꾸면 iOS가 앱을 종료하므로, 시작할 때 한 번 읽은 값이 계속 맞다.
     @State private var camera = AVCaptureDevice.authorizationStatus(for: .video)
+    #endif
     /// 확인을 기다리는 링크. PairingLink는 토큰을 description·dump에서 가리므로 화면 상태에 두어도 로그로 새지 않는다.
     @State private var pending: PairingLink?
     @State private var pairing = false
@@ -24,6 +29,7 @@ struct PairingView: View {
     var body: some View {
         NavigationStack {
             Form {
+                #if os(iOS)
                 Section {
                     if !DataScannerViewController.isSupported { // A12 미만 기기·시뮬레이터
                         Text("이 기기에서는 카메라로 QR을 읽을 수 없습니다. 아래에 링크를 붙여 넣으세요.")
@@ -43,17 +49,30 @@ struct PairingView: View {
                 } header: {
                     Text("QR 스캔")
                 } footer: {
-                    Text("맥에서 `connector pair`를 실행하면 나오는 QR을 비춥니다. 10분 동안 한 번만 쓸 수 있습니다.")
+                    Text("서버 맥의 Antee 앱(서버 → 페어링 QR 만들기)이나 `connector pair`가 보여 주는 QR을 비춥니다. 10분 동안 한 번만 쓸 수 있습니다.")
                 }
+                #endif
 
-                Section("또는 링크 붙여넣기") {
+                Section {
                     TextField("antee://pair?…", text: $pasted, axis: .vertical)
                         // 키보드가 토큰을 학습·자동 수정하지 않게 한다.
+                        #if os(iOS)
                         .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
                         .keyboardType(.URL)
+                        #endif
+                        .autocorrectionDisabled()
                     Button("다음") { accept(pasted) }
                         .disabled(pasted.isEmpty)
+                } header: {
+                    #if os(iOS)
+                    Text("또는 링크 붙여넣기")
+                    #else
+                    Text("페어링 링크 붙여넣기")
+                    #endif
+                } footer: {
+                    #if os(macOS)
+                    Text("서버 맥의 Antee 앱에서 서버 → 페어링 QR 만들기 → 링크 복사. 10분 동안 한 번만 쓸 수 있습니다.")
+                    #endif
                 }
 
                 if pairing {
@@ -110,6 +129,7 @@ struct PairingView: View {
         AccessibilityNotification.Announcement(text).post()
     }
 
+    #if os(iOS)
     private func startCamera() async {
         if camera == .notDetermined {
             _ = await AVCaptureDevice.requestAccess(for: .video)
@@ -117,7 +137,9 @@ struct PairingView: View {
         }
         scanning = camera == .authorized
     }
+    #endif
 
+    /// 페어링(POST /v1/pair) 오류 문구. 분류는 ConnectionCheck(helloError:)와 비슷하지만 문구·안내가 달라 따로 둔다.
     private static func describe(_ error: any Error) -> String {
         switch error as? ConnectorError {
         case .forbidden?: "커넥터가 거절했습니다. QR이 만료됐거나 이미 썼거나, 이 앱에 로그인한 tailnet 계정이 커넥터에서 허용되지 않았습니다. 맥에서 새 QR을 만들거나 커넥터의 허용 사용자를 확인하세요."
@@ -127,6 +149,7 @@ struct PairingView: View {
     }
 }
 
+#if os(iOS)
 /// VisionKit의 데이터 스캐너를 SwiftUI에 끼운다. 카메라 미리보기·초점·QR 인식을 시스템이 해 주어 AVFoundation 직접 구성보다 코드가 적다.
 /// UIViewControllerRepresentable: UIKit 화면을 SwiftUI 뷰로 감싸는 공식 어댑터.
 private struct QRScannerView: UIViewControllerRepresentable {
@@ -172,6 +195,8 @@ private struct QRScannerView: UIViewControllerRepresentable {
         }
     }
 }
+
+#endif
 
 #Preview("라이트") { PairingView(session: nil, onLogout: {}).environment(PairedConnector(defaults: UserDefaults(suiteName: "preview")!)) }
 #Preview("다크") { PairingView(session: nil, onLogout: {}).environment(PairedConnector(defaults: UserDefaults(suiteName: "preview")!)).preferredColorScheme(.dark) }

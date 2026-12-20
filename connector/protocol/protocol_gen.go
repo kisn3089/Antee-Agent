@@ -241,6 +241,16 @@ type PairRequest struct {
 	Token string `json:"token"`
 }
 
+// LocalReply는 proto/schema/local.schema.json에서 생성했다.
+type LocalReply struct {
+	State   string `json:"state"`
+	AuthURL string `json:"authUrl,omitempty"`
+	Host    string `json:"host,omitempty"`
+	Devices int64  `json:"devices"`
+	Link    string `json:"link,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
 // 상태 프레임 op(§4.7) (proto/schema/status.schema.json).
 const (
 	OpUpsert   = "upsert"
@@ -283,6 +293,14 @@ const (
 	MsgClarifyRespond  = "clarify.respond"
 	MsgAgentHalt       = "agent.halt"
 	MsgAgentResume     = "agent.resume"
+)
+
+// 로컬 소켓 응답 state 값(PROTOCOL.md §2 "로컬 소켓") (proto/schema/local.schema.json).
+const (
+	LocalStateStarting         = "starting"
+	LocalStateNeedsLogin       = "needs-login"
+	LocalStateNeedsMachineAuth = "needs-machine-auth"
+	LocalStateRunning          = "running"
 )
 
 // approval.respond의 decision 값. always(영구 허용)는 없다: Hermes는 경로가 아니라 규칙 패턴 전체를 영구 허용한다(§6) (proto/schema/antee.schema.json).

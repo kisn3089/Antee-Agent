@@ -90,6 +90,9 @@ func TestPairAndIdentify(t *testing.T) {
 			t.Errorf("%s %s → %d, %d여야 함", s.from, s.body, got, s.want)
 		}
 	}
+	if g.Count() != 1 {
+		t.Errorf("기기 수 %d, 1이어야 함", g.Count())
+	}
 	if id, err := identify(g, "phone"); err != nil || id != "n-phone" {
 		t.Errorf("페어링 뒤 = %q, %v", id, err)
 	}
@@ -159,5 +162,21 @@ func TestResolverForbiddenVsUnavailable(t *testing.T) {
 	}
 	if code := pair(g, "down", `{"token":"`+g.Issue()+`"}`); code != http.StatusServiceUnavailable {
 		t.Errorf("pair(down) = %d, 503이어야 함", code)
+	}
+}
+
+func TestIssueCapsTokens(t *testing.T) {
+	c := &clock{time.Unix(1_800_000_000, 0)}
+	g := open(t, filepath.Join(t.TempDir(), "devices.json"), c)
+	first := g.Issue()
+	for range maxTokens {
+		c.t = c.t.Add(time.Second) // 만료 시각이 달라야 "가장 오래된 것"이 정해진다
+		g.Issue()
+	}
+	if len(g.tokens) != maxTokens {
+		t.Errorf("토큰 %d개, %d개여야 함", len(g.tokens), maxTokens)
+	}
+	if got := pair(g, "phone", `{"token":"`+first+`"}`); got != 403 {
+		t.Errorf("가장 오래된 토큰이 남음: %d", got)
 	}
 }

@@ -3,6 +3,7 @@
 // 상대는 매 요청 WhoIs + 페어링한 기기 목록으로 확인한다(connector/auth).
 //
 //	connector        데몬 실행
+//	connector daemon 데몬 실행, 로그는 설정 폴더 connector.log로(맥 앱 LaunchAgent용, ADR-028)
 //	connector pair   실행 중인 커넥터에서 페어링 QR 받기(10분·1회용)
 package main
 
@@ -40,14 +41,19 @@ const (
 )
 
 func main() {
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	if len(os.Args) > 1 {
+	if len(os.Args) == 2 && os.Args[1] == "daemon" {
+		if err := logToFile(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	} else if len(os.Args) > 1 {
 		if err := command(os.Args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return
 	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, log); err != nil {
@@ -58,13 +64,52 @@ func main() {
 
 func command(args []string) error {
 	if len(args) != 1 || args[0] != "pair" {
-		return errors.New("사용법: connector [pair]")
+		return errors.New("사용법: connector [daemon|pair]")
 	}
 	home, err := anteeHome()
 	if err != nil {
 		return err
 	}
 	return pairCmd(sockPath(home), os.Stdout)
+}
+
+// logFile은 daemon 모드 로그다. launchd plist는 ~를 펼치지 않아 StandardErrorPath로 설정 폴더를 가리킬 수 없어 커넥터가 직접 연다.
+const logFile, maxLog = "connector.log", 1 << 20
+
+// logToFile은 표준 에러(fd 2)를 설정 폴더의 connector.log(0600)로 돌린다. fd째 바꾸므로 slog·로그인 주소 출력·panic이 모두 들어간다.
+// 1MB를 넘으면 시작할 때 비운다(launchd가 실패한 커넥터를 다시 띄울 때마다 쌓이지 않게).
+func logToFile() error {
+	home, err := anteeHome()
+	if err != nil {
+		return err
+	}
+	f, err := openLog(home)
+	if err != nil {
+		return err
+	}
+	return syscall.Dup2(int(f.Fd()), 2)
+}
+
+// shortcut: 수신함 잠금 전에 열어서, 이미 도는 커넥터가 있을 때 두 번째 실행이 1MB 넘은 로그를 비울 수 있다.
+// 설정 오류도 로그에 남기려고 잠금 전에 연다. 로그를 잃는 일이 문제가 되면 잠금 뒤에 비우도록 옮긴다.
+func openLog(home string) (*os.File, error) {
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(home, logFile)
+	flag := os.O_WRONLY | os.O_CREATE | os.O_APPEND
+	if st, err := os.Stat(path); err == nil && st.Size() > maxLog {
+		flag |= os.O_TRUNC
+	}
+	f, err := os.OpenFile(path, flag, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Chmod(0o600); err != nil { // 이미 있던 파일도(로그인 주소가 들어간다)
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 func run(ctx context.Context, log *slog.Logger) error {
@@ -115,7 +160,15 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	defer inbox.Close()
-	ts, lc, st, err := joinTailnet(runCtx, home, cfg.Node.Hostname, os.Stderr)
+	// 로컬 소켓은 tailnet 로그인 전에 연다: 맥 앱이 여기서 로그인 주소를 받는다(ADR-028). inbox 잠금 뒤라 남은 소켓 파일을 지워도 안전하다.
+	local := &localState{}
+	sock, err := listenPairing(home)
+	if err != nil {
+		return err
+	}
+	defer sock.Close()
+	go servePairing(sock, local)
+	ts, lc, st, err := joinTailnet(runCtx, home, cfg.Node.Hostname, os.Stderr, local)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil // 로그인을 기다리다 종료
@@ -169,13 +222,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	sock, err := listenPairing(home)
-	if err != nil {
-		ln.Close()
-		return err
-	}
-	defer sock.Close()
-	go servePairing(sock, func() string { return pairURL(host, gate.Issue()) })
+	local.setRunning(host, func() string { return pairURL(host, gate.Issue()) }, gate.Count)
 
 	hs := &http.Server{
 		Handler:           h,

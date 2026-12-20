@@ -1,34 +1,49 @@
 # XcodeGen 설정(ADR-024). Antee.xcodeproj는 이 파일에서 만들고 커밋하지 않는다.
-# 처음 한 번: `sh scripts/build-tailscalekit.sh`(Vendor/TailscaleKit.xcframework, ADR-025) → `xcodegen generate`
+# 처음 한 번(둘 다 없으면 생성이 실패한다): `sh scripts/build-tailscalekit.sh`(Vendor/TailscaleKit.xcframework, ADR-025)
+#   + `sh scripts/build-connector.sh`(Vendor/connector, macOS 앱 서버 모드, ADR-028) → `xcodegen generate`
 name: Antee
 options:
   bundleIdPrefix: com.antee
   deploymentTarget:
     iOS: "17.0" # AgentKit Package.swift와 같게
+    macOS: "15.0" # TailscaleKit macOS 최소 버전(업스트림 그대로, ADR-028). AgentKit(14)보다 높아도 된다
 packages:
   AgentKit:
     path: Packages/AgentKit
+# 서명·번들 ID 접두사: Signing.xcconfig(커밋) → Local.xcconfig(개인, gitignore, 없어도 됨). 여기 settings에는 DEVELOPMENT_TEAM을 쓰지 않는다
+# (프로젝트 설정이 xcconfig 값을 덮어쓰기 때문). App Group entitlement는 서명이 정해지면 켠다(ADR-024).
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
 settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
-    # 서명은 보류(ADR-024). 팀이 생기면 채우고 App Group entitlement를 켠다.
-    # DEVELOPMENT_TEAM: ""
 targets:
   Antee:
     type: application
     platform: iOS
-    sources: [iOS, Shared] # Shared/: iOS·macOS 공용 SwiftUI 화면
+    sources: [iOS, Shared] # Shared/: iOS·macOS 공용 화면과 클라이언트 로직(ADR-028)
     dependencies:
       - package: AgentKit
       # 내장 tailnet 노드(ADR-025). 소스에서 빌드한 서명 없는 동적 프레임워크라 앱에 넣으면서 앱 서명으로 서명한다.
       - framework: Vendor/TailscaleKit.xcframework
         embed: true
         codeSign: true
+    # iPad 여러 창 끔: 창(scene)마다 scenePhase가 따로라 공용 노드를 창마다 다시 만들게 된다(ClientRoot).
+    # 이 값은 빌드 설정(INFOPLIST_KEY_…)이 없어(Xcode 27 확인) 장면 manifest를 생성하지 않고 Info.plist에 직접 적는다.
+    # iOS/Info.plist는 xcodegen generate가 여기서 만들고 GENERATE_INFOPLIST_FILE 값과 합쳐진다(커밋해 둔다).
+    info:
+      path: iOS/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
     scheme: {}
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.antee.app
+        PRODUCT_BUNDLE_IDENTIFIER: $(ANTEE_BUNDLE_PREFIX).app
         TARGETED_DEVICE_FAMILY: "1,2" # iPhone, iPad
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
@@ -36,6 +51,44 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Antee
         INFOPLIST_KEY_NSCameraUsageDescription: 커넥터의 페어링 QR 코드를 읽는 데에만 카메라를 씁니다.
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+
+  # macOS 앱(ADR-028): 서버(커넥터를 LaunchAgent로 실행) + 연결(Shared/ 화면 재사용). App Sandbox는 쓰지 않는다:
+  # ~/.hermes·~/.antee를 읽고 쓰고 번들 안 커넥터를 LaunchAgent로 띄워야 해서 샌드박스 안에서는 동작할 수 없다.
+  AnteeMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: macOS
+        excludes: [LaunchAgents] # 아래에서 복사 단계로 넣는다(리소스로 들어가지 않게)
+      - Shared
+      # 커넥터 LaunchAgent plist → Contents/Library/LaunchAgents/ (SMAppService.agent(plistName:)가 찾는 위치)
+      - path: macOS/LaunchAgents/com.antee.connector.plist
+        buildPhase:
+          copyFiles:
+            destination: wrapper
+            subpath: Contents/Library/LaunchAgents
+      # build-connector.sh 결과(커밋하지 않음) → Contents/MacOS/connector. 앱 서명으로 다시 서명한다.
+      - path: Vendor/connector
+        buildPhase:
+          copyFiles:
+            destination: executables
+        attributes: [CodeSignOnCopy]
+    dependencies:
+      - package: AgentKit
+      - framework: Vendor/TailscaleKit.xcframework
+        embed: true
+        codeSign: true
+    scheme: {}
+    settings:
+      base:
+        PRODUCT_NAME: Antee
+        PRODUCT_BUNDLE_IDENTIFIER: $(ANTEE_BUNDLE_PREFIX).mac
+        ARCHS: arm64 # 커넥터·TailscaleKit macOS 조각이 arm64만이다(build-*.sh)
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Antee
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        ENABLE_HARDENED_RUNTIME: YES
