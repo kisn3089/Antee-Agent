@@ -21,6 +21,7 @@ struct ChatView<Notice: View>: View {
     @Environment(ChatStore.self) private var chat
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var composing: Bool
     /// 새 글자를 따라 내려갈지. 위로 올려 읽거나 글자를 선택하는 동안은 화면을 움직이지 않는다.
     @State private var follow = ScrollFollow()
@@ -165,11 +166,17 @@ struct ChatView<Notice: View>: View {
                     .focused($composing)
                     .onSubmit(send)
                     .padding(.leading, 16)
-                    .padding(.vertical, 11)
+                    .padding(.vertical, 8)
+                    // 한 줄일 때 버튼 높이(44) 안에서 세로 가운데. 플랫폼마다 줄 높이가 달라 여백만으로는 맞지 않는다. 여러 줄이면 그대로 늘어난다.
+                    .frame(minHeight: 44)
                 if running {
                     inputButton("stop.circle.fill", label: "실행 중단") { chat.cancel(agentId: agentId, in: conversation) }
                 } else {
-                    inputButton("arrow.up.circle.fill", label: "보내기", action: send).disabled(!canSend)
+                    // 보낼 수 있을 때만 강조색으로 채운다. disabled의 기본 흐림 대신 직접 칠해 색이 부드럽게 바뀌게 한다.
+                    inputButton("arrow.up.circle.fill", label: "보내기", action: send)
+                        .foregroundStyle(canSend ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                        .disabled(!canSend)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canSend)
                 }
             }
             .floatingSurface(in: RoundedRectangle(cornerRadius: 22))

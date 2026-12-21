@@ -83,6 +83,8 @@ struct ConnectedView: View {
             .onChange(of: session, initial: true) { client.openStream(host: host, session: session) }
             // 스트림이 붙거나(잠자기 후 깨어남, 맥이 다시 켜짐 등) 쓰는 중에 기기가 해제되면(403) hello도 다시 확인한다.
             .onChange(of: client.chat.connection) { _, new in if new.needsCheck { retry() } }
+            // 보고 있는 대화는 갱신돼도 읽은 것으로 둔다(사이드바 읽음 표시, ThreadStore.isUnread).
+            .onChange(of: agentId.flatMap { client.chat.threadId(for: conversation(of: $0)) }, initial: true) { _, id in client.chat.threads.viewing = id }
             .environment(client.chat) // 사이드바·대화 화면까지 전달된다
     }
 

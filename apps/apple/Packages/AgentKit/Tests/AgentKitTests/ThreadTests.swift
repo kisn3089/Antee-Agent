@@ -440,4 +440,39 @@ private func tempOutbox() throws -> Outbox {
         let sent = try fake.frames.map { try $0.decodeBody(Antee.Message.self) }
         #expect(sent == [.threadList(Antee.ThreadList(agentId: "hermes")), .threadList(Antee.ThreadList(agentId: "hermes", before: "h1"))])
     }
+
+    // MARK: - 읽음 표시(기기별)
+
+    private func decoded(_ id: String, updated: String) throws -> Antee.Thread {
+        try JSONDecoder().decode(Antee.Thread.self, from: Data(thread(id, updated: updated).utf8))
+    }
+
+    /// 처음 받은 대화는 읽은 것, 그 뒤 갱신되면 읽지 않음, 열면 읽음. 열려 있는 동안의 갱신은 읽은 것.
+    @Test func unreadAfterUpdateUntilViewed() throws {
+        let threads = ThreadStore()
+        threads.apply(Antee.ThreadListResult(threads: [try decoded("a", updated: "10:00:00"), try decoded("b", updated: "10:00:00")]),
+                      agentId: nil, archived: false, firstPage: true)
+        #expect(!threads.isUnread(threads.thread("a")!))
+        threads.upsert(try decoded("a", updated: "11:00:00"))
+        #expect(threads.isUnread(threads.thread("a")!))
+        threads.viewing = "a"
+        threads.viewing = "b"
+        #expect(!threads.isUnread(threads.thread("a")!))
+        threads.upsert(try decoded("b", updated: "12:00:00")) // 보고 있는 대화
+        threads.viewing = nil
+        #expect(!threads.isUnread(threads.thread("b")!))
+        threads.upsert(try decoded("c", updated: "12:00:00")) // 다른 기기가 시작한 새 대화
+        #expect(!threads.isUnread(threads.thread("c")!))
+    }
+
+    /// 읽음 기준은 앱을 다시 켜도 남는다: 꺼진 동안 갱신된 대화는 읽지 않음.
+    @Test func unreadPersistsAcrossLaunches() throws {
+        let suite = "antee-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        ThreadStore(defaults: defaults).upsert(try decoded("a", updated: "10:00:00"))
+        let relaunched = ThreadStore(defaults: defaults)
+        relaunched.apply(Antee.ThreadListResult(threads: [try decoded("a", updated: "11:00:00")]), agentId: nil, archived: false, firstPage: true)
+        #expect(relaunched.isUnread(relaunched.thread("a")!))
+    }
 }

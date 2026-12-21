@@ -117,11 +117,13 @@ public final class ChatStore {
     @ObservationIgnored private let backoff: Backoff
 
     /// outbox: nil이면(큐 폴더를 만들지 못함) 보내기는 실패로 보인다. 기본은 `Outbox.defaultContainer()`.
-    public init(outbox: Outbox? = try? Outbox(container: Outbox.defaultContainer()), status: StatusStore = StatusStore(), backoff: Backoff = Backoff()) {
+    /// defaults: 대화 읽음 표시를 남기는 곳(ThreadStore). nil이면 메모리에만.
+    public init(outbox: Outbox? = try? Outbox(container: Outbox.defaultContainer()), status: StatusStore = StatusStore(), backoff: Backoff = Backoff(),
+                defaults: UserDefaults? = nil) {
         self.outbox = outbox
         self.backoff = backoff
         self.status = status
-        self.threads = ThreadStore()
+        self.threads = ThreadStore(defaults: defaults)
         pendingCount = outbox?.pendingCount ?? 0
     }
 
