@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -266,6 +267,8 @@ type fakeDriver struct {
 	inputs       chan string
 	events       chan []protocol.Envelope // 닫으면 실행 스트림이 끝남
 	respond      func() error
+	gate         chan struct{} // nil이 아니면 Start가 닫힐 때까지 접수를 미룬다
+	startErr     chan error    // gate를 지난 뒤 Start ctx의 상태
 }
 
 func newFake() *fakeDriver {
@@ -277,8 +280,12 @@ func otherDriver() *fakeDriver {
 	return &fakeDriver{respond: func() error { return agent.ErrUnknownPrompt }}
 }
 
-func (d *fakeDriver) Start(_ context.Context, session, input string) (string, error) {
+func (d *fakeDriver) Start(ctx context.Context, session, input string) (string, error) {
 	d.inputs <- session + ": " + input
+	if d.gate != nil {
+		<-d.gate
+		d.startErr <- ctx.Err()
+	}
 	return "run_1", nil
 }
 
@@ -299,6 +306,7 @@ func (d *fakeDriver) Approve(context.Context, string, string) error { return d.r
 func (d *fakeDriver) Clarify(context.Context, string, string) error { return d.respond() }
 func (d *fakeDriver) Cancel(context.Context, string) error          { return nil }
 func (d *fakeDriver) Halt(context.Context) error                    { return nil }
+func (d *fakeDriver) Resume(context.Context) error                  { return nil }
 
 func agui(ev any) protocol.Envelope {
 	env := protocol.NewEnvelope(protocol.ChAGUI, ev)
@@ -413,7 +421,7 @@ func TestReplayDoesNotDuplicate(t *testing.T) {
 	f := frame("msg-1", protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini", Input: "안녕"})
 	d := r.m.drivers["mini"].(*fakeDriver)
 	for range 2 { // 처리기를 직접 불러 수신함의 중복 검사를 건너뛴다
-		if err := r.m.Handlers()[protocol.MsgRunStart]("dev", f); err != nil {
+		if err := r.m.Handlers()[protocol.MsgRunStart]("dev", f, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -481,6 +489,9 @@ func TestStatusBeforeSlowSave(t *testing.T) {
 	d := newFake()
 	slow := &slowStore{gate: make(chan struct{})}
 	r, _ := newRig(t, t.TempDir(), d, func(s store.Store) store.Store { slow.Store = s; return slow })
+	var once sync.Once
+	open := func() { once.Do(func() { close(slow.gate) }) }
+	t.Cleanup(open) // 회귀로 아래에서 멈춰도 정리(stop)가 저장을 기다리며 멈추지 않게: 이 정리가 stop보다 먼저 돈다
 	ch, _ := r.stream()
 	r.start("m", "t", "x")
 	go func() { d.events <- []protocol.Envelope{record1(protocol.StateBlocked, protocol.KindPermission, "p1")} }()
@@ -489,7 +500,7 @@ func TestStatusBeforeSlowSave(t *testing.T) {
 			t.Error("저장 전에 승인 기록이 나감")
 		}
 	}
-	close(slow.gate)
+	open()
 	until(t, ch, ofType(protocol.TypeActivitySnapshot))
 }
 
@@ -865,6 +876,86 @@ func TestStoreFailure(t *testing.T) {
 	}
 	if failed != 1 || calls != 3 {
 		t.Errorf("store_failed %d번, 도구 %d개", failed, calls)
+	}
+}
+
+// 종료 신호가 와도 접수 중인 실행 시작 요청은 자르지 않고 Wait가 끝나길 기다린다. Wait 뒤 온 run.start는 처리하지 않는다.
+func TestWaitWaitsForStart(t *testing.T) {
+	d := newFake()
+	d.gate, d.startErr = make(chan struct{}), make(chan error, 1)
+	r, _ := newRig(t, t.TempDir(), d, nil)
+	done := make(chan error, 1)
+	go func() {
+		done <- r.m.Handlers()[protocol.MsgRunStart]("dev", frame("m", protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini", Input: "x"}), time.Now())
+	}()
+	<-d.inputs // Start 안
+	r.shutdown()
+	waited := make(chan struct{})
+	go func() { r.m.Wait(); close(waited) }()
+	select {
+	case <-waited:
+		t.Fatal("Wait가 진행 중인 실행 시작을 기다리지 않음")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(d.gate)
+	<-waited
+	if err := <-d.startErr; err != nil {
+		t.Errorf("종료 신호가 실행 시작 요청을 자름: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Errorf("접수한 run.start → %v", err)
+	}
+	if err := r.m.Handlers()[protocol.MsgRunStart]("dev", frame("m2", protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini", Input: "x"}), time.Now()); !errors.Is(err, errClosing) || len(d.inputs) != 0 {
+		t.Errorf("Wait 뒤 run.start → %v, 실행 %d번", err, len(d.inputs))
+	}
+}
+
+// 정지 → 재개 뒤에도 정지 전에 보낸(봉투 ts) 것이나 받은(수신함) run.start는 실행하지 않는다. 재시작해도 같다.
+func TestNoRunFromBeforeHalt(t *testing.T) {
+	dir := t.TempDir()
+	d := newFake()
+	bs := &brokenStore{broken: true}
+	r, stop := newRig(t, dir, d, func(s store.Store) store.Store { bs.Store = s; return bs })
+	ch, _ := r.stream()
+	future := frame("fast-clock", protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini", Input: "정지 전 받음"})
+	future.TS = time.Now().Add(time.Hour).UTC().Format(time.RFC3339) // 기기 시계가 빨라도 받은 시각으로 막는다
+	if code, _ := r.raw(future); code != 500 {
+		t.Fatalf("저장 실패 → %d", code) // 수신함에 남아 다음 시작 때 다시 처리된다
+	}
+	early := frame("offline", protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini", Input: "정지 전 보냄"}) // 기기 큐에 있다가 늦게 옴
+	early.TS = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+	bs.broken = false
+	for _, id := range []string{"h", "r"} {
+		var body any = protocol.AgentHalt{Type: protocol.MsgAgentHalt}
+		if id == "r" {
+			body = protocol.AgentResume{Type: protocol.MsgAgentResume}
+		}
+		if code, _ := r.post(id, body); code != 204 {
+			t.Fatalf("%s → %d", id, code)
+		}
+	}
+	if code, _ := r.raw(early); code != 204 {
+		t.Fatalf("늦게 온 run.start → %d", code)
+	}
+	envs := until(t, ch, errorFor("offline"))
+	if e := envs[len(envs)-1]; !errorCode(e, protocol.CodeHalted) || !strings.Contains(string(e.Body), "정지 전") {
+		t.Errorf("늦게 온 run.start %s", e.Body)
+	}
+	stop()
+	fake := newFake()
+	r, _ = newRig(t, dir, fake, nil) // 부팅 재처리: fast-clock
+	if len(fake.inputs) != 0 || len(d.inputs) != 0 {
+		t.Fatal("정지 전 run.start가 재개·재시작 뒤 실행됨")
+	}
+	time.Sleep(time.Second)      // 봉투 ts는 초 단위
+	r.start("after", "", "재개 뒤") // 재개 뒤 보낸 것은 실행된다(재시작해도 정지 상태가 아님)
+	select {
+	case got := <-fake.inputs:
+		if !strings.HasSuffix(got, "재개 뒤") {
+			t.Errorf("실행 %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("재개 뒤 보낸 run.start가 실행되지 않음")
 	}
 }
 

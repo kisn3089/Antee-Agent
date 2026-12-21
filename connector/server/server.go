@@ -37,7 +37,8 @@ const (
 // 에러를 돌려주는 것은 "지금은 저장하지 못했으니 다시 보내라"는 뜻이다: 500으로 답하고 완료로 기록하지 않아,
 // 앱이 같은 id로 다시 보내거나 커넥터가 다시 시작하면 다시 불린다.
 // 처리 도중 커넥터가 죽어도 다음 시작 때 같은 프레임으로 다시 불리므로, 두 번 불려도 되게 만든다.
-type Handler func(device string, frame protocol.Envelope) error
+// received는 커넥터가 그 프레임을 처음 받은 시각이다(Inbox.Put, 모르면 0).
+type Handler func(device string, frame protocol.Envelope, received time.Time) error
 
 // Query는 상태를 바꾸지 않는 요청(thread.list 등)에 바로 답한다. reply는 200 응답 봉투(ch=antee)의 body다.
 // *Reject가 아닌 에러는 저장소 장애로 보고 500으로 답한다. 수신함에 저장하지 않으므로 다시 보내면 다시 답한다.
@@ -118,7 +119,7 @@ func newServer(c Config, beat time.Duration) (http.Handler, error) {
 			c.Log.Warn("저장된 프레임을 처리할 수 없음", "type", ty, "id", p.Frame.ID)
 			continue
 		}
-		s.handle(h, p.Device, p.Frame)
+		s.handle(h, p.Device, p.Frame, p.At)
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/stream", s.auth(s.stream))
@@ -302,11 +303,11 @@ func (s *server) accept(h Handler, device string, env protocol.Envelope) error {
 	again := s.failed[k]
 	s.mu.Unlock()
 
-	first, err := s.Inbox.Put(device, env)
+	first, at, err := s.Inbox.Put(device, env)
 	if err != nil {
 		s.Log.Error("프레임 저장 실패", "id", env.ID, "err", err)
 	} else if first || again {
-		err = s.handle(h, device, env)
+		err = s.handle(h, device, env, at)
 	}
 	a.err = err
 	s.mu.Lock()
@@ -318,13 +319,13 @@ func (s *server) accept(h Handler, device string, env protocol.Envelope) error {
 
 // handle은 처리기를 부르고 완료를 기록한다. panic은 여기서 잡는다: 시작할 때 다시 처리하는 프레임 하나 때문에
 // 커넥터가 재시작을 되풀이하지 않게. 완료로 기록하지 않으므로 다음 시작 때 한 번 더 시도한다.
-func (s *server) handle(h Handler, device string, env protocol.Envelope) (err error) {
+func (s *server) handle(h Handler, device string, env protocol.Envelope, received time.Time) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			s.Log.Error("프레임 처리 중 panic", "id", env.ID, "panic", p, "stack", string(debug.Stack()))
 		}
 	}()
-	err = h(device, env)
+	err = h(device, env, received)
 	k := frameKey{device, env.ID}
 	s.mu.Lock()
 	if err != nil {

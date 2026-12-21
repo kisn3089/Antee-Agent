@@ -91,13 +91,14 @@ func (r *recorder) begin() {
 	defer r.m.save.Unlock()
 	ctx, cancel := r.m.storeCtx() // 잠금을 기다린 시간은 상한에 넣지 않는다
 	defer cancel()
-	t, err := r.m.store.UpdateThread(ctx, r.threadID, store.ThreadPatch{LastRunID: &r.runID})
-	if err == nil {
-		r.m.emit(upserted(t))
-		err = r.m.store.SaveRun(ctx, store.Run{ID: r.runID, ThreadID: r.threadID, Input: r.input, StartedAt: r.started})
-	}
-	if err != nil {
+	// 실행 기록을 먼저, 따로: 입력 키(Run.Input)가 남아야 같은 run.start를 다시 처리할 때 실행이 또 시작되지 않는다.
+	if err := r.m.store.SaveRun(ctx, store.Run{ID: r.runID, ThreadID: r.threadID, Input: r.input, StartedAt: r.started}); err != nil {
 		r.fail(err)
+	}
+	if t, err := r.m.store.UpdateThread(ctx, r.threadID, store.ThreadPatch{LastRunID: &r.runID}); err != nil {
+		r.fail(err)
+	} else {
+		r.m.emit(upserted(t))
 	}
 }
 

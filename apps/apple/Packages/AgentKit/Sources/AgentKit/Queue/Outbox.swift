@@ -63,9 +63,8 @@ public struct Outbox: Sendable {
     /// 예외: 대화 저장이 필요한 프레임(`run.start`·`thread.update`)이 500(커넥터는 살아 있지만 저장하지 못함, PROTOCOL.md §6B)이면
     /// 그것과 뒤의 같은 종류는 남겨 두고, 저장이 필요 없는 프레임(중단·승인 응답·정지)은 먼저 보낸다. 대화 저장소 장애가 정지 버튼을 막지 않게.
     /// - 남겨 둔 것끼리는 순서를 지킨다(뒤의 `run.start`가 앞의 것을 앞지르지 않음).
-    /// - `agent.halt`가 남겨 둔 `run.start`를 앞질러 들어가면 그 `run.start`를 바로 다시 보낸다. 커넥터는 정지 중인 `run.start`를
-    ///   저장 전에 `error(halted)`로 끝내고 처리 완료로 적으므로, 재개한 뒤 늦게 실행되어 정지 전 지시가 되살아나지 않는다.
-    ///   이 재전송이 실패하면 큐에 남는다(화면에 "보내는 중"으로 보임, PROTOCOL.md §6B 한계).
+    /// - `agent.halt`가 남겨 둔 `run.start`를 앞질러도 된다: 커넥터가 정지보다 먼저 보낸·받은 `run.start`를 재개 뒤에도
+    ///   실행하지 않는다(PROTOCOL.md §6B "정지 전 지시"). 판단은 커넥터 한 곳에서 한다.
     /// - `run.cancel`·승인 응답은 상태 레코드의 runId·approvalId에 답하므로 그 실행의 `run.start`는 이미 처리되었다. 앞지를 수 없다.
     /// 403(해제됨)도 파일을 남긴다: 다시 페어링하면 보낼 수 있고, 버리는 것은 사용자가 정한다.
     /// 재연결(`ConnectionState.connected`)·앱 활성화·새로 넣은 직후에 부른다. 겹쳐 불러도 된다.
@@ -95,22 +94,6 @@ public struct Outbox: Sendable {
                 _ = try await transport.send(frame)
                 try? fm.removeItem(at: url) // 이미 없으면(다른 프로세스가 지움) 그대로 둔다
                 result.sent += 1
-                if type == .string("agent.halt") {
-                    let starts = held.filter { $0.frame.body["type"] == .string("run.start") }
-                    held.removeAll { $0.frame.body["type"] == .string("run.start") }
-                    for h in starts {
-                        do {
-                            _ = try await transport.send(h.frame)
-                            try? fm.removeItem(at: h.url)
-                            result.sent += 1
-                        } catch let error as ConnectorError {
-                            result.stopped = error
-                            return result
-                        } catch {
-                            return result
-                        }
-                    }
-                }
             } catch let error as ConnectorError {
                 if case .rejected = error {
                     try? fm.removeItem(at: url)
@@ -129,6 +112,11 @@ public struct Outbox: Sendable {
             }
         }
         return result
+    }
+
+    /// 아직 보내지 않은 봉투 id들(파일 이름 `<시각 20자리>-<id>.json`에서).
+    public var pendingIDs: Set<String> {
+        Set(pendingNames().map { String($0.dropFirst(21).dropLast(5)) })
     }
 
     /// 아직 보내지 않은 파일 수(화면의 "보내는 중 n개" 표시용).

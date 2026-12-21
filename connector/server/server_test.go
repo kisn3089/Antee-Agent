@@ -264,7 +264,7 @@ func post(t *testing.T, url, device, body string) (int, string) {
 
 func TestFrames(t *testing.T) {
 	c := config(t)
-	c.Handlers = map[string]Handler{"test.ok": func(string, protocol.Envelope) error { return nil }}
+	c.Handlers = map[string]Handler{"test.ok": func(string, protocol.Envelope, time.Time) error { return nil }}
 	srv := start(t, c)
 	for name, tc := range map[string]struct {
 		device, body string
@@ -312,7 +312,7 @@ func TestFramesIdempotent(t *testing.T) {
 	c := config(t)
 	var mu sync.Mutex
 	got := map[string]int{}
-	c.Handlers = map[string]Handler{"test.ok": func(device string, f protocol.Envelope) error {
+	c.Handlers = map[string]Handler{"test.ok": func(device string, f protocol.Envelope, _ time.Time) error {
 		mu.Lock()
 		defer mu.Unlock()
 		got[device+"/"+f.ID]++
@@ -336,15 +336,18 @@ func TestFramesIdempotent(t *testing.T) {
 
 type brokenInbox struct{ Inbox }
 
-func (brokenInbox) Put(string, protocol.Envelope) (bool, error) {
-	return false, errors.New("디스크 가득")
+func (brokenInbox) Put(string, protocol.Envelope) (bool, time.Time, error) {
+	return false, time.Time{}, errors.New("디스크 가득")
 }
 
 // 저장하지 못했으면 처리하지도, 2xx를 주지도 않는다(앱이 큐에서 지우면 유실된다).
 func TestFramesStoreFailure(t *testing.T) {
 	c := config(t)
 	c.Inbox = brokenInbox{c.Inbox}
-	c.Handlers = map[string]Handler{"test.ok": func(string, protocol.Envelope) error { t.Error("저장 실패한 프레임을 처리함"); return nil }}
+	c.Handlers = map[string]Handler{"test.ok": func(string, protocol.Envelope, time.Time) error {
+		t.Error("저장 실패한 프레임을 처리함")
+		return nil
+	}}
 	if code, body := post(t, start(t, c).URL, "a", frame("x", `{"type":"test.ok"}`)); code != 500 || !strings.Contains(body, "store_failed") {
 		t.Errorf("%d %s", code, body)
 	}
@@ -353,7 +356,10 @@ func TestFramesStoreFailure(t *testing.T) {
 // 다른 웹페이지(Origin이 다름)가 사용자의 브라우저로 보낸 POST는 기기 신원이 맞아도 거절한다.
 func TestFramesCrossOrigin(t *testing.T) {
 	c := config(t)
-	c.Handlers = map[string]Handler{"test.ok": func(string, protocol.Envelope) error { t.Error("교차 출처 요청을 처리함"); return nil }}
+	c.Handlers = map[string]Handler{"test.ok": func(string, protocol.Envelope, time.Time) error {
+		t.Error("교차 출처 요청을 처리함")
+		return nil
+	}}
 	req, _ := http.NewRequest("POST", start(t, c).URL+"/v1/frames", strings.NewReader(frame("x", `{"type":"test.ok"}`)))
 	req.Header.Set("Origin", "http://evil.example")
 	resp, err := http.DefaultClient.Do(req)
@@ -386,7 +392,7 @@ func TestInboxRestart(t *testing.T) {
 	}
 	in := open()
 	for _, id := range []string{"done", "lost"} {
-		if first, err := in.Put("dev-a", env(id)); !first || err != nil {
+		if first, _, err := in.Put("dev-a", env(id)); !first || err != nil {
 			t.Fatal(first, err)
 		}
 	}
@@ -408,7 +414,7 @@ func TestInboxRestart(t *testing.T) {
 	in = open()
 	c.Inbox = in
 	var got []string
-	c.Handlers = map[string]Handler{"test.ok": func(_ string, f protocol.Envelope) error { got = append(got, f.ID); return nil }}
+	c.Handlers = map[string]Handler{"test.ok": func(_ string, f protocol.Envelope, _ time.Time) error { got = append(got, f.ID); return nil }}
 	srv := start(t, c)
 	for _, id := range []string{"done", "lost", "half"} { // 앞의 둘은 이미 받은 id, half는 2xx를 못 받아 앱이 다시 보낸 것
 		if code, body := post(t, srv.URL, "a", frame(id, `{"type":"test.ok"}`)); code != 204 {
@@ -533,7 +539,7 @@ func TestHandlerPanicKeepsFrame(t *testing.T) {
 		}
 		c := config(t)
 		c.Inbox = in
-		c.Handlers = map[string]Handler{"test.ok": func(string, protocol.Envelope) error { runs++; panic("처리기 버그") }}
+		c.Handlers = map[string]Handler{"test.ok": func(string, protocol.Envelope, time.Time) error { runs++; panic("처리기 버그") }}
 		srv := start(t, c)
 		if code, body := post(t, srv.URL, "a", frame("x", `{"type":"test.ok"}`)); code != 204 {
 			t.Fatalf("%d %s", code, body)
@@ -625,7 +631,7 @@ func TestHandlerFailureIsRetried(t *testing.T) {
 	entered, release := make(chan struct{}, 8), make(chan struct{})
 	c := config(t)
 	c.Inbox = in
-	c.Handlers = map[string]Handler{"test.ok": func(string, protocol.Envelope) error {
+	c.Handlers = map[string]Handler{"test.ok": func(string, protocol.Envelope, time.Time) error {
 		entered <- struct{}{}
 		<-release
 		mu.Lock()
@@ -716,5 +722,31 @@ func TestStreamSnapshotExtra(t *testing.T) {
 	publish(t, c.Hub, status("working"))
 	if _, env := next(); env.ID != "s-working" {
 		t.Errorf("스냅숏 뒤 이벤트 %s", env.ID)
+	}
+}
+
+// 수신함은 처음 받은 시각을 남기고, 다시 온 같은 프레임과 다음 시작의 재처리에도 그 시각을 준다(킬 스위치가 정지 전 프레임을 가린다).
+func TestInboxReceivedAt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "inbox.jsonl")
+	in, err := OpenInbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, _ := parseFrame([]byte(frame("x", `{"type":"test.ok"}`)))
+	_, at, err := in.Put("dev", env)
+	if err != nil || at.IsZero() {
+		t.Fatal(at, err)
+	}
+	if first, again, _ := in.Put("dev", env); first || !again.Equal(at) {
+		t.Errorf("다시 온 프레임의 시각 %v, want %v", again, at)
+	}
+	in.Close()
+	in, err = OpenInbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	if p := in.Pending(); len(p) != 1 || !p[0].At.Equal(at) {
+		t.Errorf("재처리 시각 %+v, want %v", p, at)
 	}
 }

@@ -191,7 +191,7 @@ func (m *Manager) saveInput(device, frameID string, b protocol.RunStart) (store.
 }
 
 // threadUpdate는 제목·보관을 바꾼다. 값을 정하는 요청이라 같은 프레임으로 두 번 불려도 결과가 같다.
-func (m *Manager) threadUpdate(_ string, f protocol.Envelope) error {
+func (m *Manager) threadUpdate(_ string, f protocol.Envelope, _ time.Time) error {
 	var b protocol.ThreadUpdate
 	if err := decode(f.Body, &b); err != nil || b.ThreadID == "" || b.Title == nil && b.Archived == nil {
 		return m.fail(f, protocol.CodeInvalidBody, "thread.update에는 threadId와 title·archived 중 하나가 필요합니다", err)

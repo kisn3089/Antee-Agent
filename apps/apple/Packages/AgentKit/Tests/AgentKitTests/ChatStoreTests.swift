@@ -305,4 +305,23 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         welcome("B")
         #expect(store.canSend(to: "hermes"))
     }
+
+    /// 커넥터가 다시 시작해도 아직 큐에 있는(커넥터가 받기 전인) 메시지는 풀지 않는다: 큐가 비면 곧 실행될 메시지다.
+    @Test func restartKeepsQueuedMessageBlocked() async throws {
+        let fake = FakeConnector()
+        fake.replyFrames(.status(503))
+        let store = ChatStore(outbox: try tempOutbox(), backoff: Backoff(base: .milliseconds(20), cap: .milliseconds(20)))
+        let stream = Task { await store.run(transport: InMemoryTransport(connector: fake)) }
+        defer { stream.cancel() }
+        await eventually { store.connection == .connected }
+        func welcome(_ instance: String) {
+            store.apply(.frame(env(#"{"v":1,"id":"w\#(instance)","ch":"antee","ts":"2026-12-17T09:00:00Z","body":{"type":"welcome","connectorVersion":"1","agui":"1.0","status":"s","agents":[],"instance":"\#(instance)"}}"#)))
+        }
+        welcome("A")
+        store.send("하나", to: "hermes")
+        welcome("B") // 아직 503으로 큐에 있다
+        await eventually { store.pendingCount == 0 } // 백오프로 다시 보내 2xx
+        #expect(fake.frames.count == 2)
+        #expect(!store.canSend(to: "hermes")) // 커넥터가 이제 받았으니 RUN_STARTED를 기다린다
+    }
 }

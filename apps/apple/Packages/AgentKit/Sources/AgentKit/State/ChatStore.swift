@@ -171,9 +171,11 @@ public final class ChatStore {
         }
     }
 
+    /// 아직 큐에 있는 메시지는 풀지 않는다: 커넥터가 받기 전이라 곧 실행될 수 있고, 풀면 같은 대화에 run.start가 겹쳐 나간다.
     private func releaseUnstarted() {
+        let queued = outbox?.pendingIDs ?? []
         for t in transcripts.values {
-            for item in t.items where item.runId == nil {
+            for item in t.items where item.runId == nil && !queued.contains(item.id) {
                 if case .message(let m) = item.kind, m.role == .user, m.failure == nil { released.insert(item.id) }
             }
         }

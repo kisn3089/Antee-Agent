@@ -26,8 +26,15 @@ import (
 	"antee/connector/store"
 )
 
-// callTimeout은 프레임 하나를 처리하며 에이전트에 보내는 요청(실행 시작·응답·중단)의 상한이다.
+// callTimeout은 프레임 하나를 처리하며 에이전트에 보내는 요청(응답·중단)의 상한이다.
 const callTimeout = 30 * time.Second
+
+// startTimeout은 실행 시작 요청의 상한이다. 종료 신호가 와도 이 요청은 자르지 않고 Wait가 기다리므로, 종료 예산
+// (HTTP Shutdown 5초 + 이 값)이 launchd 기본 ExitTimeOut 20초 안에 들어가게 정한다(cmd/connector shutdownTimeout).
+const startTimeout = 10 * time.Second
+
+// errClosing은 Wait를 부른 뒤 온 run.start다. 처리하지 않은 프레임으로 남아 다음 시작 때 처리된다.
+var errClosing = errors.New("session: 커넥터 종료 중")
 
 // keepFinished는 에이전트마다 남겨 둘 끝난 실행 레코드 수다. 넘으면 오래된 것부터 지운다(레코드 상한 256, §4.3).
 const keepFinished = 16
@@ -51,7 +58,11 @@ type Manager struct {
 
 	save sync.Mutex // 저장 + Publish를 한 묶음으로: 기록의 순서와 기기들이 받는 순서를 같게 한다. mu보다 먼저 잡는다
 
+	calls  sync.WaitGroup // 진행 중인 start. Wait가 이것을 먼저 기다려 그 뒤 wg.Go가 불리지 않게 한다
+	closed bool           // Wait를 불렀다(mu)
+
 	mu         sync.Mutex
+	lastHalt   time.Time          // 마지막으로 정지한 시각(재개 뒤에도 남는다). 이보다 먼저 보낸·받은 run.start는 실행하지 않는다
 	runs       map[string]string  // 진행 중인 runId → agentId
 	cancelling map[string]bool    // 앱이 중단을 요청한 runId
 	answers    map[string]*answer // approvalId → 앱이 보낸(보내는 중인) 응답. 기록으로 옮기면 지운다
@@ -59,16 +70,19 @@ type Manager struct {
 	halted     *haltState // nil이 아니면 킬 스위치가 켜져 있다
 }
 
-// haltState는 킬 스위치 상태 파일(haltPath)의 내용이다. 파일이 있으면 정지 상태이고 재시작해도 유지된다.
+// haltState는 킬 스위치 상태 파일(haltPath)의 내용이다. 파일이 있고 resumedAt이 없으면 정지 상태이고 재시작해도 유지된다.
+// 재개하면 파일을 지우지 않고 resumedAt을 적는다: 마지막 정지 시각(at)이 재시작 뒤에도 남아야 정지 전 지시를 가린다.
+// resumedAt이 없는 옛 파일은 정지 상태로 읽힌다.
 type haltState struct {
-	Reason string `json:"reason"`
-	At     string `json:"at"`
+	Reason    string `json:"reason"`
+	At        string `json:"at"`
+	ResumedAt string `json:"resumedAt,omitempty"`
 }
 
 // New의 ctx는 커넥터 수명이다. 취소하면 진행 중인 Pump가 돌아오고 Wait가 끝난다.
 // hub는 보통 server.Hub다. 이전 실행이 답을 못 받고 남긴 승인 기록은 여기서 expired로 닫는다(기다리는 승인은 메모리에만 있다).
 // 에이전트마다 기본 채팅이 없으면 만든다(PROTOCOL.md §6B).
-// haltPath는 킬 스위치 상태 파일이다. 파일이 있으면(읽지 못해도) 정지 상태로 시작해 에이전트 런타임을 다시 내린다:
+// haltPath는 킬 스위치 상태 파일이다. 정지 상태이거나 읽지 못하면 정지 상태로 시작해 에이전트 런타임을 다시 내린다:
 // 커넥터가 꺼진 사이 누가 게이트웨이를 켰을 수 있다.
 func New(ctx context.Context, hub Hub, st store.Store, drivers map[string]agent.Driver, log *slog.Logger, haltPath string) *Manager {
 	m := &Manager{ctx: ctx, hub: hub, store: st, drivers: drivers, log: log, haltPath: haltPath,
@@ -84,12 +98,20 @@ func New(ctx context.Context, hub Hub, st store.Store, drivers map[string]agent.
 		return m
 	}
 	var h haltState
-	if err != nil || json.Unmarshal(b, &h) != nil || h.Reason == "" {
-		h = haltState{Reason: "킬 스위치 상태 파일을 읽지 못함", At: now()} // 놓치는 쪽보다 멈추는 쪽
+	valid := err == nil && json.Unmarshal(b, &h) == nil && h.Reason != ""
+	if !valid {
+		h = haltState{Reason: "킬 스위치 상태 파일을 읽지 못함"} // 놓치는 쪽보다 멈추는 쪽
 	}
-	if _, err := time.Parse(time.RFC3339, h.At); err != nil {
-		h.At = now()
+	at, err := time.Parse(time.RFC3339, h.At)
+	if err != nil {
+		at = time.Now() // 정지 시각을 모르면 지금: 지금까지 보낸 지시를 모두 가린다
+		h.At = stamp(at)
 	}
+	m.lastHalt = at
+	if _, err := time.Parse(time.RFC3339, h.ResumedAt); valid && err == nil {
+		return m // 재개한 뒤에 꺼졌다
+	}
+	h.ResumedAt = ""
 	m.halted = &h
 	m.stop(h, nil)
 	return m
@@ -113,14 +135,51 @@ func (m *Manager) Handlers() map[string]server.Handler {
 //
 // shortcut: 진행 중인 실행·기다리는 승인은 메모리에만 있다. 재시작하면 Hermes 실행은 계속 돌지만 다시 붙지 않아
 // 보이지 않고, 그 승인 응답은 unknown_prompt가 된다. 진행 중인 runId를 Inbox처럼 디스크에 두고 시작할 때 Pump를 다시 붙일 때 해결.
-func (m *Manager) Wait() { m.wg.Wait() }
+// 종료 순서(cmd/connector): HTTP Shutdown → (늦으면 Close) → Wait. Wait는 진행 중인 start(실행 시작 요청 포함)를 먼저 기다리고,
+// 그 뒤 온 start는 errClosing으로 돌려보내 Pump가 새로 생기지 않게 한다.
+func (m *Manager) Wait() {
+	m.mu.Lock()
+	m.closed = true
+	m.mu.Unlock()
+	m.calls.Wait()
+	m.wg.Wait()
+}
+
+// enter는 start 하나를 시작한다. Wait 뒤면 false.
+func (m *Manager) enter() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return false
+	}
+	m.calls.Add(1)
+	return true
+}
+
+// beforeHalt는 run.start가 마지막 정지보다 먼저 보낸(봉투 ts, 기기 시계) 것이거나 먼저 받은(received, 커넥터 시계) 것인가다.
+// 받은 시각은 기기 시계와 상관없이 수신함 재처리를 막고, 봉투 ts는 정지 전에 기기 큐에 쌓였다 늦게 온 것을 막는다.
+// 받은 시각을 모르면(0, 옛 수신함 기록) 정지 전으로 본다.
+func (m *Manager) beforeHalt(f protocol.Envelope, received time.Time) bool {
+	m.mu.Lock()
+	last := m.lastHalt
+	m.mu.Unlock()
+	if last.IsZero() {
+		return false
+	}
+	ts, err := time.Parse(time.RFC3339, f.TS)
+	return err != nil || ts.Before(last) || received.Before(last)
+}
 
 // start는 사용자 메시지를 저장해 모든 기기에 보이고, 실행 접수까지만 기다린다. 이벤트는 고루틴에서 받는다.
 // 저장하지 못하면 실행을 시작하지 않고 에러를 돌려준다(→ 500, 앱이 큐에 두고 다시 보낸다).
 // 두 번 불려도(재시작·재전송) 대화·메시지·실행은 하나다: 실행은 입력 키(Run.Input)로 저장해 두고 이미 있으면 건너뛴다.
 // shortcut: 접수와 그 실행의 저장(recorder.begin) 사이에 죽거나 저장에 실패하면 다시 처리할 때 한 번 더 실행된다
 // (멱등 키를 Hermes에 넘길 방법이 없음), Hermes가 요청 키를 받게 되면 그것으로 막는다. 접수한 뒤에는 에러를 돌려주지 않는다.
-func (m *Manager) start(device string, f protocol.Envelope) error {
+func (m *Manager) start(device string, f protocol.Envelope, received time.Time) error {
+	if !m.enter() {
+		return errClosing
+	}
+	defer m.calls.Done()
 	var b protocol.RunStart
 	if err := decode(f.Body, &b); err != nil || b.AgentID == "" || b.Input == "" || len(b.ThreadID) > maxThreadID {
 		return m.fail(f, protocol.CodeInvalidBody, "run.start에는 agentId와 input이 필요합니다", err)
@@ -130,7 +189,10 @@ func (m *Manager) start(device string, f protocol.Envelope) error {
 		return m.fail(f, protocol.CodeUnknownAgent, "모르는 agentId: "+b.AgentID, nil)
 	}
 	if m.isHalted() {
-		return m.fail(f, protocol.CodeHalted, "킬 스위치가 켜져 있습니다. 확인 후 재개하세요", nil)
+		return m.fail(f, protocol.CodeHalted, msgHalted, nil)
+	}
+	if m.beforeHalt(f, received) {
+		return m.fail(f, protocol.CodeHalted, "정지 전에 보낸 메시지라 실행하지 않았습니다. 필요하면 다시 보내세요", nil)
 	}
 	thread, err := m.saveInput(device, f.ID, b)
 	if errors.Is(err, errOtherAgent) {
@@ -152,8 +214,11 @@ func (m *Manager) start(device string, f protocol.Envelope) error {
 	if err := m.ctx.Err(); err != nil {
 		return err // 종료 중: 처리하지 않은 프레임으로 남겨 다음 시작 때 실행한다(204로 잃지 않게)
 	}
-	// 커넥터 수명 ctx를 떼어 낸다: 종료 신호가 보낸 요청을 중간에 잘라 접수 여부를 모르게 만들지 않게(상한은 그대로).
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.ctx), callTimeout)
+	if m.isHalted() { // 저장하는 사이 정지했을 수 있다
+		return m.fail(f, protocol.CodeHalted, msgHalted, nil)
+	}
+	// 커넥터 수명 ctx를 떼어 낸다: 종료 신호가 보낸 요청을 중간에 잘라 접수 여부를 모르게 만들지 않게. Wait가 이 요청을 기다린다.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.ctx), startTimeout)
 	defer cancel()
 	runID, err := d.Start(ctx, thread.AgentSessionID, b.Input)
 	if err != nil {
@@ -171,7 +236,9 @@ func (m *Manager) start(device string, f protocol.Envelope) error {
 	return nil
 }
 
-func (m *Manager) cancel(_ string, f protocol.Envelope) error {
+const msgHalted = "킬 스위치가 켜져 있습니다. 확인 후 재개하세요"
+
+func (m *Manager) cancel(_ string, f protocol.Envelope, _ time.Time) error {
 	var b protocol.RunCancel
 	if err := decode(f.Body, &b); err != nil || b.RunID == "" {
 		return m.fail(f, protocol.CodeInvalidBody, "run.cancel에는 runId가 필요합니다", err)
@@ -196,7 +263,7 @@ func (m *Manager) cancel(_ string, f protocol.Envelope) error {
 	return nil
 }
 
-func (m *Manager) approve(device string, f protocol.Envelope) error {
+func (m *Manager) approve(device string, f protocol.Envelope, _ time.Time) error {
 	var b protocol.ApprovalRespond
 	if err := decode(f.Body, &b); err != nil || b.ApprovalID == "" || b.Decision == "" {
 		return m.fail(f, protocol.CodeInvalidBody, "approval.respond에는 approvalId와 decision이 필요합니다", err)
@@ -209,7 +276,7 @@ func (m *Manager) approve(device string, f protocol.Envelope) error {
 	return m.respond(f, b.ApprovalID, &answer{decision: b.Decision, device: device}, func(ctx context.Context, d agent.Driver) error { return d.Approve(ctx, b.ApprovalID, b.Decision) })
 }
 
-func (m *Manager) clarify(device string, f protocol.Envelope) error {
+func (m *Manager) clarify(device string, f protocol.Envelope, _ time.Time) error {
 	var b protocol.ClarifyRespond
 	if err := decode(f.Body, &b); err != nil || b.ApprovalID == "" {
 		return m.fail(f, protocol.CodeInvalidBody, "clarify.respond에는 approvalId와 answer가 필요합니다", err)
@@ -256,8 +323,9 @@ func (m *Manager) Halt(reason string) {
 		m.mu.Unlock()
 		return
 	}
-	h := haltState{Reason: reason, At: now()}
-	m.halted = &h
+	t := time.Now()
+	h := haltState{Reason: reason, At: stamp(t)}
+	m.halted, m.lastHalt = &h, t
 	runs := maps.Clone(m.runs)
 	m.mu.Unlock()
 	m.log.Error("킬 스위치 작동", "reason", reason)
@@ -341,7 +409,7 @@ func (m *Manager) isHalted() bool {
 	return m.halted != nil
 }
 
-func (m *Manager) haltFrame(_ string, f protocol.Envelope) error {
+func (m *Manager) haltFrame(_ string, f protocol.Envelope, _ time.Time) error {
 	var b protocol.AgentHalt
 	if err := decode(f.Body, &b); err != nil {
 		return m.fail(f, protocol.CodeInvalidBody, "agent.halt 본문이 잘못되었습니다", err)
@@ -352,7 +420,7 @@ func (m *Manager) haltFrame(_ string, f protocol.Envelope) error {
 
 // resume은 런타임을 다시 켜고 상태 파일과 halt 레코드를 지운다. 하나라도 실패하면 이미 켠 런타임을 다시 내리고
 // 정지 상태를 유지한다(켜진 런타임과 "정지됨" 표시가 어긋나지 않게).
-func (m *Manager) resume(_ string, f protocol.Envelope) error {
+func (m *Manager) resume(_ string, f protocol.Envelope, _ time.Time) error {
 	var b protocol.AgentResume
 	if err := decode(f.Body, &b); err != nil {
 		return m.fail(f, protocol.CodeInvalidBody, "agent.resume 본문이 잘못되었습니다", err)
@@ -380,8 +448,12 @@ func (m *Manager) resume(_ string, f protocol.Envelope) error {
 			return undo("에이전트를 다시 켜지 못했습니다", err)
 		}
 	}
-	if err := os.Remove(m.haltPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return undo("킬 스위치 상태 파일을 지우지 못했습니다", err)
+	m.mu.Lock()
+	h := *m.halted
+	m.mu.Unlock()
+	h.ResumedAt = now()
+	if err := writeHalt(m.haltPath, h); err != nil { // 지우지 않는다: 정지 시각을 남긴다(haltState)
+		return undo("킬 스위치 상태 파일을 쓰지 못했습니다", err)
 	}
 	m.mu.Lock()
 	m.halted = nil

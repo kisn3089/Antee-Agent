@@ -50,8 +50,7 @@ private func files(_ box: Outbox) throws -> [String] {
         #expect(try files(box).isEmpty)
     }
 
-    /// 대화 저장이 안 될 때(500) run.start는 남기고 정지·승인 응답은 먼저 보낸다. 정지가 들어가면 앞선 run.start를 바로 다시 보내
-    /// 커넥터가 정지 중으로 끝내게 한다(재개 뒤 늦게 실행되지 않게).
+    /// 대화 저장이 안 될 때(500) run.start는 남기고 정지·승인 응답은 먼저 보낸다. 남겨 둔 것끼리는 순서를 지킨다.
     @Test func storeFailureDoesNotBlockHalt() async throws {
         let box = try Outbox(container: tempContainer())
         let start1 = try Envelope(ch: Channel.antee, body: Antee.RunStart(agentId: "a", input: "1"))
@@ -63,13 +62,13 @@ private func files(_ box: Outbox) throws -> [String] {
         let c = FakeConnector()
         c.replyFrames(.status(500, errorData("store_failed")))
         let r = await box.flush(via: InMemoryTransport(connector: c))
-        #expect(c.frames == [start1, answer, halt, start1]) // title·start2는 남겨 둔 start1을 앞지르지 않는다
-        #expect(r.sent == 3 && r.stopped == .unavailable(status: 500) && r.rejected.isEmpty)
-        #expect(try files(box).count == 2) // title·start2: 다음 비우기에 순서대로
+        #expect(c.frames == [start1, answer, halt]) // title·start2는 남겨 둔 start1을 앞지르지 않는다
+        #expect(r.sent == 2 && r.stopped == .unavailable(status: 500) && r.rejected.isEmpty)
+        #expect(box.pendingIDs == [start1.id, title.id, start2.id])
 
         let again = await box.flush(via: InMemoryTransport(connector: c))
-        #expect(again == FlushResult(sent: 2))
-        #expect(c.frames.suffix(2) == [title, start2])
+        #expect(again == FlushResult(sent: 3))
+        #expect(c.frames.suffix(3) == [start1, title, start2])
     }
 
     @Test func rejected4xxIsDeletedAndReported() async throws {
