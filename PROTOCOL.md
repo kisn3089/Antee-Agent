@@ -517,10 +517,10 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
   - 커넥터가 시작할 때 설정된 에이전트마다 없으면 만든다(있으면 그대로). 메시지가 없어도 목록에 있는 유일한 대화다. `threadId`는 무작위 130비트이고 다른 대화처럼 Hermes `session_id`로 쓴다.
   - **찾는 법:** `thread.list`는 기본 채팅을 늘 맨 앞에 둔다. 그래서 재연결 스냅샷과 첫 쪽에 있다. 사이드 채팅이 더 최근이어도 같고, 다음 쪽에 다시 나오지 않는다. 만들지 못했으면(저장 실패, 로그에만 남음) 다음 시작 때까지 목록에 없으므로, 앱은 `main`이 없는 경우도 견뎌야 한다.
   - 보관할 수 없다: `thread.update {archived: true}`는 `error(invalid_body)`이고 함께 온 제목도 바꾸지 않는다.
-  - 앱은 제목 대신 "기본 채팅"을 보인다. 커넥터가 넣는 `title`도 "기본 채팅"(`auto`)이고 첫 메시지로 바꾸지 않는다. 에이전트 제목(별도 PR)도 기본 채팅에는 묻지 않는다.
+  - 앱은 제목 대신 "기본 채팅"을 보인다. 커넥터가 넣는 `title`도 "기본 채팅"(`auto`)이고 첫 메시지로 바꾸지 않는다. 에이전트 제목도 기본 채팅에는 묻지 않는다(커넥터가 Hermes에 제목 요청을 보내지 않음).
 - **진행 상태는 Thread에 넣지 않는다.** 대화의 "실행 중·승인 대기·오류" 표시는 상태 레코드(`run/<runId>`)로만 판단한다(AGENTS.md). 구현 때 실행 레코드에 `threadId`를 실어 보낼지(스키마 필드 추가), 앱이 `lastRunId`로 찾을지는 ADR-031 열린 질문.
 - **삭제(`thread.delete`)는 없다(사용자 결정).** `archived: true`는 목록에서 숨기기만 하고 기록과 Hermes 세션은 그대로 둔다.
-- **제목:** 대화가 생길 때 `titleSource: auto`(첫 메시지 앞 40자)로 시작하고, 에이전트 제목이 오면 `titleSource: agent`로 저장하고 `thread.upserted`로 바꾼다. Hermes는 실행이 끝날 때와 30초 뒤에 `GET /api/sessions/{threadId}`의 `session.title`을 읽는다(캡처 `connector/adapters/hermes/testdata/title.*`: 실행이 끝났을 때 이미 모델 제목이 있음). 제목이 바뀌었을 때만 보낸다. 에이전트 제목은 제어 문자·줄바꿈을 공백으로 바꾸고 100자에서 자른다. `user` 제목과 기본 채팅 제목은 바꾸지 않는다. 끝내 오지 않아도 오류 메시지는 없다. 제목을 얻으려는 커넥터의 요청은 앱에 이벤트·상태 레코드·대화로 보이지 않는다(DESIGN.md ADR-031).
+- **제목:** 대화가 생길 때 `titleSource: auto`(첫 메시지 앞 40자)로 시작하고, 에이전트 제목이 오면 `titleSource: agent`로 저장하고 `thread.upserted`로 바꾼다. Hermes는 실행이 끝날 때와 30초 뒤에 `GET /api/sessions/{threadId}`의 `session.title`을 읽는다(캡처 `connector/adapters/hermes/testdata/title.*`: 실행이 끝났을 때 이미 모델 제목이 있음). 제목이 바뀌었을 때만 보낸다. 에이전트 제목은 제어 문자·줄바꿈을 공백으로 바꾸고, 보이지 않는 서식 문자(`unicode.Cf`: 방향 바꾸기·폭 없는 공백 등, 이모지용 U+200D 제외)는 지우고, 100자에서 자른다(자동 제목·미리보기도 같음). `thread.update`의 사용자 제목은 그런 문자가 있으면 `invalid_body`로 거절한다. `user` 제목 대화와 기본 채팅에는 제목을 묻지 않는다. 끝내 오지 않아도 오류 메시지는 없다. 제목을 얻으려는 커넥터의 요청은 앱에 이벤트·상태 레코드·대화로 보이지 않는다(DESIGN.md ADR-031).
 
 **사용자 메시지를 모든 기기에 (에코):** `run.start`를 처리할 때 커넥터는 사용자 메시지를 저장한 뒤 그 대화에 AG-UI `TEXT_MESSAGE_START {role: "user", messageId: <run.start 봉투 id>}` → `TEXT_MESSAGE_CONTENT {delta: input}` → `TEXT_MESSAGE_END`를 `RUN_STARTED`보다 먼저 보낸다(봉투 `threadId` 포함, `runId`는 아직 없음). 보낸 기기는 같은 messageId라 중복 없이 확정 표시로 바꾸고, 다른 기기는 새 메시지로 붙인다. 지금은 사용자 메시지가 보낸 기기에만 있다.
 

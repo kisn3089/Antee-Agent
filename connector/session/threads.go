@@ -229,6 +229,12 @@ const titleTimeout = 5 * time.Second
 // retitle은 끝난 실행의 대화 제목을 에이전트에게서 읽어 저장한다. 실패해도 대화·실행에는 영향이 없고 앱에도 알리지 않는다
 // (제목은 첫 메시지 앞부분으로 남는다). 제목 글은 로그에 남기지 않는다. 커넥터가 꺼지면 기다리지 않고 돌아온다.
 func (m *Manager) retitle(d agent.Driver, threadID, sessionID string) {
+	ctx, cancel := m.storeCtx()
+	t, err := m.store.Thread(ctx, threadID)
+	cancel()
+	if err != nil || titleFixed(t) {
+		return // 더 묻지 않는다. 읽기 실패는 저장할 때도 실패할 것이라 묻지 않는다
+	}
 	for _, wait := range m.titleDelays {
 		select {
 		case <-m.ctx.Done():
@@ -263,7 +269,7 @@ func (m *Manager) setAgentTitle(threadID, title string) bool {
 		m.log.Error("대화를 읽지 못해 에이전트 제목을 저장하지 못함", "thread", threadID, "err", err)
 		return false
 	}
-	if t.Main || store.TitleRank(t.TitleSource) > store.TitleRank(protocol.TitleAgent) {
+	if titleFixed(t) { // 읽는 사이 사용자가 이름을 바꿨을 수 있다
 		return false
 	}
 	if t.Title == title && t.TitleSource == protocol.TitleAgent {
@@ -278,9 +284,19 @@ func (m *Manager) setAgentTitle(threadID, title string) bool {
 	return true
 }
 
-func validTitle(s string) bool {
-	return strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= maxTitleRunes && !strings.ContainsFunc(s, unicode.IsControl)
+// titleFixed는 에이전트 제목으로 바꾸지 않는 대화인가다: 기본 채팅("기본 채팅" 유지), 사용자가 바꾼 제목.
+func titleFixed(t store.Thread) bool {
+	return t.Main || store.TitleRank(t.TitleSource) > store.TitleRank(protocol.TitleAgent)
 }
+
+func validTitle(s string) bool {
+	return strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= maxTitleRunes &&
+		!strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || hidden(r) })
+}
+
+// hidden은 보이지 않는 서식 문자(unicode.Cf: 방향 바꾸기 U+202E, 폭 없는 공백 U+200B 등)다. 제목을 다른 글처럼 보이게
+// 꾸미는 데 쓰인다. 폭 없는 이음(U+200D)은 가족·직업 이모지를 잇는 데 필요해 둔다.
+func hidden(r rune) bool { return unicode.Is(unicode.Cf, r) && r != '\u200d' }
 
 // announce는 대화의 지금 모습을 모든 기기에 알린다. m.save를 잡고 부른다: 저장 순서와 보내는 순서가 어긋나면
 // 앱(전체 교체)에 옛 모습이 남는다.
@@ -325,8 +341,14 @@ func inputKey(device, frameID string) string {
 	return base32.StdEncoding.EncodeToString(sum[:])[:26] // 130비트, rand.Text와 같은 모양
 }
 
-// clip은 글을 목록에 보일 한 줄로 만든다: 줄바꿈·제어 문자를 공백으로, 앞 n자만.
+// clip은 글을 목록에 보일 한 줄로 만든다: 줄바꿈·제어 문자를 공백으로, 보이지 않는 서식 문자는 지우고, 앞 n자만.
 func clip(s string, n int) string {
+	s = strings.Map(func(r rune) rune {
+		if hidden(r) {
+			return -1
+		}
+		return r
+	}, s)
 	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 	if r := []rune(s); len(r) > n {
 		return string(r[:n])

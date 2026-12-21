@@ -28,4 +28,9 @@ func (s TitleSuite) Check(t testing.TB) {
 	if _, err := s.Down.Title(ctx, s.Titled); err == nil {
 		t.Error("닿지 못하는 에이전트의 Title이 에러 없음")
 	}
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := s.Driver.Title(cctx, s.Titled); err == nil {
+		t.Error("취소된 ctx로 부른 Title이 에러 없음")
+	}
 }

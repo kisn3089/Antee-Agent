@@ -1000,12 +1000,8 @@ func errorCode(env protocol.Envelope, code string) bool {
 	return json.Unmarshal(env.Body, &e) == nil && e.Type == protocol.MsgError && e.Code == code
 }
 
-// fastTitles는 실행이 끝난 뒤 제목 읽기를 기다림 없이 n번 하게 한다. New가 값을 복사하므로 newRig 전에 부른다.
-func fastTitles(t *testing.T, n int) {
-	old := titleDelays
-	titleDelays = make([]time.Duration, n)
-	t.Cleanup(func() { titleDelays = old })
-}
+// fastTitles는 실행이 끝난 뒤 제목 읽기를 기다림 없이 n번 하게 한다. 첫 run.start 전에 부른다.
+func (r *rig) fastTitles(n int) { r.m.titleDelays = make([]time.Duration, n) }
 
 // titleCalls는 Title 호출을 정확히 n번 받는다(그 뒤 100ms 안에 더 오면 실패).
 func titleCalls(t *testing.T, ch <-chan string, n int) []string {
@@ -1029,7 +1025,6 @@ func titleCalls(t *testing.T, ch <-chan string, n int) []string {
 
 // 에이전트 제목(DESIGN.md ADR-031): 실행이 끝나면 읽어 다듬어 저장하고 알린다. 늦게 생기면 다음 읽기에서 잡는다.
 func TestAgentTitle(t *testing.T) {
-	fastTitles(t, 3)
 	d := newFake()
 	d.titleCalls = make(chan string, 16)
 	d.title = func(n int) (string, error) {
@@ -1039,6 +1034,7 @@ func TestAgentTitle(t *testing.T) {
 		return " 오늘 날씨\n이야기\x07 ", nil
 	}
 	r, _ := newRig(t, t.TempDir(), d, nil)
+	r.fastTitles(3)
 	ch, _ := r.stream()
 	r.start("1", "t", "오늘 날씨 이야기를 짧게 해줘")
 	close(d.events)
@@ -1070,7 +1066,7 @@ func TestAgentTitle(t *testing.T) {
 	}
 }
 
-// 사용자가 바꾼 제목과 기본 채팅 제목은 덮지 않고, 더 읽지도 않는다.
+// 사용자가 바꾼 제목과 기본 채팅 제목은 덮지 않고, 에이전트에게 묻지도 않는다.
 func TestAgentTitleKeepsUserAndMain(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -1079,11 +1075,11 @@ func TestAgentTitleKeepsUserAndMain(t *testing.T) {
 		want string
 	}{{"user", true, false, "내 제목"}, {"main", false, true, mainTitle}} {
 		t.Run(c.name, func(t *testing.T) {
-			fastTitles(t, 3)
 			d := newFake()
 			d.titleCalls = make(chan string, 16)
 			d.title = func(int) (string, error) { return "에이전트 제목", nil }
 			r, _ := newRig(t, t.TempDir(), d, nil)
+			r.fastTitles(3)
 			thread := "t"
 			if c.main {
 				thread = r.threads(protocol.ThreadList{AgentID: "mini"}).Threads[0].ThreadID
@@ -1096,7 +1092,7 @@ func TestAgentTitleKeepsUserAndMain(t *testing.T) {
 				}
 			}
 			close(d.events)
-			titleCalls(t, d.titleCalls, 1)
+			titleCalls(t, d.titleCalls, 0)
 			for _, th := range r.threads(protocol.ThreadList{AgentID: "mini"}).Threads {
 				if th.ThreadID == thread && th.Title != c.want {
 					t.Errorf("제목 %q (%s); want %q", th.Title, th.TitleSource, c.want)
@@ -1108,11 +1104,11 @@ func TestAgentTitleKeepsUserAndMain(t *testing.T) {
 
 // 제목을 읽지 못해도 횟수 상한까지만 읽고, 대화는 첫 메시지 제목으로 남으며 앱에 오류를 보내지 않는다.
 func TestAgentTitleFailureIsHarmless(t *testing.T) {
-	fastTitles(t, 3)
 	d := newFake()
 	d.titleCalls = make(chan string, 16)
 	d.title = func(int) (string, error) { return "", errors.New("hermes: HTTP 500") }
 	r, _ := newRig(t, t.TempDir(), d, nil)
+	r.fastTitles(3)
 	ch, _ := r.stream()
 	r.start("1", "t", "글")
 	close(d.events)
@@ -1126,4 +1122,18 @@ func TestAgentTitleFailureIsHarmless(t *testing.T) {
 		t.Errorf("목록 %+v", l)
 	}
 	r.start("2", "t", "다음 글") // 대화는 그대로 이어진다
+}
+
+// 보이지 않는 서식 문자(방향 바꾸기·폭 없는 공백)는 자동·에이전트 제목에서 지우고, 사용자 제목으로는 받지 않는다.
+// 이모지를 잇는 폭 없는 이음(U+200D)은 둔다.
+func TestHiddenFormatChars(t *testing.T) {
+	family := "👨\u200d👩\u200d👧"
+	if got := clip("a\u202eb\u200bc\ufeff "+family, 40); got != "abc "+family {
+		t.Errorf("clip = %q", got)
+	}
+	for s, want := range map[string]bool{"\u202e가나": false, "가\u200b나": false, "가\u2066나": false, family + " 가족": true, "가나": true} {
+		if validTitle(s) != want {
+			t.Errorf("validTitle(%q) = %v", s, !want)
+		}
+	}
 }

@@ -422,6 +422,9 @@ func TestDriverTitle(t *testing.T) {
 			w.Write(titled)
 		case r.URL.Path == "/api/sessions/untitled":
 			w.Write(untitled)
+		case r.URL.Path == "/api/sessions/other404": // 경로가 없는 옛 Hermes 등
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error": {"code": "not_found", "message": "x"}}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			w.Write(read("title.unknown.json"))
@@ -439,4 +442,7 @@ func TestDriverTitle(t *testing.T) {
 	t.Cleanup(down.Close)
 	agenttest.TitleSuite{Driver: driver(srv.URL), Titled: id, Want: "오늘 날씨 이야기 짧게 하기", Untitled: "untitled",
 		Unknown: "AAAAAAAAAAAAAAAAAAAAAAAAAA", Down: driver(down.URL)}.Check(t)
+	if _, err := driver(srv.URL).Title(context.Background(), "other404"); err == nil {
+		t.Error("session_not_found가 아닌 404가 에러 없음")
+	}
 }

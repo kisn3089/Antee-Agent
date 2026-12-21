@@ -134,7 +134,7 @@ func (c *Client) Stop(ctx context.Context, runID string) error {
 }
 
 // SessionTitle은 GET /api/sessions/{id}의 session.title이다(testdata/title.session.json). Hermes가 실행 중에 직접 만든다
-// (auxiliary.title_generation). 제목이 null이면 "". 없는 세션(404, testdata/title.unknown.json)도 "", nil이다:
+// (auxiliary.title_generation). 제목이 null이면 "". 없는 세션(404 session_not_found, testdata/title.unknown.json)도 "", nil이다:
 // 첫 실행 전 대화는 Hermes에 세션이 없다.
 func (c *Client) SessionTitle(ctx context.Context, sessionID string) (string, error) {
 	var res struct {
@@ -143,10 +143,13 @@ func (c *Client) SessionTitle(ctx context.Context, sessionID string) (string, er
 		} `json:"session"`
 	}
 	err := c.do(ctx, http.MethodGet, "/api/sessions/"+url.PathEscape(sessionID), nil, &res)
-	if ae := (*APIError)(nil); errors.As(err, &ae) && ae.Status == http.StatusNotFound {
-		return "", nil
+	if ae := (*APIError)(nil); errors.As(err, &ae) && ae.Status == http.StatusNotFound && ae.Code == "session_not_found" {
+		return "", nil // 다른 404(경로 없음 등)는 Hermes 버전 문제일 수 있어 에러로 둔다
 	}
-	return res.Session.Title, err
+	if err != nil {
+		return "", err
+	}
+	return res.Session.Title, nil
 }
 
 // Tools는 GET /v1/toolsets의 모든 도구 이름을 돌려준다(꺼진 도구 포함). 문구 표 점검용이며 이벤트 경로에서는 부르지 않는다.
