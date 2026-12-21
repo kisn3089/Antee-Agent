@@ -10,7 +10,7 @@ final class AnteeClient {
     @ObservationIgnored let connector = PairedConnector()
     @ObservationIgnored let tailnet = Tailnet()
     /// 페어링한 커넥터 하나의 대화 기록·스트림. 페어링 해제·로그아웃 때 새로 만든다(다른 커넥터·계정의 기록이 남지 않게).
-    private(set) var chat = ChatStore()
+    private(set) var chat = ChatStore(defaults: .standard) // 읽음 표시는 이 기기에 남긴다
     @ObservationIgnored private var stream: Task<Void, Never>?
     @ObservationIgnored private var streamSession: URLSession?
 
@@ -36,10 +36,11 @@ final class AnteeClient {
     }
 
     private func resetChat() {
+        chat.threads.forgetSeen()
         stream?.cancel()
         stream = nil
         streamSession = nil
-        chat = ChatStore()
+        chat = ChatStore(defaults: .standard)
     }
 }
 
