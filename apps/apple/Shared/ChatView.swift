@@ -5,9 +5,15 @@ import SwiftUI
 
 struct ChatView<Notice: View>: View {
     let agentId: String
+    /// 대화 키(ChatStore). nil = 새 채팅: 첫 메시지를 보내면 커넥터가 대화를 만든다.
+    let conversation: String?
+    /// 대화 제목(머리에 보인다).
+    let title: String
     @Binding var draft: String
     /// 사이드바 열기. nil이면 메뉴 버튼이 없다(iPad·Mac).
     let onMenu: (() -> Void)?
+    /// 메시지를 넣은 대화 키. 새 채팅이었으면 화면이 이 키를 고른다.
+    let onSent: (String) -> Void
     /// 연결 문제 알림. 입력창 위에 보인다.
     @ViewBuilder let notice: Notice
     @Environment(ChatStore.self) private var chat
@@ -19,20 +25,22 @@ struct ChatView<Notice: View>: View {
     /// 아래 막대의 위쪽 끝(전역 좌표). 내용이 여기까지 보인다.
     @State private var barTop: CGFloat = 0
 
+    /// 기록 받기 .task(id:)의 키: 대화가 바뀌거나 스트림이 붙을 때(전송이 생김) 다시 시도한다.
+    private struct HistoryKey: Equatable {
+        let conversation: String?
+        let connected: Bool
+    }
+
     var body: some View {
-        let items = chat.items(for: agentId)
-        let awaiting = chat.isAwaitingOutput(from: agentId)
+        let items = chat.items(in: conversation)
+        let history = chat.history(in: conversation)
+        let awaiting = chat.isAwaitingOutput(from: agentId, in: conversation)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    if items.isEmpty {
-                        Text("메시지를 보내 대화를 시작하세요.")
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 40)
-                    }
+                    historyHeader(history, isEmpty: items.isEmpty)
                     ForEach(items) { item in
-                        ChatItemRow(item: item, agentId: agentId)
+                        ChatItemRow(item: item, agentId: agentId, onRetry: retryAction(item))
                     }
                     if awaiting { TypingIndicator(agentId: agentId) }
                     // 승인 화면은 다음 단계(P2). 지금은 상태 레코드의 blocked만 알린다.
@@ -62,6 +70,44 @@ struct ChatView<Notice: View>: View {
         }
         // 사이드바가 열리면(SidebarDrawer가 disabled로 바꿈) 키보드를 내린다.
         .onChange(of: isEnabled) { if !isEnabled { composing = false } }
+        // 지난 기록(thread.messages)을 받는다. 이미 받았으면 아무것도 하지 않는다. 화면이 사라지면 취소된다.
+        .task(id: HistoryKey(conversation: conversation, connected: chat.connection == .connected)) {
+            await chat.openHistory(of: agentId, in: conversation)
+        }
+    }
+
+    /// 기록 위쪽: 이전 쪽 받기 버튼, 받는 중·실패 표시, 빈 대화 안내. 기록을 못 읽어도 보내기·정지·승인은 그대로 된다.
+    @ViewBuilder private func historyHeader(_ history: ChatHistory, isEmpty: Bool) -> some View {
+        if let failure = history.failure {
+            HStack {
+                Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                Button { Task { await chat.retryHistory(of: agentId, in: conversation) } } label: { Text("다시 시도").frame(minHeight: 44) }
+            }
+            .font(.footnote)
+            .frame(maxWidth: .infinity)
+        }
+        if history.loading {
+            ProgressView().frame(maxWidth: .infinity).accessibilityLabel("대화 기록을 불러오는 중")
+        } else if history.nextBefore != nil {
+            Button { Task { await chat.loadOlderHistory(of: agentId, in: conversation) } } label: {
+                Text("이전 메시지 불러오기").font(.footnote).frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+        } else if isEmpty, history.failure == nil {
+            Text("메시지를 보내 대화를 시작하세요.")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 40)
+        }
+    }
+
+    /// 실패한 내 메시지만 다시 보낼 수 있다. 같은 대화에 새 메시지로 보낸다(정지·승인 규칙은 커넥터가 그대로 적용).
+    private func retryAction(_ item: ChatItem) -> (() -> Void)? {
+        guard case .message(let m) = item.kind, m.role == .user, m.failure != nil, chat.canSend(to: agentId, in: conversation) else { return nil }
+        return {
+            follow.isFollowing = true
+            if let key = chat.retry(item.id, to: agentId, in: conversation) { onSent(key) }
+        }
     }
 
     private static var bottom: String { "bottom" } // 제네릭 타입에는 저장 static을 둘 수 없다
@@ -76,6 +122,7 @@ struct ChatView<Notice: View>: View {
                 AvatarView(state: chat.status.avatar(for: agentId), size: short ? 40 : 60)
                 VStack(spacing: 0) {
                     Text(agentId).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     AgentStatusView(agentId: agentId)
                 }
                 .padding(.horizontal, 14)
@@ -92,9 +139,9 @@ struct ChatView<Notice: View>: View {
     }
 
     private var inputBar: some View {
-        let running = chat.activeRunId(of: agentId) != nil
+        let running = chat.activeRunId(of: agentId, in: conversation) != nil
         // 보내는 중이거나 앞 메시지가 아직 실행으로 이어지기 전이면 막는다(같은 대화에 실행이 겹치지 않게, ChatStore.canSend).
-        let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && chat.canSend(to: agentId)
+        let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && chat.canSend(to: agentId, in: conversation)
         return VStack(alignment: .leading, spacing: 4) {
             notice.padding(.horizontal, 8)
             if chat.pendingCount > 0 {
@@ -112,7 +159,7 @@ struct ChatView<Notice: View>: View {
                     .padding(.leading, 16)
                     .padding(.vertical, 11)
                 if running {
-                    inputButton("stop.circle.fill", label: "실행 중단") { chat.cancel(agentId: agentId) }
+                    inputButton("stop.circle.fill", label: "실행 중단") { chat.cancel(agentId: agentId, in: conversation) }
                 } else {
                     inputButton("arrow.up.circle.fill", label: "보내기", action: send).disabled(!canSend)
                 }
@@ -135,9 +182,12 @@ struct ChatView<Notice: View>: View {
     }
 
     private func send() {
-        guard chat.canSend(to: agentId) else { return }
+        guard chat.canSend(to: agentId, in: conversation) else { return }
         follow.isFollowing = true // 위를 보고 있었어도 방금 보낸 내 메시지로 내려간다
-        if chat.send(draft, to: agentId) { draft = "" }
+        if let key = chat.send(draft, to: agentId, in: conversation) {
+            draft = ""
+            onSent(key)
+        }
     }
 }
 
@@ -185,6 +235,8 @@ private struct TypingIndicator: View {
 struct ChatItemRow: View {
     let item: ChatItem
     let agentId: String
+    /// 실패한 내 메시지 다시 보내기. nil이면 버튼이 없다.
+    var onRetry: (() -> Void)? = nil
 
     var body: some View {
         switch item.kind {
@@ -200,6 +252,13 @@ struct ChatItemRow: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("나: \(m.text)\(m.failure.map { ", 실패: \($0)" } ?? "")")
+            if let onRetry {
+                Button(action: onRetry) {
+                    Label("다시 보내기", systemImage: "arrow.clockwise").font(.caption).frame(minHeight: 44)
+                }
+                .buttonStyle(.borderless)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         case .message(let m):
             // 앞 빈 줄(Hermes 첫 델타가 "\n\n"로 시작)은 보이지 않게 다듬는다. 원문은 그대로 둔다.
             // 아직 글자가 없으면 빈 말풍선 대신 TypingIndicator가 보인다.

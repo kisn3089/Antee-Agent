@@ -17,7 +17,9 @@ struct ConnectedView: View {
     /// 문제를 보이다가 다시 확인하는 중. 정상일 때의 확인(스트림이 붙을 때마다)은 대화 화면에 알리지 않는다.
     @State private var recheckingProblem = false
     @State private var selectedAgent: String?
-    /// 에이전트별로 쓰던 글. 에이전트를 바꾸거나 화면 폭이 바뀌어 ChatView가 다시 만들어져도 남게 여기에 둔다.
+    /// 에이전트별로 고른 대화. 없으면 기본 채팅. 화면 상태라 다른 기기의 새 대화·실행이 바꾸지 않는다(ADR-031).
+    @State private var selections: [String: ChatSelection] = [:]
+    /// 대화별로 쓰던 글. 대화를 바꾸거나 화면 폭이 바뀌어 ChatView가 다시 만들어져도 남게 여기에 둔다.
     @State private var drafts: [String: String] = [:]
     @State private var showingSettings = false
     @State private var columnVisibility = NavigationSplitViewVisibility.automatic
@@ -38,6 +40,25 @@ struct ConnectedView: View {
     private var agentId: String? {
         let agents = client.chat.agents
         return (agents.first { $0.id == selectedAgent } ?? agents.first)?.id
+    }
+
+    private func selection(of agentId: String) -> ChatSelection { selections[agentId] ?? .main }
+
+    /// 고른 것의 대화 키(ChatStore에 넘김). nil = 새 채팅, 또는 기본 채팅이 아직 없음(그때도 새 채팅처럼 보내면 사이드 채팅이 생긴다).
+    private func conversation(of agentId: String) -> String? {
+        switch selection(of: agentId) {
+        case .main: client.chat.threads.main(of: agentId)?.threadId
+        case .new: nil
+        case .conversation(let key): key
+        }
+    }
+
+    /// 대화 제목(내비게이션 제목·대화 머리). 목록에 아직 없으면 자리표시.
+    private func title(of agentId: String) -> String {
+        guard let thread = client.chat.threadId(for: conversation(of: agentId)).flatMap(client.chat.threads.thread) else {
+            return selection(of: agentId) == .main ? "기본 채팅" : "새 채팅"
+        }
+        return thread.displayTitle
     }
 
     var body: some View {
@@ -79,7 +100,7 @@ struct ConnectedView: View {
         } detail: {
             detail(onMenu: nil) // 여닫는 버튼은 시스템 도구 막대에 있다
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
-                .navigationTitle("기본 채팅")
+                .navigationTitle(agentId.map(title) ?? "")
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
@@ -88,13 +109,24 @@ struct ConnectedView: View {
     }
 
     private func sidebar(onOpenChat: @escaping () -> Void) -> some View {
-        SidebarView(agentId: agentId, onSelectAgent: { selectedAgent = $0 }, onOpenChat: onOpenChat, onSettings: { showingSettings = true })
+        SidebarView(agentId: agentId, selectedThread: agentId.flatMap { client.chat.threadId(for: conversation(of: $0)) },
+                     onSelectAgent: { selectedAgent = $0 },
+                     onOpen: { picked in
+                         if let agentId { selections[agentId] = picked }
+                         onOpenChat()
+                     },
+                     onSettings: { showingSettings = true })
     }
 
     @ViewBuilder private func detail(onMenu: (() -> Void)?) -> some View {
         if let agentId {
-            ChatView(agentId: agentId, draft: .init(get: { drafts[agentId] ?? "" }, set: { drafts[agentId] = $0 }), onMenu: onMenu) { notice }
-                .id(agentId) // 에이전트를 바꾸면 스크롤 위치 등 화면 상태를 새로 시작한다
+            // 고른 것(임시 키 포함)이 화면의 정체성이다: 새 채팅의 첫 메시지가 대화로 옮겨 가도 화면을 다시 만들지 않는다.
+            let screen = "\(agentId)/\(selection(of: agentId))"
+            ChatView(agentId: agentId, conversation: conversation(of: agentId), title: title(of: agentId),
+                     draft: .init(get: { drafts[screen] ?? "" }, set: { drafts[screen] = $0 }), onMenu: onMenu,
+                     // 새 채팅(또는 기본 채팅이 아직 없음)에서 보냈으면 그 메시지의 대화를 고른다. 커넥터가 만들면 그 대화로 풀린다.
+                     onSent: { key in if conversation(of: agentId) == nil { selections[agentId] = .conversation(key) } }) { notice }
+                .id(screen) // 대화를 바꾸면 스크롤 위치 등 화면 상태를 새로 시작한다
         } else {
             noAgent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
