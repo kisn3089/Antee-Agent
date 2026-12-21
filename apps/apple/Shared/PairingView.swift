@@ -61,6 +61,7 @@ struct PairingView: View {
                         .keyboardType(.URL)
                         #endif
                         .autocorrectionDisabled()
+                        .onChange(of: pasted) { message = nil } // 고친 글자에 지난 시도의 오류를 남기지 않는다
                     Button("다음") { accept(pasted) }
                         .disabled(pasted.isEmpty)
                 } header: {
@@ -100,7 +101,7 @@ struct PairingView: View {
     /// QR·붙여넣기 공용. 모양 검사는 PairingLink가 한다(`*.ts.net`만, 토큰 글자 제한).
     private func accept(_ text: String) {
         guard pending == nil, !pairing else { return } // 스캐너는 같은 QR을 계속 알려 오므로 확인 중에는 무시
-        guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), let link = PairingLink(url) else {
+        guard let link = PairingLink(pasted: text) else {
             show("Antee 페어링 링크가 아닙니다.")
             return
         }
