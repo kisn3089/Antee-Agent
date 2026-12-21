@@ -124,6 +124,17 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         #expect(store.items(for: "hermes").map(\.id) == [sent.id]) // 사용자 메시지 = 봉투 id
         #expect(!store.send("   ", to: "hermes"))
 
+        // 커넥터가 되보낸 내 메시지는 글을 두 번 쌓지 않고, 다른 기기가 보낸 메시지는 새로 붙는다(PROTOCOL.md §6B).
+        for (id, text) in [(sent.id, "안녕"), ("other-device", "나도")] {
+            for (n, body) in [#"{"type":"TEXT_MESSAGE_START","messageId":"\#(id)","role":"user"}"#,
+                              #"{"type":"TEXT_MESSAGE_CONTENT","messageId":"\#(id)","delta":"\#(text)"}"#,
+                              #"{"type":"TEXT_MESSAGE_END","messageId":"\#(id)"}"#].enumerated() {
+                store.apply(.frame(env(#"{"v":1,"id":"\#(id).e\#(n)","ch":"agui","ts":"2026-12-17T09:00:00Z","agentId":"hermes","threadId":"t1","body":\#(body)}"#)))
+            }
+        }
+        let texts = store.items(for: "hermes").map { if case .message(let m) = $0.kind { "\(m.role) \(m.text) \(m.isStreaming)" } else { "" } }
+        #expect(texts == ["user 안녕 false", "user 나도 false"])
+
         // RUN_STARTED의 threadId로 다음 메시지가 같은 대화를 잇는다.
         store.apply(.frame(env(#"{"v":1,"id":"r.0","ch":"agui","ts":"2026-12-17T09:00:00Z","agentId":"hermes","threadId":"t1","runId":"r","body":{"type":"RUN_STARTED","threadId":"t1","runId":"r"}}"#)))
         store.send("또", to: "hermes")
@@ -276,5 +287,41 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         #expect(!store.canSend(to: "hermes")) // 실행 중
         store.apply(.frame(try JSONDecoder().decode(Envelope.self, from: statusData("done", id: "run/r"))))
         #expect(store.canSend(to: "hermes"))
+    }
+
+    /// RUN_STARTED 전에 커넥터가 다시 시작하면(welcome instance가 바뀜) 실행 전 메시지의 막힘을 푼다. 같은 커넥터면 풀지 않는다.
+    @Test func connectorRestartReleasesUnstartedMessage() {
+        let store = ChatStore(outbox: nil)
+        func welcome(_ instance: String) {
+            store.apply(.frame(env(#"{"v":1,"id":"w\#(instance)","ch":"antee","ts":"2026-12-17T09:00:00Z","body":{"type":"welcome","connectorVersion":"1","agui":"1.0","status":"s","agents":[],"instance":"\#(instance)"}}"#)))
+        }
+        welcome("A")
+        for (n, body) in [#"{"type":"TEXT_MESSAGE_START","messageId":"m1","role":"user"}"#, #"{"type":"TEXT_MESSAGE_END","messageId":"m1"}"#].enumerated() {
+            store.apply(.frame(env(#"{"v":1,"id":"m1.\#(n)","ch":"agui","ts":"2026-12-17T09:00:00Z","agentId":"hermes","threadId":"t1","body":\#(body)}"#)))
+        }
+        #expect(!store.canSend(to: "hermes")) // 에코만 받고 아직 RUN_STARTED 전
+        welcome("A")
+        #expect(!store.canSend(to: "hermes")) // 같은 커넥터에 다시 붙음: 아직 접수 중일 수 있다
+        welcome("B")
+        #expect(store.canSend(to: "hermes"))
+    }
+
+    /// 커넥터가 다시 시작해도 아직 큐에 있는(커넥터가 받기 전인) 메시지는 풀지 않는다: 큐가 비면 곧 실행될 메시지다.
+    @Test func restartKeepsQueuedMessageBlocked() async throws {
+        let fake = FakeConnector()
+        fake.replyFrames(.status(503))
+        let store = ChatStore(outbox: try tempOutbox(), backoff: Backoff(base: .milliseconds(20), cap: .milliseconds(20)))
+        let stream = Task { await store.run(transport: InMemoryTransport(connector: fake)) }
+        defer { stream.cancel() }
+        await eventually { store.connection == .connected }
+        func welcome(_ instance: String) {
+            store.apply(.frame(env(#"{"v":1,"id":"w\#(instance)","ch":"antee","ts":"2026-12-17T09:00:00Z","body":{"type":"welcome","connectorVersion":"1","agui":"1.0","status":"s","agents":[],"instance":"\#(instance)"}}"#)))
+        }
+        welcome("A")
+        store.send("하나", to: "hermes")
+        welcome("B") // 아직 503으로 큐에 있다
+        await eventually { store.pendingCount == 0 } // 백오프로 다시 보내 2xx
+        #expect(fake.frames.count == 2)
+        #expect(!store.canSend(to: "hermes")) // 커넥터가 이제 받았으니 RUN_STARTED를 기다린다
     }
 }

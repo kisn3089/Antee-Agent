@@ -77,6 +77,9 @@ const OutcomeCancelled = "cancelled"
 // messageId는 "<toolCallId>.summary". 앱 타임라인은 content.toolCallId로 짝지어 기본 표시에 쓴다(앱에서 요약을 계산하지 않음).
 const ActivityToolSummary = "antee.tool.summary"
 
+// ActivityApproval은 대화에 남는 승인·되묻기 기록의 activityType이다(§6B, proto/schema/approval-activity.schema.json).
+const ActivityApproval = "antee.approval"
+
 // Op*·State*·Kind*·Source*·Msg*·Decision* 상수는 스키마 enum에서 생성한다(protocol_gen.go, cmd/protogen의 goConsts).
 
 // StatusVersion은 welcome에 싣는 상태 의미 체계 버전이다(§8).
@@ -92,7 +95,9 @@ const (
 	CodeAgentFailed    = "agent_failed"
 	CodeApprovalHidden = "approval_hidden" // 앱에 보여 줄 수 없는 승인이라 커넥터가 거절함
 	CodeClarifyHidden  = "clarify_hidden"  // 앱에 보여 줄 수 없는 질문이라 커넥터가 건너뜀
-	CodeHalted         = "halted"          // 킬 스위치가 켜져 있어 실행을 받지 않음, 또는 킬 스위치가 방금 작동함
+	CodeUnknownThread  = "unknown_thread"
+	CodeStoreFailed    = "store_failed" // 대화 저장소에 쓰거나 읽지 못함(§6B "저장이 실패하면")
+	CodeHalted         = "halted"       // 킬 스위치가 켜져 있어 실행을 받지 않음, 또는 킬 스위치가 방금 작동함
 )
 
 // NewEnvelope는 커넥터가 직접 만드는 봉투다(id는 무작위, ts는 지금). 앱은 이 봉투를 순번(seq)으로 이어 받으므로

@@ -169,6 +169,12 @@ extension Antee {
         case clarifyRespond(Antee.ClarifyRespond)
         case agentHalt(Antee.AgentHalt)
         case agentResume(Antee.AgentResume)
+        case threadList(Antee.ThreadList)
+        case threadListResult(Antee.ThreadListResult)
+        case threadMessages(Antee.ThreadMessages)
+        case threadMessagesResult(Antee.ThreadMessagesResult)
+        case threadUpdate(Antee.ThreadUpdate)
+        case threadUpserted(Antee.ThreadUpserted)
         /// 이 버전이 모르는 type 값. 원본 JSON을 보존해 그대로 다시 인코딩할 수 있다.
         case unknown(type: String, raw: JSONValue)
 
@@ -186,6 +192,12 @@ extension Antee {
             case "clarify.respond": self = .clarifyRespond(try Antee.ClarifyRespond(from: decoder))
             case "agent.halt": self = .agentHalt(try Antee.AgentHalt(from: decoder))
             case "agent.resume": self = .agentResume(try Antee.AgentResume(from: decoder))
+            case "thread.list": self = .threadList(try Antee.ThreadList(from: decoder))
+            case "thread.list.result": self = .threadListResult(try Antee.ThreadListResult(from: decoder))
+            case "thread.messages": self = .threadMessages(try Antee.ThreadMessages(from: decoder))
+            case "thread.messages.result": self = .threadMessagesResult(try Antee.ThreadMessagesResult(from: decoder))
+            case "thread.update": self = .threadUpdate(try Antee.ThreadUpdate(from: decoder))
+            case "thread.upserted": self = .threadUpserted(try Antee.ThreadUpserted(from: decoder))
             default: self = .unknown(type: tag, raw: try JSONValue(from: decoder))
             }
         }
@@ -201,6 +213,12 @@ extension Antee {
             case .clarifyRespond(let v): try v.encode(to: encoder)
             case .agentHalt(let v): try v.encode(to: encoder)
             case .agentResume(let v): try v.encode(to: encoder)
+            case .threadList(let v): try v.encode(to: encoder)
+            case .threadListResult(let v): try v.encode(to: encoder)
+            case .threadMessages(let v): try v.encode(to: encoder)
+            case .threadMessagesResult(let v): try v.encode(to: encoder)
+            case .threadUpdate(let v): try v.encode(to: encoder)
+            case .threadUpserted(let v): try v.encode(to: encoder)
             case .unknown(_, let raw): try raw.encode(to: encoder)
             }
         }
@@ -252,6 +270,186 @@ extension Antee {
         }
     }
 
+    /// proto/schema/antee.schema.json#/$defs/Thread
+    public struct Thread: Codable, Sendable, Equatable {
+        public var threadId: String
+        public var agentId: String
+        public var main: Bool
+        public var title: String
+        public var titleSource: String
+        public var createdAt: String
+        public var updatedAt: String
+        public var archived: Bool
+        public var lastRunId: String?
+        public var preview: String?
+
+        public init(threadId: String, agentId: String, main: Bool, title: String, titleSource: String, createdAt: String, updatedAt: String, archived: Bool, lastRunId: String? = nil, preview: String? = nil) {
+            self.threadId = threadId
+            self.agentId = agentId
+            self.main = main
+            self.title = title
+            self.titleSource = titleSource
+            self.createdAt = createdAt
+            self.updatedAt = updatedAt
+            self.archived = archived
+            self.lastRunId = lastRunId
+            self.preview = preview
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/ThreadList
+    public struct ThreadList: Codable, Sendable, Equatable {
+        public let type: String = "thread.list"
+        public var agentId: String?
+        public var archived: Bool?
+        public var before: String?
+        public var limit: Int?
+
+        public init(agentId: String? = nil, archived: Bool? = nil, before: String? = nil, limit: Int? = nil) {
+            self.agentId = agentId
+            self.archived = archived
+            self.before = before
+            self.limit = limit
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, agentId, archived, before, limit }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "thread.list" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: thread.list 값만 허용")
+            }
+            self.agentId = try c.decodeIfPresent(String.self, forKey: .agentId)
+            self.archived = try c.decodeIfPresent(Bool.self, forKey: .archived)
+            self.before = try c.decodeIfPresent(String.self, forKey: .before)
+            self.limit = try c.decodeIfPresent(Int.self, forKey: .limit)
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/ThreadListResult
+    public struct ThreadListResult: Codable, Sendable, Equatable {
+        public let type: String = "thread.list.result"
+        public var threads: [Antee.Thread]
+        public var nextBefore: String?
+
+        public init(threads: [Antee.Thread], nextBefore: String? = nil) {
+            self.threads = threads
+            self.nextBefore = nextBefore
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, threads, nextBefore }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "thread.list.result" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: thread.list.result 값만 허용")
+            }
+            self.threads = try c.decode([Antee.Thread].self, forKey: .threads)
+            self.nextBefore = try c.decodeIfPresent(String.self, forKey: .nextBefore)
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/ThreadMessages
+    public struct ThreadMessages: Codable, Sendable, Equatable {
+        public let type: String = "thread.messages"
+        public var threadId: String
+        public var before: String?
+        public var limit: Int?
+
+        public init(threadId: String, before: String? = nil, limit: Int? = nil) {
+            self.threadId = threadId
+            self.before = before
+            self.limit = limit
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, threadId, before, limit }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "thread.messages" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: thread.messages 값만 허용")
+            }
+            self.threadId = try c.decode(String.self, forKey: .threadId)
+            self.before = try c.decodeIfPresent(String.self, forKey: .before)
+            self.limit = try c.decodeIfPresent(Int.self, forKey: .limit)
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/ThreadMessagesResult
+    public struct ThreadMessagesResult: Codable, Sendable, Equatable {
+        public let type: String = "thread.messages.result"
+        public var threadId: String
+        public var messages: [[String: JSONValue]]
+        public var nextBefore: String?
+        public var seq: Int64
+
+        public init(threadId: String, messages: [[String: JSONValue]], nextBefore: String? = nil, seq: Int64) {
+            self.threadId = threadId
+            self.messages = messages
+            self.nextBefore = nextBefore
+            self.seq = seq
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, threadId, messages, nextBefore, seq }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "thread.messages.result" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: thread.messages.result 값만 허용")
+            }
+            self.threadId = try c.decode(String.self, forKey: .threadId)
+            self.messages = try c.decode([[String: JSONValue]].self, forKey: .messages)
+            self.nextBefore = try c.decodeIfPresent(String.self, forKey: .nextBefore)
+            self.seq = try c.decode(Int64.self, forKey: .seq)
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/ThreadUpdate
+    public struct ThreadUpdate: Codable, Sendable, Equatable {
+        public let type: String = "thread.update"
+        public var threadId: String
+        public var title: String?
+        public var archived: Bool?
+
+        public init(threadId: String, title: String? = nil, archived: Bool? = nil) {
+            self.threadId = threadId
+            self.title = title
+            self.archived = archived
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, threadId, title, archived }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "thread.update" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: thread.update 값만 허용")
+            }
+            self.threadId = try c.decode(String.self, forKey: .threadId)
+            self.title = try c.decodeIfPresent(String.self, forKey: .title)
+            self.archived = try c.decodeIfPresent(Bool.self, forKey: .archived)
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/ThreadUpserted
+    public struct ThreadUpserted: Codable, Sendable, Equatable {
+        public let type: String = "thread.upserted"
+        public var thread: Antee.Thread
+
+        public init(thread: Antee.Thread) {
+            self.thread = thread
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, thread }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "thread.upserted" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: thread.upserted 값만 허용")
+            }
+            self.thread = try c.decode(Antee.Thread.self, forKey: .thread)
+        }
+    }
+
     /// proto/schema/antee.schema.json#/$defs/Welcome
     public struct Welcome: Codable, Sendable, Equatable {
         public let type: String = "welcome"
@@ -259,15 +457,17 @@ extension Antee {
         public var agui: String
         public var status: String
         public var agents: [Antee.Agent]
+        public var instance: String?
 
-        public init(connectorVersion: String, agui: String, status: String, agents: [Antee.Agent]) {
+        public init(connectorVersion: String, agui: String, status: String, agents: [Antee.Agent], instance: String? = nil) {
             self.connectorVersion = connectorVersion
             self.agui = agui
             self.status = status
             self.agents = agents
+            self.instance = instance
         }
 
-        private enum CodingKeys: String, CodingKey { case type, connectorVersion, agui, status, agents }
+        private enum CodingKeys: String, CodingKey { case type, connectorVersion, agui, status, agents, instance }
 
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -278,6 +478,7 @@ extension Antee {
             self.agui = try c.decode(String.self, forKey: .agui)
             self.status = try c.decode(String.self, forKey: .status)
             self.agents = try c.decode([Antee.Agent].self, forKey: .agents)
+            self.instance = try c.decodeIfPresent(String.self, forKey: .instance)
         }
     }
 }

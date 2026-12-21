@@ -27,6 +27,7 @@ import (
 	"antee/connector/protocol"
 	"antee/connector/server"
 	"antee/connector/session"
+	"antee/connector/store/sqlite"
 	"antee/connector/summary"
 )
 
@@ -37,7 +38,7 @@ const (
 	hubBytes        = 8 << 20                         // 재연결 때 이어 보낼 최근 이벤트 보관량
 	maxFile         = 1 << 30                         // 파일 하나의 상한
 	sharedFolder    = "/Users/Shared/antee-workspace" // 기본 허용 폴더(AGENTS.md)
-	shutdownTimeout = 5 * time.Second
+	shutdownTimeout = 5 * time.Second                 // + session의 실행 시작 상한 10초 = 종료 예산 15초 < launchd 기본 ExitTimeOut 20초
 )
 
 func main() {
@@ -160,6 +161,15 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	defer inbox.Close()
+	if err := os.Chmod(home, 0o700); err != nil { // 예전에 넓게 만든 설정 폴더도: 대화 기록·노드 키가 있다
+		return err
+	}
+	// 대화 저장소를 다른 구현으로 바꾸는 지점은 이 한 줄과 storage 설정이다(ADR-030). 수신함 잠금 뒤라 커넥터 하나만 연다.
+	db, err := sqlite.Open(cfg.Storage.SQLitePath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
 	// 로컬 소켓은 tailnet 로그인 전에 연다: 맥 앱이 여기서 로그인 주소를 받는다(ADR-028). inbox 잠금 뒤라 남은 소켓 파일을 지워도 안전하다.
 	local := &localState{}
 	sock, err := listenPairing(home)
@@ -196,7 +206,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		drivers[a.ID], hds = hd, append(hds, hd)
 		agents = append(agents, protocol.Agent{ID: a.ID, Kind: a.Kind})
 	}
-	mgr := session.New(runCtx, hub.Publish, drivers, log, filepath.Join(home, "halted.json"))
+	mgr := session.New(runCtx, hub, db, drivers, log, filepath.Join(home, "halted.json"))
 	for _, hd := range hds {
 		hd.Breach = mgr.Halt // Pump가 돌기 전(서버를 열기 전)에 단다
 	}
@@ -210,7 +220,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		defer files.Close()
 	}
 	h, err := server.New(server.Config{
-		Identify: gate.Identify, Hub: hub, Inbox: inbox, Handlers: mgr.Handlers(), Files: files, MaxFile: maxFile, Log: log,
+		Identify: gate.Identify, Hub: hub, Inbox: inbox, Handlers: mgr.Handlers(), Queries: mgr.Queries(), Snapshot: mgr.Snapshot, Files: files, MaxFile: maxFile, Log: log,
 		Welcome: protocol.Welcome{ConnectorVersion: version, AGUI: protocol.AGUIVersion, Status: protocol.StatusVersion, Agents: agents},
 		Pair:    gate, Hosts: []string{host},
 	})
@@ -242,9 +252,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	// 순서: HTTP를 먼저 멈춰 새 프레임이 처리기(새 Pump)를 띄우지 않게 한 뒤 defer로 mgr.Wait → 소켓·노드·inbox 닫기.
-	// Shutdown은 처리 중인 요청이 끝나길 기다리지만, 시간을 넘겨 Close로 끊으면 실행 중인 처리기를 기다리지 않는다.
-	// 그 처리기가 닫힌 inbox에 쓰면 실패해 2xx를 못 받으므로, 앱이 오프라인 큐에서 같은 id로 다시 보낸다(유실 없음, 멱등).
+	// 순서: HTTP를 먼저 멈춰 새 프레임을 받지 않게 한 뒤 defer로 mgr.Wait → 소켓·노드·inbox 닫기.
+	// Shutdown은 처리 중인 요청이 끝나길 기다리지만, 시간을 넘겨 Close로 끊으면 처리기는 계속 돈다. 그래도 mgr.Wait가
+	// 진행 중인 run.start(실행 시작 요청, 상한 10초)를 기다리고 그 뒤 온 것은 거절해 새 Pump가 생기지 않는다.
+	// 연결이 끊겨 2xx를 못 받은 프레임은 앱이 오프라인 큐에서 같은 id로 다시 보낸다(유실 없음, 멱등).
 	if err := hs.Shutdown(sctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Warn("HTTP 종료가 늦어 연결을 끊음", "err", err)
 		hs.Close()

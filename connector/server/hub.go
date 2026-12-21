@@ -134,6 +134,13 @@ func (h *Hub) since(last int64) (evs []event, ok bool, changed <-chan struct{}) 
 	return slices.Clone(h.events[len(h.events)-int(n):]), true, h.changed
 }
 
+// Seq는 마지막으로 매긴 순번이다.
+func (h *Hub) Seq() int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.seq
+}
+
 // snapshot은 현재 상태 레코드 전체와, 그 상태가 반영한 마지막 순번이다. 이 순번 뒤부터 이어 보내면 빠짐도 겹침도 없다.
 func (h *Hub) snapshot() ([]protocol.StatusRecord, int64) {
 	h.mu.Lock()

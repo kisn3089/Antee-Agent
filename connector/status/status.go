@@ -23,7 +23,7 @@ type Hint struct {
 	// Msg는 잠금 화면·푸시·워치에 그대로 나간다(§4.8). 명령 원문 같은 상세는 넣지 않는다:
 	// permission은 작업 요약 + 걸린 위험 규칙, question은 질문 문장, working은 작업 요약(summary 패키지 문구)만.
 	Msg        string
-	ApprovalID string // permission·question일 때 응답에 쓸 요청 id(approval.respond·clarify.respond)
+	ApprovalID string // permission·question이면 응답에 쓸 요청 id(approval.respond·clarify.respond), working(대기 해제)이면 풀린 요청 id
 }
 
 // KindWorking은 working으로 두라는 힌트 Kind다: 대기 해제(승인·되묻기가 답을 받았거나 시간 초과, Msg 없음)
@@ -38,7 +38,7 @@ func Normalize(ev protocol.Event, h *Hint) (rec protocol.StatusRecord, ok bool) 
 	_, activity := ev.(protocol.ActivitySnapshot)
 	switch {
 	case h != nil && (custom || activity) && h.Kind == KindWorking:
-		rec = protocol.StatusRecord{State: protocol.StateWorking, Msg: h.Msg}
+		rec = protocol.StatusRecord{State: protocol.StateWorking, Msg: h.Msg, ApprovalID: h.ApprovalID}
 	case h != nil && custom:
 		rec = protocol.StatusRecord{State: protocol.StateBlocked, Kind: h.Kind, Msg: h.Msg, ApprovalID: h.ApprovalID}
 	default:

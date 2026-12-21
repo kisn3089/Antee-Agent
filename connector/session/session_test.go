@@ -18,6 +18,7 @@ import (
 	"antee/connector/agent/agenttest"
 	"antee/connector/protocol"
 	"antee/connector/status"
+	"antee/connector/store/sqlite"
 	"antee/connector/summary"
 )
 
@@ -47,7 +48,12 @@ func newManagerIn(t *testing.T, scenario, dir string) (*Manager, <-chan protocol
 	t.Cleanup(func() { agenttest.CheckSchema(t, all) }) // 정리는 거꾸로 돈다: Wait 뒤에 검사
 	hd := hermes.NewDriver("mini", c, summary.Default(), time.Now)
 	hd.Bin = bin
-	m := New(ctx, func(envs ...protocol.Envelope) error {
+	db, err := sqlite.Open(filepath.Join(dir, "db", "connector.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	m := New(ctx, hubFunc(func(envs ...protocol.Envelope) error {
 		mu.Lock()
 		all = append(all, envs...)
 		mu.Unlock()
@@ -55,21 +61,27 @@ func newManagerIn(t *testing.T, scenario, dir string) (*Manager, <-chan protocol
 			out <- e
 		}
 		return nil
-	}, map[string]agent.Driver{"mini": hd}, slog.New(slog.NewTextHandler(io.Discard, nil)), filepath.Join(dir, "halted.json"))
+	}), db, map[string]agent.Driver{"mini": hd}, slog.New(slog.NewTextHandler(io.Discard, nil)), filepath.Join(dir, "halted.json"))
 	hd.Breach = m.Halt
 	t.Cleanup(func() { cancel(); m.Wait() })
 	return m, out, srv
 }
 
+// hubFunc는 순번 없이 봉투만 받는 Hub다.
+type hubFunc func(...protocol.Envelope) error
+
+func (f hubFunc) Publish(envs ...protocol.Envelope) error { return f(envs...) }
+func (f hubFunc) Seq() int64                              { return 7 }
+
 func frame(id string, body any) protocol.Envelope {
 	b, _ := json.Marshal(body)
-	return protocol.Envelope{V: 1, ID: id, Ch: protocol.ChAntee, TS: "2026-12-18T00:00:00Z", Body: b}
+	return protocol.Envelope{V: 1, ID: id, Ch: protocol.ChAntee, TS: time.Now().UTC().Format(time.RFC3339), Body: b}
 }
 
-func (m *Manager) send(f protocol.Envelope) {
+func (m *Manager) send(f protocol.Envelope) error {
 	var b struct{ Type string }
 	json.Unmarshal(f.Body, &b)
-	m.Handlers()[b.Type]("dev-a", f)
+	return m.Handlers()[b.Type]("dev-a", f, time.Now())
 }
 
 // next는 조건에 맞는 상태 레코드나 error가 올 때까지 기다린다.
@@ -209,9 +221,11 @@ func TestHaltAndResume(t *testing.T) {
 	}
 	m.send(frame("r", protocol.AgentResume{Type: protocol.MsgAgentResume}))
 	next(t, out, haltRecord(protocol.OpClear))
-	if _, err := os.Stat(filepath.Join(dir, "halted.json")); !os.IsNotExist(err) {
-		t.Errorf("재개 뒤 상태 파일: %v", err)
+	var h haltState
+	if b, err := os.ReadFile(filepath.Join(dir, "halted.json")); err != nil || json.Unmarshal(b, &h) != nil || h.ResumedAt == "" || h.At == "" {
+		t.Errorf("재개 뒤 상태 파일(정지 시각을 남기고 resumedAt): %+v, %v", h, err)
 	}
+	time.Sleep(time.Second) // 봉투 ts는 초 단위라, 정지와 같은 초에 보낸 메시지는 정지 전으로 본다
 	if got := gatewayCalls(t, dir); got != "gateway stop\ngateway start" {
 		t.Errorf("게이트웨이 호출 %q", got)
 	}
@@ -222,7 +236,8 @@ func TestHaltAndResume(t *testing.T) {
 
 // 상태 파일이 있으면(읽지 못해도) 정지 상태로 시작하고 게이트웨이를 다시 내린다.
 func TestHaltSurvivesRestart(t *testing.T) {
-	for _, body := range []string{`{"reason":"앱 밖 승인","at":"2026-12-18T00:00:00.000Z"}`, `깨짐`} {
+	for _, body := range []string{`{"reason":"앱 밖 승인","at":"2026-12-18T00:00:00.000Z"}`, `깨짐`,
+		`{"reason":"x","at":"2026-12-18T00:00:00.000Z","resumedAt":"깨짐"}`, `{"at":"2026-12-18T00:00:00.000Z","resumedAt":"2026-12-18T00:00:01.000Z"}`} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "halted.json"), []byte(body), 0o600); err != nil {
 			t.Fatal(err)

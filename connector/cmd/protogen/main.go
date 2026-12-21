@@ -19,6 +19,7 @@ const (
 	schemaStatus      = "proto/schema/status.schema.json"
 	schemaAntee       = "proto/schema/antee.schema.json"
 	schemaToolSummary = "proto/schema/tool-summary.schema.json"
+	schemaApproval    = "proto/schema/approval-activity.schema.json"
 	schemaPair        = "proto/schema/pair.schema.json"
 	schemaLocal       = "proto/schema/local.schema.json"
 	schemaAGUI        = "proto/vendor/ag-ui/1.0/schema.json"
@@ -44,7 +45,13 @@ var goTypes = []struct{ file, def, name string }{
 	{schemaAGUI, "ToolCallEndEvent", "ToolCallEnd"},
 	{schemaAGUI, "CustomEvent", "Custom"},
 	{schemaAGUI, "ActivitySnapshotEvent", "ActivitySnapshot"},
+	{schemaAGUI, "UserMessage", "UserMessage"},
+	{schemaAGUI, "AssistantMessage", "AssistantMessage"},
+	{schemaAGUI, "ToolCall", "ToolCall"},
+	{schemaAGUI, "FunctionCall", "FunctionCall"},
+	{schemaAGUI, "ActivityMessage", "ActivityMessage"},
 	{schemaToolSummary, rootKey, "ToolSummary"},
+	{schemaApproval, rootKey, "ApprovalActivity"},
 	{schemaStatus, rootKey, "StatusBody"},
 	{schemaStatus, "StatusRecord", "StatusRecord"},
 	{schemaAntee, "Hello", "Hello"},
@@ -57,6 +64,13 @@ var goTypes = []struct{ file, def, name string }{
 	{schemaAntee, "ClarifyRespond", "ClarifyRespond"},
 	{schemaAntee, "AgentHalt", "AgentHalt"},
 	{schemaAntee, "AgentResume", "AgentResume"},
+	{schemaAntee, "Thread", "Thread"},
+	{schemaAntee, "ThreadList", "ThreadList"},
+	{schemaAntee, "ThreadListResult", "ThreadListResult"},
+	{schemaAntee, "ThreadMessages", "ThreadMessages"},
+	{schemaAntee, "ThreadMessagesResult", "ThreadMessagesResult"},
+	{schemaAntee, "ThreadUpdate", "ThreadUpdate"},
+	{schemaAntee, "ThreadUpserted", "ThreadUpserted"},
 	{schemaPair, rootKey, "PairRequest"},
 	{schemaLocal, rootKey, "LocalReply"},
 }
@@ -66,10 +80,13 @@ var goEmbed = map[string]string{"BaseEvent": "Base"}
 
 // goOverride는 "Go타입.json키" → Go 타입이다("-"면 필드를 뺀다). 안 쓰인 항목이 있으면 실패한다(설정이 낡지 않게).
 var goOverride = map[string]string{
-	"Base.type":           "-",               // 각 이벤트 구조체가 자기 Type(const)을 가진다
-	"Base.timestamp":      "int64",           // 선택 정수는 기본이 포인터지만 어댑터 계약이 항상 채운다(agent.go 계약 1)
-	"RunStarted.input":    "json.RawMessage", // RunAgentInput 전체(메시지 유니언 등)는 커넥터가 만들지 않는다
-	"RunFinished.outcome": "*RunOutcome",     // Go에는 유니언이 없다. 커넥터는 cancelled만 보낸다
+	"Base.type":               "-",               // 각 이벤트 구조체가 자기 Type(const)을 가진다
+	"Base.timestamp":          "int64",           // 선택 정수는 기본이 포인터지만 어댑터 계약이 항상 채운다(agent.go 계약 1)
+	"RunStarted.input":        "json.RawMessage", // RunAgentInput 전체(메시지 유니언 등)는 커넥터가 만들지 않는다
+	"RunFinished.outcome":     "*RunOutcome",     // Go에는 유니언이 없다. 커넥터는 cancelled만 보낸다
+	"UserMessage.content":     "string",          // 첨부가 없어 글자만 보낸다(ADR-030 범위 밖)
+	"ThreadUpdate.title":      "*string",         // "제목 없음"과 빈 제목(거절)을 구분
+	"ApprovalActivity.answer": "*string",         // 빈 답 = 건너뛰기라 "없음"과 구분
 }
 
 // goConsts는 스키마의 enum·판별 값을 Go 상수로 낸다(손으로 쓴 상수가 스키마와 어긋나지 않게).
@@ -81,6 +98,8 @@ var goConsts = []constSpec{
 	{"Source", schemaStatus, "StatusRecord", "source", "상태 레코드 source 값(§4.3)"},
 	{"Msg", schemaAntee, rootKey, "", "Antee 확장 메시지(ch=antee) body의 type 값(§6)"},
 	{"LocalState", schemaLocal, rootKey, "state", "로컬 소켓 응답 state 값(PROTOCOL.md §2 \"로컬 소켓\")"},
+	{"Title", schemaAntee, "Thread", "titleSource", "대화 제목 출처(§6B)"},
+	{"Approval", schemaApproval, rootKey, "outcome", "승인·되묻기 기록의 outcome(§6B)"},
 	{"Decision", schemaAntee, "ApprovalRespond", "decision", "approval.respond의 decision 값. always(영구 허용)는 없다: Hermes는 경로가 아니라 규칙 패턴 전체를 영구 허용한다(§6)"},
 }
 
@@ -90,6 +109,7 @@ var swiftFiles = []struct{ file, out, ns, root string }{
 	{schemaEnvelope, "Envelope.gen.swift", "", "Envelope"},
 	{schemaStatus, "Status.gen.swift", "", "StatusBody"},
 	{schemaToolSummary, "ToolSummary.gen.swift", "", "ToolSummary"},
+	{schemaApproval, "ApprovalActivity.gen.swift", "", "ApprovalActivity"},
 	{schemaPair, "Pair.gen.swift", "", "PairRequest"},
 	{schemaLocal, "Local.gen.swift", "", "LocalReply"},
 	{schemaAntee, "Antee.gen.swift", "Antee", "Message"},
@@ -121,7 +141,7 @@ func main() {
 // generate는 저장소 루트 기준 경로 → 파일 내용을 돌려준다.
 func generate(root string) (map[string][]byte, error) {
 	files := map[string]*file{}
-	for _, rel := range []string{schemaEnvelope, schemaStatus, schemaAntee, schemaToolSummary, schemaPair, schemaLocal, schemaAGUI} {
+	for _, rel := range []string{schemaEnvelope, schemaStatus, schemaAntee, schemaToolSummary, schemaApproval, schemaPair, schemaLocal, schemaAGUI} {
 		b, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
 			return nil, err

@@ -17,9 +17,15 @@ const configFile = "connector.json"
 // config는 connector.json이다. 지금 쓰는 키만 정의하고 모르는 키는 거절한다(오타가 조용히 무시되지 않게).
 // 나머지 키(files …)는 그 기능이 생길 때 추가한다.
 type config struct {
-	Node   nodeConfig    `json:"node"`
-	Auth   authConfig    `json:"auth"`
-	Agents []agentConfig `json:"agents"`
+	Node    nodeConfig    `json:"node"`
+	Auth    authConfig    `json:"auth"`
+	Agents  []agentConfig `json:"agents"`
+	Storage storageConfig `json:"storage"`
+}
+
+// storageConfig.SQLitePath는 대화 기록 파일이다(ADR-030). 없으면 설정 폴더의 connector.db, 상대 경로면 설정 폴더 기준.
+type storageConfig struct {
+	SQLitePath string `json:"sqlite_path"`
 }
 
 // defaultHostname은 커넥터의 tailnet 노드 이름 기본값이다(MagicDNS: antee.<tailnet>.ts.net).
@@ -78,6 +84,14 @@ func loadConfig(home string) (*config, error) {
 		if strings.TrimSpace(u) != u || u == "" {
 			return nil, fmt.Errorf("%s: auth.allow_users[%d]가 비었거나 앞뒤 공백: %q", configFile, i, u)
 		}
+	}
+	switch p := &c.Storage.SQLitePath; {
+	case *p == "":
+		*p = filepath.Join(home, "connector.db")
+	case strings.HasPrefix(*p, "~"):
+		return nil, fmt.Errorf("%s: storage.sqlite_path: ~는 펼치지 않음: %q", configFile, *p)
+	case !filepath.IsAbs(*p):
+		*p = filepath.Join(home, *p)
 	}
 	if len(c.Agents) == 0 {
 		return nil, fmt.Errorf("%s: agents가 비었음", configFile)

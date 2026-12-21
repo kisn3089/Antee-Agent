@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antee.local/proto/schema/approval-activity.schema.json",
+  "title": "Antee 승인·되묻기 기록 (activityType=antee.approval의 content)",
+  "description": "대화 안에 남는 읽기 전용 기록 (PROTOCOL.md §6B). 실시간은 ACTIVITY_SNAPSHOT(교체), 기록은 ActivityMessage로 온다. 지금 승인을 기다리는지는 상태 레코드 blocked로만 판단한다.",
+  "type": "object",
+  "properties": {
+    "approvalId": { "type": "string", "minLength": 1 },
+    "runId": { "type": "string", "minLength": 1 },
+    "kind": { "enum": ["permission", "question"] },
+    "msg": { "type": "string", "description": "상태 레코드 msg와 같은 글. 명령 원문 없음" },
+    "requestedAt": { "type": "string", "format": "date-time" },
+    "outcome": { "enum": ["pending", "answered", "expired", "cancelled"], "description": "expired=앱에서 답하지 않은 채 끝남, cancelled=실행이 중단되거나 먼저 끝남" },
+    "decision": { "enum": ["once", "session", "deny"], "description": "kind=permission이고 answered일 때" },
+    "answer": { "type": "string", "description": "kind=question이고 answered일 때. 건너뛰기는 빈 문자열" },
+    "answeredAt": { "type": "string", "format": "date-time", "description": "answered일 때" }
+  },
+  "required": ["approvalId", "runId", "kind", "msg", "requestedAt", "outcome"],
+  "additionalProperties": false
+}

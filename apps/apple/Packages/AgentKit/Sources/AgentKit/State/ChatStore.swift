@@ -59,6 +59,10 @@ public final class ChatStore {
     /// 에이전트별로 이어 쓸 대화(Hermes session_id). 마지막 RUN_STARTED의 threadId.
     /// shortcut: 다른 기기가 같은 에이전트에 새 대화를 시작하면 그쪽 thread로 넘어간다. 대화 목록(세션 화면, §8.1)을 만들 때 thread를 고르게 한다.
     @ObservationIgnored private var threads: [String: String] = [:]
+    /// 마지막 welcome의 커넥터 `instance`.
+    @ObservationIgnored private var instance: String?
+    /// 커넥터가 다시 시작해 더 기다리지 않는 "실행 전" 사용자 메시지 id(canSend). 화면이 다시 그려지도록 관찰한다.
+    private var released: Set<String> = []
 
     @ObservationIgnored private let outbox: Outbox?
     @ObservationIgnored private var transport: (any ConnectorTransport)?
@@ -105,11 +109,12 @@ public final class ChatStore {
 
     /// 새 메시지를 보낼 수 있는가: 보내는 중인 프레임이 없고, 진행 중인 실행(상태 레코드)이 없고,
     /// 마지막 사용자 메시지가 아직 실행으로 이어지지 않은(RUN_STARTED 전) 상태가 아닐 때. 같은 대화에 실행이 겹쳐 시작되지 않게 막는다.
-    /// shortcut: 커넥터가 run.start를 받은 뒤 RUN_STARTED 전에 재시작하면 그 메시지는 실행 id를 받지 못해 앱을 다시 켤 때까지 보내기가 막힌다. 세션 저장(MESSAGES_SNAPSHOT)과 함께 푼다.
+    /// 커넥터가 다시 시작했으면(welcome `instance`가 바뀜) 그 전의 "실행 전" 메시지는 더 기다리지 않는다: 그 실행 id를 받을 길이 없다.
+    /// 같은 커넥터에 다시 붙은 것이면 풀지 않는다(아직 접수 중일 수 있음).
     public func canSend(to agentId: String) -> Bool {
         guard pendingCount == 0, activeRunId(of: agentId) == nil else { return false }
         if let last = transcripts[agentId]?.items.last(where: { if case .message(let m) = $0.kind { m.role == .user } else { false } }),
-           case .message(let m) = last.kind, m.failure == nil, last.runId == nil { return false }
+           case .message(let m) = last.kind, m.failure == nil, last.runId == nil, !released.contains(last.id) { return false }
         return true
     }
 
@@ -150,6 +155,10 @@ public final class ChatStore {
             switch try? env.decodeBody(Antee.Message.self) {
             case .welcome(let w)?:
                 agents = w.agents
+                if let id = w.instance {
+                    if let old = instance, old != id { releaseUnstarted() }
+                    instance = id
+                }
                 closeStaleRuns()
             case .error(let e)?:
                 guard firstTime(env.id) else { return }
@@ -159,6 +168,16 @@ public final class ChatStore {
             default: break
             }
         default: break
+        }
+    }
+
+    /// 아직 큐에 있는 메시지는 풀지 않는다: 커넥터가 받기 전이라 곧 실행될 수 있고, 풀면 같은 대화에 run.start가 겹쳐 나간다.
+    private func releaseUnstarted() {
+        let queued = outbox?.pendingIDs ?? []
+        for t in transcripts.values {
+            for item in t.items where item.runId == nil && !queued.contains(item.id) {
+                if case .message(let m) = item.kind, m.role == .user, m.failure == nil { released.insert(item.id) }
+            }
         }
     }
 
@@ -194,7 +213,11 @@ public final class ChatStore {
             ensureMessage(e.messageId, role: e.role, run: env.runId, agent: agent)
         case .textMessageContent(let e):
             ensureMessage(e.messageId, role: nil, run: env.runId, agent: agent)
-            updateMessage(e.messageId, agent: agent) { $0.text += e.delta }
+            updateMessage(e.messageId, agent: agent) {
+                // 커넥터는 사용자 메시지를 모든 기기에 되보낸다(PROTOCOL.md §6B). 이 기기에서 보낸 것은 글이 이미 있다.
+                if $0.role == .user, !$0.isStreaming { return }
+                $0.text += e.delta
+            }
         case .textMessageChunk(let e):
             guard let id = e.messageId else { return }
             ensureMessage(id, role: e.role, run: env.runId, agent: agent)

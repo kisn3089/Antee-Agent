@@ -60,11 +60,18 @@ public struct Outbox: Sendable {
 
     /// 큐를 이름순으로 보낸다. 2xx와 프레임 4xx(`.rejected`: 400·413·422)는 지우고,
     /// 403·그 밖의 4xx(`.misconfigured`: 421 등)·5xx·연결 실패에서 멈춘다(남은 파일은 다음 비우기에).
+    /// 예외: 대화 저장이 필요한 프레임(`run.start`·`thread.update`)이 500(커넥터는 살아 있지만 저장하지 못함, PROTOCOL.md §6B)이면
+    /// 그것과 뒤의 같은 종류는 남겨 두고, 저장이 필요 없는 프레임(중단·승인 응답·정지)은 먼저 보낸다. 대화 저장소 장애가 정지 버튼을 막지 않게.
+    /// - 남겨 둔 것끼리는 순서를 지킨다(뒤의 `run.start`가 앞의 것을 앞지르지 않음).
+    /// - `agent.halt`가 남겨 둔 `run.start`를 앞질러도 된다: 커넥터가 정지보다 먼저 보낸·받은 `run.start`를 재개 뒤에도
+    ///   실행하지 않는다(PROTOCOL.md §6B "정지 전 지시"). 판단은 커넥터 한 곳에서 한다.
+    /// - `run.cancel`·승인 응답은 상태 레코드의 runId·approvalId에 답하므로 그 실행의 `run.start`는 이미 처리되었다. 앞지를 수 없다.
     /// 403(해제됨)도 파일을 남긴다: 다시 페어링하면 보낼 수 있고, 버리는 것은 사용자가 정한다.
     /// 재연결(`ConnectionState.connected`)·앱 활성화·새로 넣은 직후에 부른다. 겹쳐 불러도 된다.
     public func flush(via transport: some ConnectorTransport) async -> FlushResult {
         var result = FlushResult()
         let fm = FileManager.default
+        var held: [(url: URL, frame: Envelope)] = [] // 500으로 남겨 둔 대화 저장 프레임
         for name in pendingNames() {
             let url = directory.appending(path: name)
             let data: Data
@@ -77,6 +84,12 @@ public struct Outbox: Sendable {
                 result.rejected.append(Rejection(frame: nil, error: nil))
                 continue
             }
+            let type = frame.body["type"]
+            let needsStore = type == .string("run.start") || type == .string("thread.update")
+            if needsStore, !held.isEmpty {
+                held.append((url, frame)) // 앞에 남겨 둔 것보다 먼저 보내지 않는다
+                continue
+            }
             do {
                 _ = try await transport.send(frame)
                 try? fm.removeItem(at: url) // 이미 없으면(다른 프로세스가 지움) 그대로 둔다
@@ -87,6 +100,11 @@ public struct Outbox: Sendable {
                     result.rejected.append(Rejection(frame: frame, error: error))
                     continue
                 }
+                if needsStore, case .unavailable(status: 500?) = error {
+                    held.append((url, frame))
+                    result.stopped = error // 백오프로 다시 비운다
+                    continue
+                }
                 result.stopped = error
                 break
             } catch {
@@ -94,6 +112,11 @@ public struct Outbox: Sendable {
             }
         }
         return result
+    }
+
+    /// 아직 보내지 않은 봉투 id들(파일 이름 `<시각 20자리>-<id>.json`에서).
+    public var pendingIDs: Set<String> {
+        Set(pendingNames().map { String($0.dropFirst(21).dropLast(5)) })
     }
 
     /// 아직 보내지 않은 파일 수(화면의 "보내는 중 n개" 표시용).
