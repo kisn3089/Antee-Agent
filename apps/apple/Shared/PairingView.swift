@@ -61,7 +61,8 @@ struct PairingView: View {
                         .keyboardType(.URL)
                         #endif
                         .autocorrectionDisabled()
-                        .onChange(of: pasted) { message = nil } // 고친 글자에 지난 시도의 오류를 남기지 않는다
+                        // 고친 글자에 지난 시도의 오류를 남기지 않는다. 비울 때는 그대로: 페어링 실패가 칸을 비우며 띄운 오류를 지우지 않게
+                        .onChange(of: pasted) { _, new in if !new.isEmpty { message = nil } }
                     Button("다음") { accept(pasted) }
                         .disabled(pasted.isEmpty)
                 } header: {

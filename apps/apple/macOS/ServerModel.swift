@@ -98,8 +98,10 @@ final class ServerModel {
 
     func makePairingLink() async {
         do {
+            // 기준 기기 수는 토큰을 받기 전에 새로 묻는다(2초 폴링 값은 방금 끝난 페어링을 아직 모를 수 있다).
+            let before = try? await LocalConnector.ask("state", socketPath: setup.socketPath)
             link = try await LocalConnector.ask("pair", socketPath: setup.socketPath).link
-            if case .running(_, let devices)? = state { devicesAtLink = devices }
+            if let before, case .running(_, let devices) = ServerState(before) { devicesAtLink = devices } else { devicesAtLink = nil }
             justPaired = false
             message = nil
         } catch LocalConnectorError.rejected(let reason) {
