@@ -36,6 +36,7 @@ final class AnteeClient {
     }
 
     private func resetChat() {
+        chat.threads.forgetSeen()
         stream?.cancel()
         stream = nil
         streamSession = nil

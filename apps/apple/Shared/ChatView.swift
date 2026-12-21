@@ -171,8 +171,9 @@ struct ChatView<Notice: View>: View {
                     .frame(minHeight: 44)
                 if running {
                     inputButton("stop.circle.fill", label: "실행 중단") { chat.cancel(agentId: agentId, in: conversation) }
+                        .foregroundStyle(.tint)
                 } else {
-                    // 보낼 수 있을 때만 강조색으로 채운다. disabled의 기본 흐림 대신 직접 칠해 색이 부드럽게 바뀌게 한다.
+                    // 보낼 수 있을 때만 강조색으로 채운다. 기본 흐림이 없는 IconButtonStyle이라 회색↔강조색을 직접 칠해 부드럽게 바꾼다.
                     inputButton("arrow.up.circle.fill", label: "보내기", action: send)
                         .foregroundStyle(canSend ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
                         .disabled(!canSend)
@@ -192,7 +193,7 @@ struct ChatView<Notice: View>: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(IconButtonStyle())
         .accessibilityLabel(label)
     }
 
@@ -346,5 +347,13 @@ struct ToolActivityRow: View {
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// 입력창 아이콘 버튼. 시스템 스타일(.borderless)은 비활성일 때 스스로 흐리게 덮어 색 전환이 보이지 않으므로,
+/// 비활성 표시는 부르는 쪽이 색으로 직접 칠하고 여기서는 누름만 보인다(사용자 지정 ButtonStyle은 isEnabled를 자동으로 그리지 않는다).
+private struct IconButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
     }
 }

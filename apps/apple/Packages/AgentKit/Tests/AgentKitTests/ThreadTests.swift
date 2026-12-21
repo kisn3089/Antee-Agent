@@ -475,4 +475,28 @@ private func tempOutbox() throws -> Outbox {
         relaunched.apply(Antee.ThreadListResult(threads: [try decoded("a", updated: "11:00:00")]), agentId: nil, archived: false, firstPage: true)
         #expect(relaunched.isUnread(relaunched.thread("a")!))
     }
+
+    /// 목록 한 쪽은 대화 수와 상관없이 한 번만 저장한다. 다음 쪽 없는 스냅숏은 없어진 대화의 기록을 지우고, forgetSeen은 모두 지운다.
+    @Test func seenSavesOncePrunesAndForgets() throws {
+        let suite = "antee-test-\(UUID().uuidString)"
+        let defaults = try #require(CountingDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let threads = ThreadStore(defaults: defaults)
+        threads.apply(Antee.ThreadListResult(threads: try ["a", "b", "c"].map { try decoded($0, updated: "10:00:00") }), agentId: nil, archived: false, firstPage: true)
+        #expect(defaults.saves == 1)
+        threads.apply(Antee.ThreadListResult(threads: [try decoded("a", updated: "10:00:00")]), agentId: nil, archived: false, firstPage: true)
+        #expect(defaults.saves == 2)
+        #expect((defaults.dictionary(forKey: ThreadStore.seenKey) as? [String: String])?.keys.sorted() == ["a"])
+        threads.forgetSeen()
+        #expect(defaults.dictionary(forKey: ThreadStore.seenKey) == nil)
+    }
+}
+
+/// 저장(set) 횟수를 세는 UserDefaults.
+private final class CountingDefaults: UserDefaults, @unchecked Sendable {
+    var saves = 0
+    override func set(_ value: Any?, forKey defaultName: String) {
+        saves += 1
+        super.set(value, forKey: defaultName)
+    }
 }

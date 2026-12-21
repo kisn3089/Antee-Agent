@@ -53,6 +53,7 @@ struct SidebarView: View {
                     agentHeader(agentId)
                 }
                 sideChats(agentId)
+                if noMatch(chat.threads.main(of: agentId).map { [$0] } ?? [], chat.threads.sideChats(of: agentId)) { noMatchText }
                 if showArchived { archive(agentId) }
                 if let failure = chat.threads.failure {
                     Label(failure, systemImage: "exclamationmark.triangle")
@@ -78,6 +79,15 @@ struct SidebarView: View {
     private func matches(_ thread: Antee.Thread) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return q.isEmpty || thread.displayTitle.localizedStandardContains(q)
+    }
+
+    /// 검색어가 있는데 받아 둔 대화 중 맞는 것이 하나도 없는가.
+    private func noMatch(_ lists: [Antee.Thread]...) -> Bool {
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !lists.joined().contains(where: matches) && lists.contains { !$0.isEmpty }
+    }
+
+    private var noMatchText: some View {
+        Text("일치하는 대화 없음").font(.subheadline).foregroundStyle(.secondary) // 보이는 Text라 VoiceOver가 그대로 읽는다
     }
 
     /// 둥근 검색칸 + "…" 메뉴.
@@ -107,9 +117,10 @@ struct SidebarView: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
+            .menuStyle(.button)
+            .buttonStyle(.plain) // macOS에서 테두리 있는 팝업 버튼으로 보이지 않게
             .menuIndicator(.hidden)
-            .buttonStyle(.plain)
-            .accessibilityLabel("더 보기 메뉴")
+            .accessibilityLabel("사이드바 옵션")
         }
         .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 4))
         .listRowBackground(Color.clear)
@@ -149,6 +160,7 @@ struct SidebarView: View {
                 Text("보관한 대화가 없습니다.").foregroundStyle(.secondary)
             }
             ForEach(threads.filter(matches), id: \.threadId) { row($0) }
+            if noMatch(threads) { noMatchText }
             if chat.threads.hasMore(of: agentId, archived: true) {
                 moreButton { await chat.loadThreads(of: agentId, archived: true, more: true) }
             }
