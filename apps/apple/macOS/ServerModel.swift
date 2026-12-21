@@ -1,4 +1,4 @@
-// 서버 탭의 상태(ADR-028). 설정 만들기·로컬 소켓은 AgentKit(ServerSetup·LocalConnector), 여기는 LaunchAgent 등록과 화면 상태만 둔다.
+// 서버 화면의 상태(ADR-028). 설정 만들기·로컬 소켓은 AgentKit(ServerSetup·LocalConnector), 여기는 LaunchAgent 등록과 화면 상태만 둔다.
 import AgentKit
 import Foundation
 import Observation

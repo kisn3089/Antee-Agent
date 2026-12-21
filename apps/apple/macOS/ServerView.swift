@@ -1,4 +1,4 @@
-// 서버 탭(ADR-028): 처음 설정 → 서버 켜기 → tailnet 로그인 → 페어링 QR. 터미널 명령 없이 커넥터를 띄운다.
+// 서버 화면(ADR-028, 서버로 고른 맥): 처음 설정 → 서버 켜기 → tailnet 로그인 → 페어링 QR. 터미널 명령 없이 커넥터를 띄운다.
 import AgentKit
 import AppKit
 import CoreImage.CIFilterBuiltins
@@ -12,6 +12,8 @@ struct ServerView: View {
         NavigationStack {
             Form {
                 Section {
+                    // 처음 설정(동의 버튼·Hermes 준비 안내)을 토글 바로 위에 둔다: 설정이 끝나야 토글이 켜진다.
+                    if model.check != .configured { setupSection }
                     Toggle("이 맥에서 서버 켜기", isOn: .init(get: { model.isOn }, set: { model.setOn($0) }))
                         .disabled(model.check != .configured && !model.isOn)
                     serviceStatus
@@ -19,10 +21,6 @@ struct ServerView: View {
                     Text("서버")
                 } footer: {
                     Text("켜면 이 맥에서 커넥터가 돌고 에이전트(Hermes)가 이 맥에서 일합니다. 앱 창을 닫아도 계속 돌고 로그인하면 다시 켜집니다. 맥미니에서는 에이전트 계정(antee)으로 로그인해 켜세요.")
-                }
-
-                if model.check != .configured {
-                    Section("처음 설정") { setupSection }
                 }
 
                 if model.service == .enabled {
@@ -35,7 +33,7 @@ struct ServerView: View {
                     } header: {
                         Text("기기 페어링")
                     } footer: {
-                        Text("아이폰 앱으로 QR을 찍거나, 다른 맥 앱의 연결 탭에 링크를 붙여 넣으세요. 10분 동안 한 번만 쓸 수 있습니다.")
+                        Text("아이폰 앱으로 QR을 찍거나, 다른 맥 Antee 앱(서버에 연결)에 링크를 붙여 넣으세요. 10분 동안 한 번만 쓸 수 있습니다.")
                     }
                 }
 
@@ -63,13 +61,9 @@ struct ServerView: View {
     @ViewBuilder private var setupSection: some View {
         switch model.check {
         case .ready(let port):
-            Text("""
-            다음 두 파일을 만듭니다.
-            · ~/.antee/connector.json — Hermes API 서버(127.0.0.1:\(port))를 쓰는 커넥터 설정
-            · ~/.antee/secrets/hermes.key — Hermes API 키 복사본(0600). 키는 화면·로그에 보이지 않습니다.
-            Hermes 설정 파일은 바꾸지 않습니다.
-            """)
+            // 2026-12-21 실기기 피드백: 만들 파일 설명은 지우고 버튼만 둔다. 누르기 전에는 키를 복사하지 않는다(동의 = 이 버튼).
             Button("동의하고 설정 만들기") { model.createConfig() }
+                .accessibilityHint("Hermes API 키를 이 맥의 커넥터 설정 폴더에 0600 파일로 복사하고 커넥터 설정(127.0.0.1:\(port))을 만듭니다.")
         case .hermesNotFound:
             Text("이 계정에서 Hermes를 찾지 못했습니다(~/.hermes/.env). Hermes를 설치한 계정에서 앱을 여세요.")
             Button("다시 확인") { model.refresh() }
@@ -105,7 +99,7 @@ struct ServerView: View {
         case .starting?:
             ProgressView("tailnet 준비 중...")
         case .needsLogin(let url)?:
-            Text("커넥터를 tailnet에 로그인하세요. 아이폰 앱과 같은 Tailscale 계정을 쓰세요.")
+            Text("이 맥의 서버(커넥터)를 tailnet에 로그인하세요. 아이폰 앱과 같은 Tailscale 계정을 쓰세요.")
             Button("브라우저에서 tailnet 로그인") { openURL(url) }
         case .needsMachineAuth?:
             Text("tailnet 관리자가 이 커넥터를 승인해야 합니다. Tailscale 관리 콘솔에서 승인하면 이어집니다.").foregroundStyle(.secondary)
@@ -119,7 +113,7 @@ struct ServerView: View {
         if model.justPaired {
             Label("기기가 페어링되었습니다", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green)
-            Text("이제 그 기기의 Antee 앱 연결 탭에서 에이전트(hermes)를 눌러 대화를 시작하세요.")
+            Text("이제 그 기기의 Antee 앱에서 에이전트(hermes)를 눌러 대화를 시작하세요.")
                 .foregroundStyle(.secondary)
             Button("다른 기기 페어링") { Task { await model.makePairingLink() } }
         } else if let link = model.link, let qr = QRCode.image(link) {

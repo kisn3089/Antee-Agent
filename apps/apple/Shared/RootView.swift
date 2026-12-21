@@ -1,4 +1,4 @@
-// tailnet 로그인·페어링·연결 화면 고르기. iOS 앱과 macOS 앱(연결 탭)이 함께 쓴다(ADR-028).
+// tailnet 로그인·페어링·연결 화면 고르기. iOS 앱과 macOS 앱(클라이언트 모드)가 함께 쓴다(ADR-028).
 import AgentKit
 import SwiftUI
 

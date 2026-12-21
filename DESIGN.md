@@ -182,7 +182,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 | 타깃 | 역할 |
 |---|---|
 | iOS/iPadOS 앱 | 메인 단말. 대화, 아바타, 파일, 승인, 설정. 내장 tailnet 노드(`Shared/Tailnet.swift`, ADR-025)는 iOS·macOS 앱 프로세스에만 있다(위젯·NSE 없음) |
-| macOS 앱 | 한 앱에 **서버**(이 맥에서 커넥터를 LaunchAgent로 실행, 맥미니에서는 에이전트 계정)와 **연결**(다른 맥의 서버에 페어링하는 클라이언트, `Shared/` 화면 재사용)을 나눠 둔다. Rex의 macOS 앱과 같은 방식(ADR-028). 메뉴바 상주는 후속 |
+| macOS 앱 | 한 앱에 **서버**(이 맥에서 커넥터를 LaunchAgent로 실행, 맥미니에서는 에이전트 계정)와 **클라이언트**(다른 맥의 서버에 페어링, `Shared/` 화면 재사용)를 두고 첫 실행 온보딩에서 하나를 고른다(설정 ⌘,에서 변경). Rex의 macOS 앱과 같은 방식(ADR-028). 메뉴바 상주는 후속 |
 | watchOS 앱 | 알림, 승인/거절, 컴플리케이션(에이전트 상태), 음성 지시 |
 | Notification Service Extension | 암호화된 푸시 복호화 후 표시 |
 | App Intents (앱 내) | 단축어·Siri용 부품 |
@@ -193,7 +193,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - `Client/` — 페어링(`PairingLink`, 페어링한 커넥터 기억 `PairedConnector`: host만 저장, 비밀 없음, 요청 세션은 호출마다 받음), 연결 확인(`ConnectionCheck`: hello 결과 → 화면 단계, `PairedConnector.check`), 내장 tailnet 로그인 단계 해석(`TailnetLogin`: 노드 상태 JSON → 화면 단계, TailscaleKit에 의존하지 않음), 전송 계약 `ConnectorTransport`(구현 `URLSessionTransport`: SSE + POST), 재연결(`Connection`: `Last-Event-ID`, 지수 백오프, 403이면 중단. SSE 순번은 `StreamCursor`에 두어 세션이 바뀌어 `Connection`을 새로 만들어도 이어 받음)
 - `Queue/` — 오프라인 이벤트 큐. App Group 컨테이너의 `outbox/`에 프레임당 파일 하나, 2xx 후 삭제. 앱·위젯·NSE·App Intents가 공유하고 워치는 아이폰이 중계(ADR-021)
 - `Crypto/` — 기기 키 쌍 생성, 키체인(App Group 공유) 저장, 복호화
-- `Server/` — macOS 전용(`#if os(macOS)`). 서버 탭의 처음 설정(`ServerSetup`: `~/.hermes/.env` 읽기 → 동의 후 `connector.json`·`secrets/hermes.key` 0600 쓰기)과 커넥터 로컬 소켓 클라이언트(`LocalConnector`, `ServerState`). ADR-028
+- `Server/` — macOS 전용(`#if os(macOS)`). 서버 화면의 처음 설정(`ServerSetup`: `~/.hermes/.env` 읽기 → 동의 후 `connector.json`·`secrets/hermes.key` 0600 쓰기)과 커넥터 로컬 소켓 클라이언트(`LocalConnector`, `ServerState`), 맥 역할 선택(`MacRoleStore`). ADR-028
 - `State/` — 상태 레코드 저장소(`StatusStore`: upsert·clear·snapshot, 에이전트당 256개)와 아바타 표현 상태 합성(PROTOCOL.md §4.6)
   - 대화 기록(`ChatStore`): 스트림 하나를 읽어 AG-UI 이벤트로 메시지·도구 작업 로그를 쌓고(같은 봉투 id는 한 번만), 상태 레코드는 `StatusStore`에 넘긴다. 보내기(`run.start`·`run.cancel`)는 `Outbox`에 넣은 뒤 비운다. 취소할 실행·상태 표시는 상태 레코드에서만 읽는다. 큐 폴더는 App Group이 없으면(서명 전, ADR-024) 앱의 Application Support
   - 대화 목록(`ThreadStore`, `ChatStore.threads`): `thread.list.result`(재연결 스냅숏·쪽 넘김·보관함)와 `thread.upserted`(전체 교체)를 그대로 담는다. 기본 채팅은 `main`으로만 안다(없어도 된다)
@@ -271,7 +271,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 
 - **틀: 사이드바 + 메신저형 대화 (결정, 2026-12-21, 구현됨).** 사용자 요구: "아이폰도 이렇게 사이드바 형태로 해주고 이런 프레임 형태를 가지도록 해줘"(Meta Muse 화면 두 장을 배치 참고로 첨부. 이름·캐릭터·색은 쓰지 않는다). 화면은 `apps/apple/Shared/` 한 벌이다.
   - **iPhone(좁은 폭):** 왼쪽 위 둥근 메뉴 버튼이나 왼쪽 가장자리에서 시작한 가로 쓸기로 대화가 오른쪽으로 밀리고 사이드바가 보인다(`SidebarDrawer`). 대화는 둥근 모서리로 일부 남고, 누르거나 되밀면 닫힌다.
-  - **iPad·Mac:** 같은 사이드바 내용(`SidebarView`)을 `NavigationSplitView`에 넣는다. Mac에서는 "연결" 탭 안.
+  - **iPad·Mac:** 같은 사이드바 내용(`SidebarView`)을 `NavigationSplitView`에 넣는다. Mac에서는 클라이언트 모드 창.
   - **사이드바:** 에이전트 이름(둘 이상이면 고르기)과 상태, "기본 채팅"(커넥터가 만들지 못했으면 줄이 없다), "사이드 채팅" 목록과 "더 보기", 접힌 "보관함", 아래 막대에 설정·새 채팅. 이름 바꾸기·보관은 사이드 채팅 줄의 맥락 메뉴·스와이프에만 있다(기본 채팅은 늘 "기본 채팅"으로 보이고 보관할 수 없어 메뉴가 없다). 동작하지 않는 항목은 보이지 않는다.
   - **대화:** 위 가운데 아바타와 이름·상태(상태 레코드만), 에이전트는 왼쪽·나는 오른쪽 말풍선, 기다리는 동안 점 세 개, 아래 둥근 입력창. 새 글자는 맨 아래를 보고 있을 때만 따라 내려가고, 보내면 늘 내려간다. 메시지는 위·아래 막대 밑으로 지나간다.
   - **설정:** 연결 상태와 복구 동작, 커넥터 버전, 이 기기 ID, 페어링 해제, tailnet 로그아웃. 연결 문제는 대화 화면 입력창 위에도 보인다.
@@ -279,7 +279,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - 에이전트가 텍스트 대신 선택지·폼·지도·차트 같은 UI를 내려줄 수 있다(§8.8).
 - **대화 목록 (결정, ADR-031, 앱 구현 2026-12-21):** 에이전트마다 주제별로 자유롭게 나눈 대화(thread) 여러 개. 대화는 기기에 속하지 않고 모든 기기가 커넥터의 같은 목록을 본다. 대화마다 Hermes 세션이 따로라 맥락이 섞이지 않는다.
   - 모든 기기: 위 사이드바에 "기본 채팅"과 "사이드 채팅" 구역으로 넣는다. 아래 막대의 새 채팅은 화면만 비우고 첫 메시지를 보낼 때 대화가 생긴다. 보관한 대화는 사이드바 아래 접힌 구역.
-  - iPhone은 서랍, iPad·Mac은 `NavigationSplitView`(Rex 같은 배치). Mac에서는 macOS 앱 "연결" 탭(같은 `Shared/ClientRoot`, ADR-028)에 들어간다. macOS 서버·연결은 이미 P1에 있으므로 P1.2는 그 위에 목록만 얹는다.
+  - iPhone은 서랍, iPad·Mac은 `NavigationSplitView`(Rex 같은 배치). Mac에서는 macOS 앱 클라이언트 모드(같은 `Shared/ClientRoot`, ADR-028)에 들어간다. macOS 서버·연결은 이미 P1에 있으므로 P1.2는 그 위에 목록만 얹는다.
   - 목록 줄: 제목(에이전트가 요약한 제목. 오기 전이나 실패하면 첫 사용자 메시지 앞부분. 사용자가 바꾼 제목이 항상 우선), 마지막 메시지 미리보기, 갱신 시각, 상태 점(실행 중 `systemBlue`·승인 대기 `systemOrange`·오류 `systemRed`, 상태 레코드에서만 판단). 이름 바꾸기·보관은 스와이프와 맥락 메뉴. 삭제는 없다(보관은 숨기기일 뿐 지우지 않는다).
   - 끝난 승인·되묻기는 대화 안에 읽기 전용 줄로 남는다(무엇을 물었고 무엇으로 답했는지). 버튼이 없고, 실제 승인은 늘 고정 네이티브 승인 화면에서 한다.
   - 다른 기기에서 보낸 내 메시지도 대화에 보인다(커넥터가 사용자 메시지를 모든 기기에 다시 보냄, PROTOCOL.md §6B). 다른 기기가 새 대화를 시작해도 지금 화면은 그대로이고 목록에만 새 줄이 생긴다.
@@ -438,7 +438,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 │   ├── scripts/build-tailscalekit.sh  # libtailscale 고정 커밋 → Vendor/TailscaleKit.xcframework (iOS + macOS arm64, 커밋하지 않음, ADR-025·028)
 │   ├── scripts/build-connector.sh     # connector/ → Vendor/connector (macOS 앱 번들에 넣음, 커밋하지 않음, ADR-028)
 │   ├── Shared/            # SwiftUI 화면 (iOS·macOS 공용: tailnet 로그인·페어링·사이드바·대화·설정, ADR-028)
-│   ├── iOS/ macOS/ watchOS/   # macOS/: 서버 탭 + LaunchAgents/com.antee.connector.plist
+│   ├── iOS/ macOS/ watchOS/   # macOS/: 온보딩·서버 화면·설정 + LaunchAgents/com.antee.connector.plist
 │   ├── macOS/Bridge/      # 브리지 (로그인 항목/헬퍼)
 │   ├── NotificationService/
 │   └── Packages/
@@ -988,16 +988,18 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - 맥락: 실사용 테스트를 터미널 세팅 대신 앱으로 하고 싶다(2026-12-20 사용자 결정). §5.2는 macOS 앱을 P3로, 커넥터 내장을 "추후"로 두었다.
 - 요구사항: 목적 — 터미널 명령 없이 맥미니에 커넥터를 띄우고 아이폰·맥북 앱이 붙는 실사용 테스트. 대상 — 맥미니 **에이전트 계정(`antee`)**(ADR-014 화면 세션·두 계정 구조와 같다)과 본인 맥북·아이폰. 제약 — QR 페어링 유지(허용 사용자 **그리고** 페어링한 기기, PROTOCOL.md §2), Hermes 키 규칙(ADR-017), 서명 보류(ADR-024). 성공 기준 — **맥미니 antee 계정에 앱 설치 → 서버 켜기 → 앱 안에서 tailnet 로그인 → 페어링 QR 표시 → 아이폰/맥북 앱이 QR로 페어링해 '연결됨'. 터미널 명령 없음.** 범위 밖 — 대화 UI(병렬 PR), 본인 계정 브리지, Homebrew 설치기(P1.5), Network Extension 필터, App Store·공증, 자동 업데이트.
 - 결정:
-  - **앱 하나, 역할 둘(탭):** "서버" — 이 맥에서 커넥터를 켠다(에이전트가 이 맥에서 돈다). "연결" — 다른 맥의 서버에 페어링하는 클라이언트. 맥북에도 같은 앱을 깔고 연결 탭만 쓴다. 서버를 켠 맥이 자기 자신에 붙는 것은 지금 하지 않는다(커넥터가 같은 맥 요청을 거절, PROTOCOL.md §2).
+  - **앱 하나, 역할 둘(첫 실행에 고름):** "서버" — 이 맥에서 커넥터를 켠다(에이전트가 이 맥에서 돈다). "클라이언트" — 다른 맥의 서버에 페어링한다. 맥북에도 같은 앱을 깔고 클라이언트를 고른다. 서버를 켠 맥이 자기 자신에 붙는 것은 지금 하지 않는다(커넥터가 같은 맥 요청을 거절, PROTOCOL.md §2).
+  - **첫 실행 온보딩 (2026-12-21 실기기 피드백):** 처음에는 [서버 | 연결] 탭이었다. 연결 탭에서 앱 tailnet에 로그인한 뒤 서버를 켜면 서버 쪽에 또 "tailnet 로그인"이 뜨고, 연결 탭은 "페어링 링크 붙여넣기"를 보여 헷갈렸다. 앱(클라이언트, 내장 TailscaleKit)과 커넥터(서버, tsnet)가 tailnet의 서로 다른 노드라 로그인이 각각 필요해서다. 그래서 탭을 없애고 첫 실행에 버튼 두 개("이 맥을 서버로 구성"·"서버에 연결")로 고르게 했다. 서버를 고르면 서버 흐름(동의 버튼 → 서버 켜기 → 커넥터 tailnet 로그인 → 페어링 QR)만, 클라이언트를 고르면 연결 흐름(앱 tailnet 로그인 → 페어링 → 대화)만 보인다. 서버 맥에는 클라이언트 노드를 띄우지 않는다(`ClientRoot`가 보일 때만 시작). 선택은 `MacRoleStore`(AgentKit `Server/`, UserDefaults `antee.mac.role`, 선택 전 = nil)에 두고 설정 창(⌘,)에서 바꾼다. 서버가 켜진 채 클라이언트로 바꾸면 끌지 묻는다(켜 둔 채 바꾸기도 가능). 바꿔도 키·커넥터 설정·페어링·대화 기록은 지우지 않는다. 같은 피드백으로 서버 화면의 "동의하고 설정 만들기"를 토글 위 버튼 하나로 줄이고 만들 파일 설명은 지웠다(키 복사 사실은 접근성 힌트에만, 동의 전에는 복사하지 않는 동작은 그대로). 배치는 `docs/design/event-screens.html`의 승인 시트(가운데 제목·설명, 세로로 쌓은 둥근 큰 버튼, 아래 작은 안내 한 줄)를 따랐다. iOS는 클라이언트 전용이라 온보딩이 없다.
+    - 서버로 고른 맥에서 대화: 역할을 클라이언트로 바꿔도 같은 맥의 커넥터는 페어링·접속을 거절하므로(PROTOCOL.md §2, 에이전트가 스스로 기기가 되어 승인하는 것을 막는 규칙) 모드 전환으로는 안 된다. 이번에는 진입점을 만들지 않고 아이폰·다른 맥에서 대화한다. 필요해지면 같은 맥 거절 규칙과 함께 따로 설계한다.
   - **커넥터 번들 + LaunchAgent:** `scripts/build-connector.sh`가 `connector/`를 `Vendor/connector`(arm64, `-trimpath`, 커밋 안 함)로 빌드하고 `project.yml`이 `Contents/MacOS/connector`로 복사·앱 서명으로 재서명한다. `Contents/Library/LaunchAgents/com.antee.connector.plist`(`BundleProgram`, 인자 `daemon`, `RunAtLoad`, 실패 시에만 재시작)를 `SMAppService.agent(plistName:)`로 등록·해제한다(토글). 앱 창을 닫아도 돌고 로그인하면 다시 시작한다. 레이블은 `antee setup`(P1.5)과 같아 둘을 함께 설치하면 launchd가 두 번째를 거절한다(커넥터 둘 방지는 수신함 잠금도 한다). launchd plist는 `~`를 펼치지 않아 `StandardErrorPath`로 설정 폴더를 못 가리키므로 `connector daemon`이 fd 2를 `~/.antee/connector.log`(0600)로 돌린다. 앱은 커넥터가 응답하지 않을 때 이 로그 끝 20줄을 보인다.
   - **로컬 소켓 확장(최소):** 기존 페어링 소켓에 명령 한 줄(`state`|`pair`) → JSON 한 줄(`proto/schema/local.schema.json`)을 둔다. tsnet 노드 전에 열어 로그인 주소를 앱이 받고, `running`이면 host·페어링 기기 수, `pair`면 링크. 같은 계정 0600/0700이라 새 노출은 없다(에이전트는 이미 같은 계정에서 소켓에 닿는다, PROTOCOL.md §2 남은 위협). HTTP 엔드포인트로 내지 않은 이유: 로그인 주소·토큰을 tailnet에 노출하지 않으려고.
   - **처음 설정은 읽기 + 동의 후 두 파일만:** `~/.hermes/.env`에서 `API_SERVER_ENABLED`·`API_SERVER_KEY`·`API_SERVER_HOST`(루프백만)·`API_SERVER_PORT`를 읽고, `~/.local/bin/hermes`(킬 스위치) 존재를 본다. 사용자가 "동의하고 설정 만들기"를 누를 때만 `~/.antee/secrets/hermes.key`(0600, 처음부터 0600으로 만든 임시 파일 → 대상이 없을 때만 `link`, 다른 키가 이미 있으면 멈춤)와 `~/.antee/connector.json`(`127.0.0.1:<port>`, 0600)을 쓴다. 이미 있는 `connector.json`은 덮어쓰지 않는다. 키는 화면·로그·인자·plist에 내지 않는다(ADR-017). API 서버가 꺼져 있으면 Hermes 설정을 고치지 않고 할 일을 안내한다(고치는 것은 P1.5 `antee setup`). 로직은 `AgentKit/Server/`(`#if os(macOS)`, `swift test`로 검증), 앱 타깃에는 `SMAppService`와 화면만.
   - **App Sandbox 없음:** `~/.hermes`를 읽고 `~/.antee`에 쓰고 번들 안 커넥터를 LaunchAgent로 띄워야 해서 샌드박스로는 동작할 수 없다. 대신 Hardened Runtime은 켠다. 클라이언트 tailnet 노드 상태는 샌드박스 없는 공용 Application Support라 `com.antee.mac/tailscale`(0700, 백업 제외)에 둔다. 커넥터 노드(`~/.antee/tsnet`)와 섞이지 않는다.
-  - **클라이언트는 한 벌(2026-12-20 사용자 요구: "iOS 앱은 클라이언트 전용, macOS는 클라이언트도 서버도 될 수 있고, 클라이언트 모드는 iOS와 동일한 로직을 쓴다"):** 클라이언트 흐름 전체 — 내장 노드 수명(로그인·로그아웃·포그라운드 재생성), 페어링, hello 연결 확인, 대화(`ChatStore`), 화면 고르기 — 를 하나로 두고 두 타깃이 그대로 쓴다. iOS 앱 창 = `Shared/ClientRoot`, macOS 앱 "연결" 탭 = 같은 `ClientRoot`. 앱 타깃에 클라이언트 코드는 없다(iOS `AnteeApp`은 `ClientRoot` 하나, macOS `AnteeMacApp`은 서버 탭 + `ClientRoot`).
+  - **클라이언트는 한 벌(2026-12-20 사용자 요구: "iOS 앱은 클라이언트 전용, macOS는 클라이언트도 서버도 될 수 있고, 클라이언트 모드는 iOS와 동일한 로직을 쓴다"):** 클라이언트 흐름 전체 — 내장 노드 수명(로그인·로그아웃·포그라운드 재생성), 페어링, hello 연결 확인, 대화(`ChatStore`), 화면 고르기 — 를 하나로 두고 두 타깃이 그대로 쓴다. iOS 앱 창 = `Shared/ClientRoot`, macOS 앱 클라이언트 모드 = 같은 `ClientRoot`. 앱 타깃에 클라이언트 코드는 없다(iOS `AnteeApp`은 `ClientRoot` 하나, macOS `AnteeMacApp`은 온보딩·서버 화면 + `ClientRoot`).
     - 층 나눔: 순수 로직은 AgentKit(테스트됨: `TailnetLogin`, `PairingLink`·`PairedConnector`, `ConnectionCheck`(hello 결과 → 단계), `ChatStore`, `Connection`, `Outbox`). TailscaleKit이 필요한 코드(`Tailnet`)와 SwiftUI 화면은 `apps/apple/Shared/`(두 타깃이 컴파일). AgentKit은 TailscaleKit에 의존하지 않는다(`swift test`가 TailscaleKit 없이 돈다).
     - 로컬 패키지 대신 `Shared/` 폴더인 이유: 화면이 대부분이라 패키지로 빼면 모든 뷰·초기화에 `public`이 붙고, Package.swift가 커밋하지 않는 `Vendor/` xcframework를 binaryTarget으로 가리켜야 한다. XcodeGen이 같은 폴더를 두 타깃에 넣는 것으로 충분하다. 타깃이 셋 이상(워치 등)이 되거나 화면 밖 TailscaleKit 코드가 늘면 패키지로 옮긴다.
-    - 앱 수명 상태 `AnteeClient`(Shared/ClientRoot): 페어링한 커넥터·노드·대화 기록(`ChatStore`)과 커넥터 스트림을 갖는다. 스트림은 화면이 아니라 이 객체의 Task라 탭 전환·창 닫기에 끊기지 않고, 페어링 해제·로그아웃 때 대화 기록을 새로 만든다. 스트림이 다시 붙으면(잠자기 후 등) 연결 화면이 hello를 다시 확인한다. macOS는 창 하나(`Window`, ⌘N으로 늘지 않음), iPad는 여러 창을 끈다(`iOS/Info.plist`의 `UIApplicationSupportsMultipleScenes = false`, 빌드 설정 키가 없어 Info.plist로: 창마다 scenePhase가 공용 노드를 다시 만들지 않게).
-    - 플랫폼 차이는 얇은 `#if os(...)`뿐: 페어링은 iOS 카메라 QR + 붙여넣기 / macOS 붙여넣기, tailnet 로그인은 iOS 앱 안 Safari / macOS 기본 브라우저(맥 앱은 나가도 일시정지되지 않음), 포그라운드 재생성은 iOS만(scenePhase, macOS는 루프백 리스너가 회수되지 않음), 노드 호스트 이름·상태 폴더(`antee-mac`, `com.antee.mac/tailscale` 0700). macOS는 연결 탭을 처음 열 때만 노드를 띄워 서버 전용 맥미니에는 클라이언트 노드가 생기지 않는다. 서버 코드(`macOS/`, AgentKit `Server/`)는 macOS 전용이다.
+    - 앱 수명 상태 `AnteeClient`(Shared/ClientRoot): 페어링한 커넥터·노드·대화 기록(`ChatStore`)과 커넥터 스트림을 갖는다. 스트림은 화면이 아니라 이 객체의 Task라 역할 전환·창 닫기에 끊기지 않고, 페어링 해제·로그아웃 때 대화 기록을 새로 만든다. 스트림이 다시 붙으면(잠자기 후 등) 연결 화면이 hello를 다시 확인한다. macOS는 창 하나(`Window`, ⌘N으로 늘지 않음), iPad는 여러 창을 끈다(`iOS/Info.plist`의 `UIApplicationSupportsMultipleScenes = false`, 빌드 설정 키가 없어 Info.plist로: 창마다 scenePhase가 공용 노드를 다시 만들지 않게).
+    - 플랫폼 차이는 얇은 `#if os(...)`뿐: 페어링은 iOS 카메라 QR + 붙여넣기 / macOS 붙여넣기, tailnet 로그인은 iOS 앱 안 Safari / macOS 기본 브라우저(맥 앱은 나가도 일시정지되지 않음), 포그라운드 재생성은 iOS만(scenePhase, macOS는 루프백 리스너가 회수되지 않음), 노드 호스트 이름·상태 폴더(`antee-mac`, `com.antee.mac/tailscale` 0700). macOS는 클라이언트로 고른 뒤에만 노드를 띄워 서버 전용 맥미니에는 클라이언트 노드가 생기지 않는다. 서버 코드(`macOS/`, AgentKit `Server/`)는 macOS 전용이다.
   - **arm64만, macOS 15+:** TailscaleKit macOS 조각(`build-tailscalekit.sh`)과 커넥터 모두 arm64. 대상 맥(맥미니·맥북)은 Apple 실리콘이고 빌드 시간·크기가 반이다. 최소 버전은 TailscaleKit 업스트림의 macOS 15.0을 그대로 쓴다(iOS처럼 낮추지 않음, 낮출 이유가 없다).
   - **서명:** CI는 `CODE_SIGNING_ALLOWED=NO`로 빌드만 한다. `SMAppService` 등록과 번들 커넥터 실행은 서명된 앱이어야 한다. `xcodegen generate`가 프로젝트를 다시 만들면 Xcode 화면에서 고른 팀이 사라지므로, 서명 값은 xcconfig로 둔다: `apps/apple/Signing.xcconfig`(커밋, 기본 `ANTEE_BUNDLE_PREFIX = com.antee`, 빈 `DEVELOPMENT_TEAM`)가 `#include? "Local.xcconfig"`(gitignore, 없으면 건너뜀)로 개인 팀·번들 ID 접두사(예 `com.<이름>.antee`)를 읽는다. 앱 번들 ID는 `$(ANTEE_BUNDLE_PREFIX).app`·`.mac`. 예시는 `Local.xcconfig.example`.
   - `connector daemon`이 로그 파일을 열지 못하면(폴더 권한 등) 표준 에러가 launchd에 버려져 흔적이 남지 않고, 앱에는 "커넥터가 응답하지 않습니다"만 보인다. 이때는 `~/.antee` 권한을 확인한다.
@@ -1168,11 +1170,11 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
     - **우선순위:** 사용자가 바꾼 제목 > 에이전트 제목 > 첫 메시지 앞부분(`titleSource`: `user`·`agent`·`auto`). 에이전트 제목은 믿지 않는 글자로 다룬다: 제어 문자 제거, 100자 상한, 마크업 해석 없음. 사용자가 바꾼 제목을 Hermes에 되쓰지 않는다.
   - **목록·기록·제목·보관은 `ch: antee` 확장**(`thread.list`·`thread.messages`·`thread.update`·`thread.upserted`). AG-UI 1.0에는 대화 목록 이벤트가 없기 때문이다. 메시지 본문은 AG-UI `Message`를 그대로 싣는다. 모양: PROTOCOL.md §6B.
   - **대화별 진행 상태는 상태 레코드에서.** 목록의 표시(실행 중·승인 대기·오류)는 그 대화 마지막 실행의 레코드 `run/<runId>`로만 판단한다. Thread에는 상태를 넣지 않는다.
-  - **앱 `ChatStore`의 "마지막 RUN_STARTED.threadId" 지름길을 없앤다.** 지금은 에이전트마다 마지막으로 본 threadId로 이어 써서, 다른 기기가 새 대화를 시작하면 이쪽 대화가 그쪽으로 넘어간다(`apps/apple/Packages/AgentKit/Sources/AgentKit/State/ChatStore.swift`의 `shortcut:` 주석). `ChatStore`는 앱 수명 객체 `AnteeClient`(`apps/apple/Shared/ClientRoot`, ADR-028)가 하나 갖고 iOS 앱과 macOS "연결" 탭이 함께 쓴다. 바꾼 뒤:
+  - **앱 `ChatStore`의 "마지막 RUN_STARTED.threadId" 지름길을 없앤다.** 지금은 에이전트마다 마지막으로 본 threadId로 이어 써서, 다른 기기가 새 대화를 시작하면 이쪽 대화가 그쪽으로 넘어간다(`apps/apple/Packages/AgentKit/Sources/AgentKit/State/ChatStore.swift`의 `shortcut:` 주석). `ChatStore`는 앱 수명 객체 `AnteeClient`(`apps/apple/Shared/ClientRoot`, ADR-028)가 하나 갖고 iOS 앱과 macOS 클라이언트 모드가 함께 쓴다. 바꾼 뒤:
     - 대화 목록 저장소(`ThreadStore`, 가칭)가 `thread.list.result`·`thread.upserted`로 목록을 갖는다. 순수 로직이라 `ChatStore` 옆 AgentKit `State/`에 두고 테스트하며, `AnteeClient`가 `ChatStore`와 함께 앱 수명 동안 갖는다(페어링 해제·로그아웃 때 같이 새로 만든다).
     - 대화 기록은 에이전트가 아니라 **threadId별**로 쌓는다. 열린 대화는 `thread.messages` + 스트림으로 채우고, 열려 있지 않은 대화의 이벤트는 목록의 갱신 시각·미리보기만 바꾼다(화면용 기록은 열 때 받는다).
     - 지금 보고 있는 대화는 **화면 상태**(내비게이션 선택)다. `run.start`는 그 threadId(새 대화면 없음)로 보낸다. 다른 기기의 `RUN_STARTED`는 목록만 갱신하고 화면을 옮기지 않는다.
-  - **UI (2026-12-21 개정):** 모든 기기가 같은 사이드바를 쓴다. iPhone은 대화가 오른쪽으로 밀리며 열리는 서랍, iPad·Mac은 `NavigationSplitView`. 처음 안(iPhone `NavigationStack`: 에이전트 → 대화 목록 → 대화)을 사용자 요구 "아이폰도 이렇게 사이드바 형태로 해주고 이런 프레임 형태를 가지도록 해줘"에 따라 바꿨다. 틀은 구현됐고, "사이드 채팅" 구역·새 채팅 버튼·보관함(접힌 구역)은 `thread.*`와 함께 `SidebarView`에 더한다. 화면은 `apps/apple/Shared/`의 `ClientRoot` 아래에 한 벌로 두어 iOS 앱과 macOS 앱 "연결" 탭(클라이언트 모드)이 그대로 쓴다(ADR-028, 타깃별 클라이언트 코드 없음). 목록 줄: 제목, 미리보기, 갱신 시각, 상태 점(시맨틱 색, §8.9). 스와이프·맥락 메뉴로 이름 바꾸기·보관. 화면 상세: §8.1.
+  - **UI (2026-12-21 개정):** 모든 기기가 같은 사이드바를 쓴다. iPhone은 대화가 오른쪽으로 밀리며 열리는 서랍, iPad·Mac은 `NavigationSplitView`. 처음 안(iPhone `NavigationStack`: 에이전트 → 대화 목록 → 대화)을 사용자 요구 "아이폰도 이렇게 사이드바 형태로 해주고 이런 프레임 형태를 가지도록 해줘"에 따라 바꿨다. 틀은 구현됐고, "사이드 채팅" 구역·새 채팅 버튼·보관함(접힌 구역)은 `thread.*`와 함께 `SidebarView`에 더한다. 화면은 `apps/apple/Shared/`의 `ClientRoot` 아래에 한 벌로 두어 iOS 앱과 macOS 앱 클라이언트 모드가 그대로 쓴다(ADR-028, 타깃별 클라이언트 코드 없음). 목록 줄: 제목, 미리보기, 갱신 시각, 상태 점(시맨틱 색, §8.9). 스와이프·맥락 메뉴로 이름 바꾸기·보관. 화면 상세: §8.1.
 - 대안: ① 앱이 대화 목록을 로컬에 저장 — 기기마다 목록이 달라지고 "진실의 원천은 커넥터" 위반. 기각. ② 에이전트당 대화 하나 유지(지금) — 요구 미충족. ③ 커넥터가 매 실행에 이전 메시지를 실어 맥락을 만듦 — Hermes 세션이 이미 하고 있고 토큰이 늘어난다. Hermes 세션을 잃었을 때 다시 심는 용도로만 쓴다(ADR-030). ④ 제목을 커넥터가 늘 별도 실행으로 만듦 — Hermes가 이미 하고 있어 모델 호출이 두 배가 되고, `/v1/runs`는 도구를 가진 실행이라 첫 메시지를 "제목 지을 글"이 아니라 할 일로 받아들일 위험이 있다. 제목 기능이 없는 에이전트에만 쓴다.
 - 열린 질문: §14-27·30.
 
