@@ -9,6 +9,8 @@ struct ChatView<Notice: View>: View {
     let conversation: String?
     /// 대화 제목(머리에 보인다).
     let title: String
+    /// 보내기를 막는 이유(목록을 받기 전의 기본 채팅, 에코를 놓친 새 채팅). 입력창 위에 보인다.
+    let sendBlock: String?
     @Binding var draft: String
     /// 사이드바 열기. nil이면 메뉴 버튼이 없다(iPad·Mac).
     let onMenu: (() -> Void)?
@@ -103,7 +105,7 @@ struct ChatView<Notice: View>: View {
 
     /// 실패한 내 메시지만 다시 보낼 수 있다. 같은 대화에 새 메시지로 보낸다(정지·승인 규칙은 커넥터가 그대로 적용).
     private func retryAction(_ item: ChatItem) -> (() -> Void)? {
-        guard case .message(let m) = item.kind, m.role == .user, m.failure != nil, chat.canSend(to: agentId, in: conversation) else { return nil }
+        guard case .message(let m) = item.kind, m.role == .user, m.failure != nil, sendBlock == nil, chat.canSend(to: agentId, in: conversation) else { return nil }
         return {
             follow.isFollowing = true
             if let key = chat.retry(item.id, to: agentId, in: conversation) { onSent(key) }
@@ -141,9 +143,15 @@ struct ChatView<Notice: View>: View {
     private var inputBar: some View {
         let running = chat.activeRunId(of: agentId, in: conversation) != nil
         // 보내는 중이거나 앞 메시지가 아직 실행으로 이어지기 전이면 막는다(같은 대화에 실행이 겹치지 않게, ChatStore.canSend).
-        let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && chat.canSend(to: agentId, in: conversation)
+        let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && sendBlock == nil && chat.canSend(to: agentId, in: conversation)
         return VStack(alignment: .leading, spacing: 4) {
             notice.padding(.horizontal, 8)
+            if let sendBlock {
+                Label(sendBlock, systemImage: "info.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+            }
             if chat.pendingCount > 0 {
                 Label("보내는 중 \(chat.pendingCount)개", systemImage: "arrow.up.circle")
                     .font(.caption)
@@ -182,7 +190,7 @@ struct ChatView<Notice: View>: View {
     }
 
     private func send() {
-        guard chat.canSend(to: agentId, in: conversation) else { return }
+        guard sendBlock == nil, chat.canSend(to: agentId, in: conversation) else { return }
         follow.isFollowing = true // 위를 보고 있었어도 방금 보낸 내 메시지로 내려간다
         if let key = chat.send(draft, to: agentId, in: conversation) {
             draft = ""

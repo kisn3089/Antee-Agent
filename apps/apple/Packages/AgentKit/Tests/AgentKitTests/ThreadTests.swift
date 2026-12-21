@@ -59,7 +59,7 @@ private func tempOutbox() throws -> Outbox {
         let threads = store.threads
         #expect(threads.main(of: "hermes")?.threadId == "m") // 가장 오래되었어도 main이 기본 채팅
         #expect(threads.sideChats(of: "hermes").map(\.threadId) == ["a", "b"])
-        #expect(threads.nextBefore == "c1")
+        #expect(threads.hasMore(of: "hermes", archived: false))
 
         // 전체 교체: 새 레코드에 없는 필드(lastRunId)는 남지 않는다. 보관하면 사이드 채팅에서 빠지고 보관함에 남는다.
         store.apply(.frame(env(antee(#"{"type":"thread.upserted","thread":\#(thread("b", updated: "11:00:00", lastRun: "r9"))}"#))))
@@ -70,10 +70,11 @@ private func tempOutbox() throws -> Outbox {
         #expect(threads.sideChats(of: "hermes").map(\.threadId) == ["a"])
         #expect(threads.archived(of: "hermes").map(\.threadId) == ["b"])
 
-        // 다음 쪽이 끝이면 커서가 없어진다. 받은 줄은 그대로 둔다.
+        // 다음 쪽이 없는 스냅숏: 쪽에 없는 비보관 줄은 지운다(끊긴 동안 다른 기기가 보관했을 수 있다). 보관함 줄은 그대로.
         store.apply(.frame(env(antee(#"{"type":"thread.list.result","threads":[\#(thread("c", updated: "07:00:00"))]}"#))))
-        #expect(threads.nextBefore == nil)
-        #expect(threads.sideChats(of: "hermes").map(\.threadId) == ["a", "c"])
+        #expect(!threads.hasMore(of: "hermes", archived: false))
+        #expect(threads.sideChats(of: "hermes").map(\.threadId) == ["c"])
+        #expect(threads.archived(of: "hermes").map(\.threadId) == ["b"])
     }
 
     /// 기본 채팅을 만들지 못한 목록(main 없음)도 받는다.
@@ -96,12 +97,12 @@ private func tempOutbox() throws -> Outbox {
         await eventually { store.connection == .connected }
         fake.replyFrames(reply(#"{"type":"thread.list.result","threads":[\#(thread("x", updated: "10:00:00", archived: true))],"nextBefore":"z"}"#),
                          reply(#"{"type":"thread.list.result","threads":[\#(thread("y", updated: "09:00:00", archived: true))]}"#))
-        await store.loadThreads(archived: true, more: false)
-        await store.loadThreads(archived: true, more: true)
-        await store.loadThreads(archived: true, more: true) // 끝이라 보내지 않는다
+        await store.loadThreads(of: "hermes", archived: true, more: false)
+        await store.loadThreads(of: "hermes", archived: true, more: true)
+        await store.loadThreads(of: "hermes", archived: true, more: true) // 끝이라 보내지 않는다
         #expect(store.threads.archived(of: "hermes").map(\.threadId) == ["x", "y"])
         let sent = try fake.frames.map { try $0.decodeBody(Antee.Message.self) }
-        #expect(sent == [.threadList(Antee.ThreadList(archived: true)), .threadList(Antee.ThreadList(archived: true, before: "z"))])
+        #expect(sent == [.threadList(Antee.ThreadList(agentId: "hermes", archived: true)), .threadList(Antee.ThreadList(agentId: "hermes", archived: true, before: "z"))])
     }
 
     /// 기록: id로 합치고(완성본이 스트림 조각을 대신함), 이전 쪽은 앞에 붙인다. 승인 기록·도구 요약도 기록에서 보인다.
@@ -152,15 +153,16 @@ private func tempOutbox() throws -> Outbox {
         let stream = Task { await store.run(transport: InMemoryTransport(connector: fake)) }
         defer { stream.cancel() }
         await eventually { store.connection == .connected }
-        fake.replyFrames(reply(messages("t1", [user("u1", "질문"), assistant("r1.m0", "처음부터 끝까지")])))
+        fake.replyFrames(reply(messages("t1", [user("u1", "질문")])), reply(messages("t1", [user("u1", "질문"), assistant("r1.m0", "처음부터 끝까지")])))
+        await store.openHistory(of: "hermes", in: "t1")
 
         store.apply(agui(#"{"type":"TEXT_MESSAGE_CONTENT","messageId":"r1.m0","delta":"끝까지"}"#, run: "r1"))
-        #expect(texts(store.items(in: "t1")) == ["끝까지"])
-        #expect(fake.frames.isEmpty) // END 전에는 받지 않는다(아직 저장 전)
+        #expect(texts(store.items(in: "t1")) == ["질문", "끝까지"])
+        #expect(fake.frames.count == 1) // END 전에는 다시 받지 않는다(아직 저장 전)
         store.apply(agui(#"{"type":"TEXT_MESSAGE_END","messageId":"r1.m0"}"#, run: "r1"))
         await eventually { texts(store.items(in: "t1")) == ["질문", "처음부터 끝까지"] }
         #expect(texts(store.items(in: "t1")) == ["질문", "처음부터 끝까지"])
-        #expect(fake.frames.count == 1)
+        #expect(fake.frames.count == 2)
     }
 
     /// 실행 도중 대화를 열었으면(그 실행의 메시지는 끝날 때 저장된다) 끝난 뒤 다시 받는다.
@@ -279,5 +281,163 @@ private func tempOutbox() throws -> Outbox {
             .threadUpdate(Antee.ThreadUpdate(threadId: "a", title: "회의록")), .threadUpdate(Antee.ThreadUpdate(threadId: "a", archived: true)),
         ])
         #expect(store.threads.thread("a")?.title == "제목") // 커넥터가 알리기 전에는 그대로
+    }
+
+    // MARK: - 리뷰 반영 (PR #39)
+
+    private func connected(_ fake: FakeConnector, outbox: Outbox? = nil) async -> (ChatStore, Task<Void, Never>) {
+        let store = ChatStore(outbox: outbox, backoff: Backoff(base: .seconds(60)))
+        let stream = Task { await store.run(transport: InMemoryTransport(connector: fake)) }
+        await eventually { store.connection == .connected }
+        return (store, stream)
+    }
+
+    private func snapshot(_ threads: String = "", next: String? = nil) -> ConnectionEvent {
+        let n = next.map { #","nextBefore":"\#($0)""# } ?? ""
+        return .frame(env(antee(#"{"type":"thread.list.result","threads":[\#(threads)]\#(n)}"#)))
+    }
+
+    /// 1. 새 채팅의 첫 메시지 에코 전에는 두 번째를 보내지 않는다. 에코를 놓친 채 스냅숏·커넥터 재시작을 받으면 안내로 바꾸고, 늦은 에코는 받아들인다.
+    @Test func newChatWaitsForEchoAndOrphans() async throws {
+        let fake = FakeConnector()
+        let (store, stream) = await connected(fake, outbox: try tempOutbox())
+        defer { stream.cancel() }
+        let key = try #require(store.send("첫 지시", to: "hermes", in: nil))
+        await eventually { store.pendingCount == 0 }
+        #expect(!store.canSend(to: "hermes", in: key))
+        #expect(store.send("두 번째", to: "hermes", in: key) == nil) // threadId 없이 나가 대화가 갈라지지 않게
+        #expect(fake.frames.count == 1)
+        #expect(!store.needsReopen(key))
+
+        store.apply(snapshot(thread("t1", updated: "10:00:00")))
+        #expect(store.needsReopen(key))
+        #expect(!store.canSend(to: "hermes", in: key))
+
+        store.apply(agui(#"{"type":"TEXT_MESSAGE_START","messageId":"\#(key)","role":"user"}"#))
+        #expect(!store.needsReopen(key) && store.resolve(key) == "t1")
+    }
+
+    /// 1. 커넥터가 다시 시작해(instance 바뀜) 실행 전 막힘이 풀려도 새 채팅에는 보내지 않고 안내한다.
+    @Test func restartOrphansNewChat() async throws {
+        let fake = FakeConnector()
+        let (store, stream) = await connected(fake, outbox: try tempOutbox())
+        defer { stream.cancel() }
+        func welcome(_ i: String) { store.apply(.frame(env(antee(#"{"type":"welcome","connectorVersion":"1","agui":"1.0","status":"s","agents":[],"instance":"\#(i)"}"#)))) }
+        welcome("A")
+        let key = try #require(store.send("첫 지시", to: "hermes", in: nil))
+        await eventually { store.pendingCount == 0 }
+        welcome("B")
+        #expect(store.needsReopen(key))
+        #expect(!store.canSend(to: "hermes", in: key))
+    }
+
+    /// 1. 실패한 첫 메시지만 있는 새 채팅은 다시 보낼 수 있고, 지워진 옛 메시지 id의 에코로는 옮기지 않는다.
+    @Test func adoptsOnlyExactEcho() async throws {
+        let fake = FakeConnector()
+        fake.replyFrames(.status(400, errorData("invalid_body")))
+        let (store, stream) = await connected(fake, outbox: try tempOutbox())
+        defer { stream.cancel() }
+        let key = try #require(store.send("하나", to: "hermes", in: nil))
+        await eventually { store.items(in: key).first.map { if case .message(let m) = $0.kind { m.failure != nil } else { false } } == true }
+        #expect(store.canSend(to: "hermes", in: key))
+        #expect(store.retry(key, to: "hermes", in: key) == key)
+        store.apply(agui(#"{"type":"TEXT_MESSAGE_START","messageId":"\#(key)","role":"user"}"#, thread: "tx"))
+        #expect(store.resolve(key) == key) // 지운 메시지의 id라 옮기지 않는다
+    }
+
+    /// 2. 다시 받은 최신 쪽이 받아 둔 기록과 겹치지 않으면 옛 기록을 버리고 커서를 새로 정한다.
+    @Test func nonOverlappingRefetchResets() async throws {
+        let fake = FakeConnector()
+        let (store, stream) = await connected(fake)
+        defer { stream.cancel() }
+        fake.replyFrames(reply(messages("t1", [user("u1", "옛"), assistant("a1", "옛 답")], next: "p2")),
+                         reply(messages("t1", [user("u5", "새"), assistant("a5", "새 답")], next: "p9")))
+        await store.openHistory(of: "hermes", in: "t1")
+        store.apply(snapshot())
+        await eventually { texts(store.items(in: "t1")) == ["새", "새 답"] }
+        #expect(texts(store.items(in: "t1")) == ["새", "새 답"])
+        #expect(store.history(in: "t1").nextBefore == "p9")
+    }
+
+    /// 3. 기록에 없는 알림 줄은 다시 받아도 원래 자리(바로 앞 항목 뒤)에 남는다.
+    @Test func noticeKeepsPositionOnRefetch() async throws {
+        let fake = FakeConnector()
+        let (store, stream) = await connected(fake)
+        defer { stream.cancel() }
+        fake.replyFrames(reply(messages("t1", [user("u1", "질문"), assistant("a1", "답")])),
+                         reply(messages("t1", [user("u1", "질문"), assistant("a1", "답"), user("u2", "다음"), assistant("a2", "다음 답")])))
+        await store.openHistory(of: "hermes", in: "t1")
+        store.apply(agui(#"{"type":"RUN_ERROR","message":"실패함"}"#, run: "r1"))
+        store.apply(snapshot())
+        await eventually { texts(store.items(in: "t1")).count == 5 }
+        #expect(texts(store.items(in: "t1")) == ["질문", "답", "실패함", "다음", "다음 답"])
+    }
+
+    /// 4. 목록을 받기 전에는 기본 채팅이 있는지 모른다(loading). 받은 뒤에만 missing.
+    @Test func mainChatLoadingUntilList() {
+        let store = ChatStore(outbox: nil)
+        #expect(store.threads.mainChat(of: "hermes") == .loading)
+        store.apply(snapshot(thread("a", updated: "10:00:00")))
+        #expect(store.threads.mainChat(of: "hermes") == .missing)
+        store.apply(.frame(env(antee(#"{"type":"thread.upserted","thread":\#(thread("m", main: true, updated: "10:00:00"))}"#))))
+        #expect(store.threads.mainChat(of: "hermes") == .thread("m"))
+    }
+
+    /// 5. 다음 쪽이 있는 첫 쪽은 그 쪽 범위(가장 오래된 갱신 시각 이후)의 빠진 줄만 지운다.
+    @Test func firstPagePrunesOnlyCoveredRange() {
+        let store = ChatStore(outbox: nil)
+        store.apply(snapshot([thread("old", updated: "07:00:00"), thread("gone", updated: "09:30:00")].joined(separator: ",")))
+        store.apply(snapshot([thread("m", main: true, updated: "06:00:00"), thread("a", updated: "10:00:00"), thread("b", updated: "09:00:00")].joined(separator: ","), next: "c"))
+        #expect(store.threads.sideChats(of: "hermes").map(\.threadId) == ["a", "b", "old"])
+    }
+
+    /// 6. 요청 뒤 thread.upserted로 바뀐 줄은 그 요청의 (더 오래된) 응답이 덮지 않는다.
+    @Test func listResponseDoesNotOverwriteNewerUpsert() throws {
+        let threads = ThreadStore()
+        let mark = threads.mark()
+        let fresh = try JSONDecoder().decode(Antee.Thread.self, from: Data(thread("a", updated: "11:00:00", title: "새 제목").utf8))
+        threads.upsert(fresh)
+        let old = try JSONDecoder().decode(Antee.Thread.self, from: Data(thread("a", updated: "10:00:00", title: "옛 제목").utf8))
+        threads.apply(Antee.ThreadListResult(threads: [old]), agentId: "hermes", archived: false, firstPage: true, since: mark)
+        #expect(threads.thread("a")?.title == "새 제목")
+    }
+
+    /// 8. 화면에서 떠난 대화의 기록은 비우고 다시 열 때 받는다. 재연결 때는 보고 있는 대화만 다시 받는다.
+    @Test func hiddenThreadIsDiscarded() async throws {
+        let fake = FakeConnector()
+        let (store, stream) = await connected(fake)
+        defer { stream.cancel() }
+        fake.replyFrames(reply(messages("t1", [user("u1", "하나")])), reply(messages("t2", [user("u2", "둘")])),
+                         reply(messages("t2", [user("u2", "둘")])), reply(messages("t1", [user("u1", "하나")])))
+        await store.openHistory(of: "hermes", in: "t1")
+        await store.openHistory(of: "hermes", in: "t2")
+        #expect(store.items(in: "t1").isEmpty && !store.history(in: "t1").loaded)
+        // 화면에 없는 대화의 잘린 메시지는 END 뒤에도 받지 않는다(열 때 받는다).
+        store.apply(agui(#"{"type":"TEXT_MESSAGE_CONTENT","messageId":"x.m0","delta":"잘림"}"#, thread: "t1", run: "x"))
+        store.apply(agui(#"{"type":"TEXT_MESSAGE_END","messageId":"x.m0"}"#, thread: "t1", run: "x"))
+        store.apply(snapshot())
+        await eventually { fake.frames.count == 3 }
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(fake.frames.count == 3) // t2만 다시 받는다
+        #expect(try fake.frames.last?.decodeBody(Antee.Message.self) == .threadMessages(Antee.ThreadMessages(threadId: "t2")))
+        await store.openHistory(of: "hermes", in: "t1")
+        #expect(texts(store.items(in: "t1")) == ["하나"])
+    }
+
+    /// 9. 사이드 채팅 쪽 넘김은 에이전트별(agentId): 스냅숏에 다음 쪽이 있으면 그 에이전트의 첫 쪽부터 받아 커서를 얻는다.
+    @Test func sideChatPagingPerAgent() async throws {
+        let fake = FakeConnector()
+        let (store, stream) = await connected(fake)
+        defer { stream.cancel() }
+        store.apply(snapshot(thread("a", updated: "10:00:00"), next: "global"))
+        #expect(store.threads.hasMore(of: "hermes", archived: false))
+        fake.replyFrames(reply(#"{"type":"thread.list.result","threads":[\#(thread("a", updated: "10:00:00"))],"nextBefore":"h1"}"#),
+                         reply(#"{"type":"thread.list.result","threads":[\#(thread("z", updated: "05:00:00"))]}"#))
+        await store.loadThreads(of: "hermes", more: true)
+        await store.loadThreads(of: "hermes", more: true)
+        #expect(!store.threads.hasMore(of: "hermes", archived: false))
+        #expect(store.threads.sideChats(of: "hermes").map(\.threadId) == ["a", "z"])
+        let sent = try fake.frames.map { try $0.decodeBody(Antee.Message.self) }
+        #expect(sent == [.threadList(Antee.ThreadList(agentId: "hermes")), .threadList(Antee.ThreadList(agentId: "hermes", before: "h1"))])
     }
 }

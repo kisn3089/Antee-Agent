@@ -197,7 +197,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - `State/` — 상태 레코드 저장소(`StatusStore`: upsert·clear·snapshot, 에이전트당 256개)와 아바타 표현 상태 합성(PROTOCOL.md §4.6)
   - 대화 기록(`ChatStore`): 스트림 하나를 읽어 AG-UI 이벤트로 메시지·도구 작업 로그를 쌓고(같은 봉투 id는 한 번만), 상태 레코드는 `StatusStore`에 넘긴다. 보내기(`run.start`·`run.cancel`)는 `Outbox`에 넣은 뒤 비운다. 취소할 실행·상태 표시는 상태 레코드에서만 읽는다. 큐 폴더는 App Group이 없으면(서명 전, ADR-024) 앱의 Application Support
   - 대화 목록(`ThreadStore`, `ChatStore.threads`): `thread.list.result`(재연결 스냅숏·쪽 넘김·보관함)와 `thread.upserted`(전체 교체)를 그대로 담는다. 기본 채팅은 `main`으로만 안다(없어도 된다)
-  - 기록은 threadId별이다. 보낼 때 화면이 고른 대화의 threadId를 적고, 새 채팅은 threadId 없이 보내 커넥터가 되보낸 내 메시지(같은 messageId)로 만든 대화를 알아 그 대화로 옮긴다. `thread.messages`는 큐를 거치지 않는 읽기 요청이고 id로 합친다(PROTOCOL.md §6B 합치기). 대화의 실행은 봉투의 runId·threadId와 목록의 `lastRunId`로 찾고, 어느 대화인지 모르는 실행은 모든 대화에서 정지할 수 있게 둔다(ADR-031, 2026-12-21)
+  - 기록은 threadId별이다. 보낼 때 화면이 고른 대화의 threadId를 적고, 새 채팅은 threadId 없이 보내 커넥터가 되보낸 내 메시지(같은 messageId)로 만든 대화를 알아 그 대화로 옮긴다. `thread.messages`는 큐를 거치지 않는 읽기 요청이고 id로 합친다(PROTOCOL.md §6B 합치기). 대화의 실행은 봉투의 runId·threadId와 목록의 `lastRunId`로 찾고, 어느 대화인지 모르는 실행은 모든 대화에서 정지할 수 있게 둔다(ADR-031, 2026-12-21). 새 채팅은 에코를 받기 전에는 두 번째 메시지를 보내지 않고, 에코를 놓친 채 재연결 스냅숏·커넥터 재시작을 받으면 "목록에서 이 대화를 여세요"로 안내한다. 기본 채팅은 목록을 받기 전에는 보내지 않는다(어느 대화인지 모르는 지시를 큐에 넣지 않음). 기록은 보고 있는 대화만 갖고, 떠나면 비워 다시 열 때 받는다
 - 공용 화면 `apps/apple/Shared/` — 사이드바·대화·설정·도구 작업 로그 줄·상태 표시(§8.1). iOS·macOS 타깃이 함께 컴파일한다(UIKit 전용 API 금지)
 
 ### 5.3 push-gateway (TypeScript, Cloudflare Workers)

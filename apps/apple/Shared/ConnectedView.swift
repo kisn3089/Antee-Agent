@@ -44,19 +44,29 @@ struct ConnectedView: View {
 
     private func selection(of agentId: String) -> ChatSelection { selections[agentId] ?? .main }
 
-    /// 고른 것의 대화 키(ChatStore에 넘김). nil = 새 채팅, 또는 기본 채팅이 아직 없음(그때도 새 채팅처럼 보내면 사이드 채팅이 생긴다).
+    /// 고른 것의 대화 키(ChatStore에 넘김). nil = 새 채팅, 또는 목록을 받았는데 기본 채팅이 없음(그때는 새 사이드 채팅이 생긴다).
+    /// 목록을 받기 전의 기본 채팅도 nil이지만 `sendBlock`이 보내기를 막는다.
     private func conversation(of agentId: String) -> String? {
         switch selection(of: agentId) {
-        case .main: client.chat.threads.main(of: agentId)?.threadId
+        case .main: if case .thread(let id) = client.chat.threads.mainChat(of: agentId) { id } else { nil }
         case .new: nil
         case .conversation(let key): key
         }
     }
 
+    /// 보내기를 막는 이유. 어느 대화인지 모르는 지시는 오프라인 큐에도 넣지 않는다.
+    private func sendBlock(of agentId: String) -> String? {
+        if selection(of: agentId) == .main, client.chat.threads.mainChat(of: agentId) == .loading { return "대화 목록을 불러오는 중..." }
+        if client.chat.needsReopen(conversation(of: agentId)) {
+            return "연결이 끊긴 사이 이 대화가 만들어져 이어 쓸 수 없습니다. 사이드바 목록에서 이 대화를 여세요."
+        }
+        return nil
+    }
+
     /// 대화 제목(내비게이션 제목·대화 머리). 목록에 아직 없으면 자리표시.
     private func title(of agentId: String) -> String {
         guard let thread = client.chat.threadId(for: conversation(of: agentId)).flatMap(client.chat.threads.thread) else {
-            return selection(of: agentId) == .main ? "기본 채팅" : "새 채팅"
+            return selection(of: agentId) == .main && client.chat.threads.mainChat(of: agentId) == .loading ? "기본 채팅" : "새 채팅"
         }
         return thread.displayTitle
     }
@@ -122,7 +132,7 @@ struct ConnectedView: View {
         if let agentId {
             // 고른 것(임시 키 포함)이 화면의 정체성이다: 새 채팅의 첫 메시지가 대화로 옮겨 가도 화면을 다시 만들지 않는다.
             let screen = "\(agentId)/\(selection(of: agentId))"
-            ChatView(agentId: agentId, conversation: conversation(of: agentId), title: title(of: agentId),
+            ChatView(agentId: agentId, conversation: conversation(of: agentId), title: title(of: agentId), sendBlock: sendBlock(of: agentId),
                      draft: .init(get: { drafts[screen] ?? "" }, set: { drafts[screen] = $0 }), onMenu: onMenu,
                      // 새 채팅(또는 기본 채팅이 아직 없음)에서 보냈으면 그 메시지의 대화를 고른다. 커넥터가 만들면 그 대화로 풀린다.
                      onSent: { key in if conversation(of: agentId) == nil { selections[agentId] = .conversation(key) } }) { notice }

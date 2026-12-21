@@ -70,11 +70,12 @@ struct SidebarView: View {
 
     @ViewBuilder private func sideChats(_ agentId: String) -> some View {
         let threads = chat.threads.sideChats(of: agentId)
-        if !threads.isEmpty || chat.threads.nextBefore != nil {
+        let more = chat.threads.hasMore(of: agentId, archived: false)
+        if !threads.isEmpty || more {
             Section("사이드 채팅") {
                 ForEach(threads, id: \.threadId) { row($0) }
-                if chat.threads.nextBefore != nil {
-                    Button { Task { await chat.loadThreads(more: true) } } label: {
+                if more {
+                    Button { Task { await chat.loadThreads(of: agentId, more: true) } } label: {
                         Text("더 보기").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
                     .buttonStyle(.borderless)
@@ -88,12 +89,12 @@ struct SidebarView: View {
         Section {
             DisclosureGroup(isExpanded: $showArchived) {
                 let threads = chat.threads.archived(of: agentId)
-                if chat.threads.archivedLoaded, threads.isEmpty {
+                if chat.threads.archivedLoaded.contains(agentId), threads.isEmpty {
                     Text("보관한 대화가 없습니다.").foregroundStyle(.secondary)
                 }
                 ForEach(threads, id: \.threadId) { row($0) }
-                if chat.threads.archivedNextBefore != nil {
-                    Button { Task { await chat.loadThreads(archived: true, more: true) } } label: {
+                if chat.threads.hasMore(of: agentId, archived: true) {
+                    Button { Task { await chat.loadThreads(of: agentId, archived: true, more: true) } } label: {
                         Text("더 보기").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
                     .buttonStyle(.borderless)
@@ -102,7 +103,7 @@ struct SidebarView: View {
                 Label("보관함", systemImage: "archivebox").frame(minHeight: 44)
             }
             .onChange(of: showArchived) { _, open in
-                if open { Task { await chat.loadThreads(archived: true, more: false) } }
+                if open { Task { await chat.loadThreads(of: agentId, archived: true, more: false) } }
             }
         }
     }
@@ -142,6 +143,7 @@ struct SidebarView: View {
         .accessibilityLabel(accessibilityText(thread, state: state))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .contextMenu { actions(thread) }
+        .accessibilityActions { actions(thread) } // VoiceOver 동작 회전자로 이름 바꾸기·보관
         .swipeActions(edge: .trailing) { if !thread.main { archiveButton(thread) } }
     }
 
@@ -243,6 +245,7 @@ struct SidebarView: View {
                 }
                 .buttonStyle(.plain)
                 .floatingSurface(in: Capsule())
+                .keyboardShortcut("n", modifiers: .command) // Mac·iPad 외장 키보드 ⌘N
             }
         }
         .padding()

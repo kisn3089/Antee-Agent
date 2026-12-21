@@ -90,6 +90,11 @@ public final class ChatStore {
     @ObservationIgnored private var newChats: [String: String] = [:]
     /// 임시 대화 키 → 커넥터가 만든 threadId. 화면이 고른 임시 키를 대화 id로 풀 때 쓴다.
     private var adopted: [String: String] = [:]
+    /// 에코를 놓친 임시 키(커넥터가 받았는데 재연결·재시작으로 되보낸 메시지가 오지 않음). 어느 대화인지 알 수 없어
+    /// 이 키로는 더 보내지 않고, 화면은 목록에서 그 대화를 열라고 안내한다. 늦게라도 에코가 오면 풀린다.
+    private var orphaned: Set<String> = []
+    /// 지금 화면에 보이는 대화 키(`openHistory`가 정한다). 화면에 없는 대화의 기록은 비워 두고 열 때 다시 받는다.
+    @ObservationIgnored private var shown: String?
     /// 실행 id → 대화 id. 봉투의 runId·threadId에서 배운다(목록의 lastRunId와 함께 "이 대화의 실행"을 찾는다).
     @ObservationIgnored private var runThreads: [String: String] = [:]
     /// 마지막 welcome의 커넥터 `instance`.
@@ -135,9 +140,14 @@ public final class ChatStore {
 
     public func history(in key: String?) -> ChatHistory { key.flatMap { transcripts[resolve($0)]?.history } ?? ChatHistory() }
 
+    /// 이 새 채팅은 에코를 놓쳐 어느 대화가 되었는지 모른다. 화면은 "대화 목록에서 이 대화를 여세요"를 보인다.
+    public func needsReopen(_ key: String?) -> Bool { key.map { orphaned.contains(resolve($0)) } ?? false }
+
     /// 이 대화에서 진행 중인 실행 id. AG-UI가 아니라 상태 레코드(`run/<runId>`, PROTOCOL.md §4.4)에서 찾는다. 취소 버튼에 쓴다.
     /// 실행이 어느 대화인지는 봉투에서 배운 값과 목록의 `lastRunId`로 안다. 어느 대화인지 모르는 실행은 모든 대화에 보인다:
     /// 기록·목록을 못 읽어도 정지 버튼이 사라지지 않게(PROTOCOL.md §6B "큐 앞지르기"와 같은 이유).
+    /// 그 대가로 어느 대화인지 모르는 실행이 도는 동안은 모든 대화의 보내기가 막힌다(canSend). 실행이 끝나거나(상태 레코드)
+    /// 목록·봉투로 대화를 알게 되면 풀린다. 막는 쪽이 같은 대화에 실행을 겹쳐 시작하는 것보다 안전하다.
     public func activeRunId(of agentId: String, in key: String?) -> String? {
         let thread = threadId(for: key)
         return activeRuns(of: agentId).first { run in
@@ -169,9 +179,28 @@ public final class ChatStore {
     /// 같은 커넥터에 다시 붙은 것이면 풀지 않는다(아직 접수 중일 수 있음).
     public func canSend(to agentId: String, in key: String?) -> Bool {
         guard pendingCount == 0, activeRunId(of: agentId, in: key) == nil else { return false }
+        if let key, isLocal(resolve(key)) { return acceptsMore(resolve(key)) }
         if let last = items(in: key).last(where: { if case .message(let m) = $0.kind { m.role == .user } else { false } }),
            case .message(let m) = last.kind, m.failure == nil, last.runId == nil, !released.contains(last.id) { return false }
         return true
+    }
+
+    /// 커넥터가 대화를 만들기 전의 새 채팅(임시 키)에 더 보낼 수 있는가: 모든 내 메시지가 실패했을 때만.
+    /// 하나라도 접수됐으면 에코로 대화 id를 알기 전에는 보내지 않는다: threadId 없이 나가 대화가 하나 더 생기고
+    /// 에이전트는 앞 지시를 모르는데 화면은 한 대화처럼 보이게 된다.
+    private func acceptsMore(_ local: String) -> Bool {
+        items(in: local).allSatisfy { if case .message(let m) = $0.kind, m.role == .user { m.failure != nil } else { true } }
+    }
+
+    /// 재연결 스냅숏·커넥터 재시작 뒤에도 에코를 받지 못한 임시 키를 표시한다. 큐에 남은(커넥터가 아직 받지 않은) 메시지는 아니다.
+    private func markOrphans() {
+        let queued = outbox?.pendingIDs ?? []
+        for local in Set(newChats.values) where adopted[local] == nil && !acceptsMore(local) {
+            let waiting = items(in: local).contains { item in
+                if case .message(let m) = item.kind { m.role == .user && m.failure == nil && !queued.contains(item.id) } else { false }
+            }
+            if waiting { orphaned.insert(local) }
+        }
     }
 
     // MARK: - 스트림
@@ -216,14 +245,19 @@ public final class ChatStore {
             case .welcome(let w)?:
                 agents = w.agents
                 if let id = w.instance {
-                    if let old = instance, old != id { releaseUnstarted() }
+                    if let old = instance, old != id {
+                        releaseUnstarted()
+                        markOrphans()
+                    }
                     instance = id
                 }
                 closeStaleRuns()
             case .threadListResult(let r)?:
-                // 재연결 스냅숏(§2, §6B 합치기 4): 보관 범위 밖에서 다시 붙었다. 받아 둔 대화 기록도 빠진 것이 있을 수 있어 다시 받는다.
-                threads.apply(r, archived: false)
+                // 재연결 스냅숏(§2, §6B 합치기 4): 보관 범위 밖에서 다시 붙었다. 보고 있는 대화 기록은 빠진 것이 있을 수 있어 다시 받고,
+                // 나머지는 열 때 받는다(refetch). 그 사이 되보낸 내 메시지를 놓쳤을 수 있는 새 채팅은 안내로 바꾼다.
+                threads.apply(r, agentId: nil, archived: false, firstPage: true)
                 for (key, t) in transcripts where t.history.loaded { refetch(key) }
+                markOrphans()
             case .threadUpserted(let u)?:
                 threads.upsert(u.thread)
             case .error(let e)?:
@@ -250,9 +284,11 @@ public final class ChatStore {
         case .textMessageEnd(let e): e.messageId
         default: nil
         }
-        guard let messageId, let local = newChats[messageId] else { return }
+        // 그 임시 키에 든 내 메시지와 messageId가 정확히 같을 때만 옮긴다.
+        guard let messageId, let local = newChats[messageId], transcripts[local]?.index[messageId] != nil else { return }
         newChats = newChats.filter { $0.value != local }
         adopted[local] = thread
+        orphaned.remove(local)
         guard let moved = transcripts.removeValue(forKey: local) else { return }
         if transcripts[thread] == nil {
             transcripts[thread] = moved
@@ -364,6 +400,7 @@ public final class ChatStore {
 
     /// 대화를 열 때 부른다. 최신 쪽을 아직 받지 않았으면 받는다. 새 채팅(키 없음·대화 생성 전)이나 스트림 전에는 아무것도 하지 않는다.
     public func openHistory(of agentId: String, in key: String?) async {
+        show(key)
         guard let thread = threadId(for: key), transcripts[thread]?.history.loaded != true else { return }
         await fetch(thread, agent: agentId, before: nil)
     }
@@ -380,8 +417,40 @@ public final class ChatStore {
         await fetch(thread, agent: agentId, before: nil)
     }
 
+    /// 화면에 보이는 대화를 바꾼다. 앞서 보던 대화의 기록은 비운다(다시 열 때 받는다): 열어 본 대화가 메모리에 쌓이지 않게.
+    private func show(_ key: String?) {
+        let previous = shown.map(resolve)
+        shown = key
+        if let previous, previous != key.map(resolve) { discard(previous) }
+    }
+
+    private func isShown(_ thread: String) -> Bool { shown.map(resolve) == thread }
+
+    /// 받아 둔 기록을 버리고 저장 전인 줄(실패·접수 전 내 메시지)만 남긴다.
+    private func discard(_ thread: String) {
+        guard var t = transcripts[thread] else { return }
+        t.items = t.items.filter(isUnsaved)
+        t.reindex()
+        t.history = ChatHistory()
+        t.complete = []
+        t.startless = []
+        t.refetchAfter = []
+        transcripts[thread] = t
+    }
+
+    /// 커넥터 저장소에 아직 없을 수 있는 줄: 실패한 내 메시지, 실행으로 이어지기 전의 내 메시지.
+    private func isUnsaved(_ item: ChatItem) -> Bool {
+        guard case .message(let m) = item.kind, m.role == .user else { return false }
+        return m.failure != nil || (item.runId == nil && !released.contains(item.id))
+    }
+
+    /// 다시 받기. 화면에 없는 대화는 받지 않고 열 때 받게 둔다(재연결 때 받아 둔 대화를 모두 한꺼번에 받지 않게).
     private func refetch(_ thread: String) {
         guard let agent = transcripts[thread]?.agent else { return }
+        guard isShown(thread) else {
+            discard(thread)
+            return
+        }
         Task { await fetch(thread, agent: agent, before: nil) } // 이 Task도 @MainActor(ChatStore)에서 돈다
     }
 
@@ -414,6 +483,7 @@ public final class ChatStore {
             cursor = nil
         } while transcripts[thread]?.loadAgain == true
         transcripts[thread]?.history.loading = false
+        if !isShown(thread) { discard(thread) } // 받는 사이 다른 대화로 옮겨 감
     }
 
     /// 기록 한 쪽을 id로 합친다(§6B 합치기 2): 순번(seq)으로 버리지 않는다. 같은 id면 기록의 완성본을 쓰되 이 기기가 아는 실행 id는 남기고,
@@ -475,35 +545,58 @@ public final class ChatStore {
             fetched[i].runId = fetched[i].runId ?? old.runId
         }
         let ids = Set(fetched.map(\.id))
+        var resetCursor = older || !t.history.loaded
         if older {
             t.items = fetched + t.items.filter { !ids.contains($0.id) }
-        } else if let first = t.items.firstIndex(where: { ids.contains($0.id) }) {
-            // shortcut: 다시 받은 최신 쪽이 받아 둔 기록과 겹치지 않으면(그 사이 한 쪽보다 많이 쌓임) 빈 구간이 생긴다. 보이면 겹칠 때까지 이어 받는다.
-            t.items = Array(t.items[..<first]) + fetched + t.items[first...].filter { !ids.contains($0.id) }
+        } else if t.items.contains(where: { ids.contains($0.id) }) {
+            // 기록에 없는 줄(취소·실행 오류·저장 실패 알림, 저장 전 메시지)은 원래 바로 앞 항목 뒤에 둔다. 다시 받을 때마다 아래로 밀리지 않게.
+            var merged = fetched
+            var previous: String?
+            for item in t.items {
+                if !ids.contains(item.id) {
+                    let at = previous.flatMap { p in merged.firstIndex { $0.id == p } }.map { $0 + 1 } ?? 0
+                    merged.insert(item, at: at)
+                }
+                previous = item.id
+            }
+            t.items = merged
+        } else if t.history.loaded {
+            // 다시 받은 최신 쪽이 받아 둔 기록과 겹치지 않음(그 사이 한 쪽보다 많이 쌓임): 옛 기록을 이어 붙이면 빈 구간이 생기므로 버리고,
+            // 저장 전인 줄과 진행 중인 줄만 남긴 뒤 커서를 이 쪽 기준으로 다시 정한다. 옛 부분은 "이전 메시지"로 다시 받는다.
+            t.items = fetched + t.items.filter { item in
+                switch item.kind {
+                case .message(let m): isUnsaved(item) || m.isStreaming
+                case .tool(let tool): tool.phase == .running
+                case .notice: false
+                }
+            }
+            t.complete = t.complete.intersection(ids)
+            resetCursor = true
         } else {
-            t.items = fetched + t.items
+            t.items = fetched + t.items // 처음 받음: 스트림으로만 받은 줄은 이 쪽보다 새것이다
         }
         t.reindex()
-        if older || !t.history.loaded { t.history.nextBefore = page.nextBefore }
+        if resetCursor { t.history.nextBefore = page.nextBefore }
         t.history.loaded = true
         transcripts[thread] = t
     }
 
     // MARK: - 대화 목록 (thread.list·thread.update)
 
-    /// 목록 한 쪽을 받는다. `more`: 다음 쪽(커서가 없으면 아무것도 안 함). 아니면 첫 쪽(보관함을 열 때).
-    /// 보관하지 않은 첫 쪽은 재연결 스냅숏으로 온다.
-    public func loadThreads(archived: Bool = false, more: Bool) async {
+    /// 이 에이전트의 목록 한 쪽을 받는다(`thread.list {agentId}`). `more`: 다음 쪽(없으면 아무것도 안 함). 아니면 첫 쪽(보관함을 열 때).
+    /// 보관하지 않은 모든 에이전트의 첫 쪽은 재연결 스냅숏으로 온다.
+    public func loadThreads(of agentId: String, archived: Bool = false, more: Bool) async {
         guard let transport else { return }
-        let before = archived ? threads.archivedNextBefore : threads.nextBefore
-        if more, before == nil { return }
+        if more, !threads.hasMore(of: agentId, archived: archived) { return }
+        let before = more ? threads.cursor(of: agentId, archived: archived) : nil
+        let mark = threads.mark()
         do {
-            let request = try Envelope(ch: Channel.antee, body: Antee.ThreadList(archived: archived ? true : nil, before: more ? before : nil))
+            let request = try Envelope(ch: Channel.antee, body: Antee.ThreadList(agentId: agentId, archived: archived ? true : nil, before: before), agentId: agentId)
             let reply = try await transport.send(request)
             guard case .threadListResult(let r)? = try? reply?.decodeBody(Antee.Message.self) else {
                 throw ConnectorError.invalidResponse
             }
-            threads.apply(r, archived: archived)
+            threads.apply(r, agentId: agentId, archived: archived, firstPage: before == nil, since: mark)
         } catch is CancellationError {
         } catch {
             threads.fail("대화 목록을 불러오지 못했습니다.")
@@ -542,6 +635,7 @@ public final class ChatStore {
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return nil }
         let conversation = key.map(resolve)
+        if let conversation, isLocal(conversation), !acceptsMore(conversation) { return nil } // 에코 전 새 채팅(acceptsMore)
         let threadId = threadId(for: conversation)
         let frame: Envelope
         do { frame = try Envelope(ch: Channel.antee, body: Antee.RunStart(agentId: agentId, threadId: threadId, input: input), agentId: agentId) } catch { return nil }
