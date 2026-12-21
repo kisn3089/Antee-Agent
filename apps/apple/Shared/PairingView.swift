@@ -83,6 +83,7 @@ struct PairingView: View {
                     Text(message).foregroundStyle(.red)
                 }
             }
+            .formStyle(.grouped) // macOS 기본(columns)은 라벨을 왼쪽 칸에 따로 둬 링크 칸·문구가 어긋난다
             .navigationTitle("커넥터 연결")
             .toolbar {
                 Button("tailnet 로그아웃", action: onLogout)

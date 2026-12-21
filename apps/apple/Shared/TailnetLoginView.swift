@@ -42,6 +42,7 @@ struct TailnetLoginView: View {
                     }
                 }
             }
+            .formStyle(.grouped) // macOS 기본(columns)은 라벨을 왼쪽 칸에 따로 둬 어긋난다
             .navigationTitle("tailnet 로그인")
             #if os(iOS)
             // 로그인을 마치면(login이 needsLogin이 아니게 되면) 브라우저를 스스로 닫는다.
