@@ -1,9 +1,9 @@
-// 클라이언트 진입점(ADR-028). iOS 앱 창 전체와 macOS 앱 "연결" 탭이 이 하나를 쓴다.
+// 클라이언트 진입점(ADR-028). iOS 앱 창 전체와 macOS 앱 클라이언트 모드가 이 하나를 쓴다.
 // 상태(페어링한 커넥터·내장 tailnet 노드)·노드 수명·화면 고르기가 모두 여기서 시작한다. 플랫폼 차이는 포그라운드 복귀 처리뿐이다.
 import AgentKit
 import SwiftUI
 
-/// 클라이언트 한 벌의 상태. 앱 수명 동안 하나만 둔다(App의 @State): 탭 전환·창 닫기로 화면이 다시 만들어져도
+/// 클라이언트 한 벌의 상태. 앱 수명 동안 하나만 둔다(App의 @State): 역할 전환·창 닫기로 화면이 다시 만들어져도
 /// 노드를 새로 띄우지 않고, 대화 기록과 커넥터 스트림도 끊지 않는다.
 @MainActor @Observable
 final class AnteeClient {
@@ -15,7 +15,7 @@ final class AnteeClient {
     @ObservationIgnored private var streamSession: URLSession?
 
     /// 커넥터 스트림을 연다. 세션(노드 재생성마다 바뀜)이 같으면 아무것도 안 한다. 화면이 사라져도 스트림은 계속된다:
-    /// 앱 수명의 Task라 탭 전환·창 닫기로 끊기지 않는다. 세션이 바뀌면 이전 스트림을 끊고 이어 받는다(ChatStore가 SSE 순번을 기억).
+    /// 앱 수명의 Task라 역할 전환·창 닫기로 끊기지 않는다. 세션이 바뀌면 이전 스트림을 끊고 이어 받는다(ChatStore가 SSE 순번을 기억).
     func openStream(host: String, session: URLSession?) {
         guard let session, session !== streamSession else { return }
         stream?.cancel()
@@ -53,7 +53,7 @@ struct ClientRoot: View {
             .environment(client)
             .environment(client.connector) // 하위 화면이 @Environment(PairedConnector.self)로 꺼내 쓴다(React Context와 비슷)
             .environment(client.tailnet)
-            // 처음 보일 때 노드를 띄운다(start는 두 번째부터 아무것도 안 함). macOS에서는 연결 탭을 처음 열 때라,
+            // 처음 보일 때 노드를 띄운다(start는 두 번째부터 아무것도 안 함). macOS에서는 클라이언트로 고른 뒤라,
             // 서버로만 쓰는 맥에는 클라이언트 노드가 생기지 않는다.
             .task { client.tailnet.start() }
             #if os(iOS)

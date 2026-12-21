@@ -1,6 +1,6 @@
 // 앱에 내장한 tailnet 노드(ADR-025). TailscaleKit을 쓰는 코드는 이 파일에만 둔다:
 // AgentKit은 TailscaleKit 없이 macOS `swift test`로 돌아야 하고, 노드는 앱 프로세스 하나에서만 산다(위젯·NSE는 참가하지 않음).
-// iOS 앱과 macOS 앱(연결 탭, ADR-028)이 함께 쓴다. 플랫폼 차이는 호스트 이름과 상태 폴더 위치·보호뿐이다.
+// iOS 앱과 macOS 앱(클라이언트 모드, ADR-028)이 함께 쓴다. 플랫폼 차이는 호스트 이름과 상태 폴더 위치·보호뿐이다.
 import AgentKit
 import Foundation
 import TailscaleKit
