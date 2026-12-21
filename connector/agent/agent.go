@@ -123,6 +123,12 @@ type Driver interface {
 	// Resume은 다시 켠다. 둘 다 여러 번 불러도 같은 결과여야 한다(같은 런타임을 쓰는 Driver가 여럿일 수 있음).
 	Halt(ctx context.Context) error
 	Resume(ctx context.Context) error
+	// Title은 에이전트가 그 대화에 붙인 제목이다(DESIGN.md ADR-031). 아직 없거나 에이전트가 그 대화를 모르면 "", nil이고,
+	// 에러는 묻지 못했을 때만이다. 돌려준 글은 믿지 않는 글자라 다듬기(제어 문자·길이)는 호출자가 한다.
+	// 호출 조건: 커넥터는 실행이 끝난 뒤 실행마다 최대 2번(끝날 때·30초 뒤), 한 번에 5초 상한 ctx로 부른다.
+	// ctx가 취소되면 바로 에러로 돌아와야 한다. 제목을 얻는 데 모델 호출 등 비용이 크면 구현이 직접 캐시하거나 대화당 1번만 만든다.
+	// 계약 테스트: agenttest.TitleSuite.
+	Title(ctx context.Context, threadID string) (string, error)
 }
 
 var (

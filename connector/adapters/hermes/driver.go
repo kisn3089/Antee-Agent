@@ -322,6 +322,11 @@ func (d *Driver) Cancel(ctx context.Context, runID string) error {
 	return err
 }
 
+// Title은 Hermes가 세션에 붙인 제목을 읽는다. 제목을 만드는 모델 호출은 Hermes가 대화와 따로 하므로 커넥터는 읽기만 한다.
+func (d *Driver) Title(ctx context.Context, threadID string) (string, error) {
+	return d.c.SessionTitle(ctx, threadID)
+}
+
 // Halt는 Hermes 게이트웨이를 내린다. 실행 취소(Cancel)와 달리 앱 밖에서 시작된 실행·다른 플랫폼 세션도 멈춘다.
 // shortcut: 도구가 띄운 백그라운드 프로세스(nohup 등)는 남고, 같은 uid라 에이전트 쪽에서 게이트웨이를 다시 켤 수 있다,
 // 도구 명령을 격리 실행(terminal.backend docker 등)할 때 함께 막기.

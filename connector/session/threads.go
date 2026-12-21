@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"antee/connector/agent"
 	"antee/connector/protocol"
 	"antee/connector/server"
 	"antee/connector/store"
@@ -217,9 +218,85 @@ func (m *Manager) threadUpdate(_ string, f protocol.Envelope, _ time.Time) error
 	return nil
 }
 
-func validTitle(s string) bool {
-	return strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= maxTitleRunes && !strings.ContainsFunc(s, unicode.IsControl)
+// titleDelays는 실행이 끝난 뒤 에이전트 제목을 읽기 전에 기다리는 시간들이다(DESIGN.md ADR-031). 캡처(hermes testdata
+// title.poll.jsonl)에서 Hermes는 실행이 끝났을 때 이미 모델 제목을 써 두었다. 30초 뒤 한 번 더 읽는 것은 제목 모델이
+// 실행보다 늦게 끝날 때를 위해서다(Hermes 제목 호출 제한 시간 기본 30초). 읽기 횟수의 상한이기도 하다.
+var titleDelays = []time.Duration{0, 30 * time.Second}
+
+// titleTimeout은 제목 읽기 한 번의 상한이다.
+const titleTimeout = 5 * time.Second
+
+// retitle은 끝난 실행의 대화 제목을 에이전트에게서 읽어 저장한다. 실패해도 대화·실행에는 영향이 없고 앱에도 알리지 않는다
+// (제목은 첫 메시지 앞부분으로 남는다). 제목 글은 로그에 남기지 않는다. 커넥터가 꺼지면 기다리지 않고 돌아온다.
+func (m *Manager) retitle(d agent.Driver, threadID, sessionID string) {
+	ctx, cancel := m.storeCtx()
+	t, err := m.store.Thread(ctx, threadID)
+	cancel()
+	if err != nil || titleFixed(t) {
+		return // 더 묻지 않는다. 읽기 실패는 저장할 때도 실패할 것이라 묻지 않는다
+	}
+	for _, wait := range m.titleDelays {
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		ctx, cancel := context.WithTimeout(m.ctx, titleTimeout)
+		title, err := d.Title(ctx, sessionID)
+		cancel()
+		if m.ctx.Err() != nil {
+			return // 종료 중(select는 둘 다 준비되면 아무거나 고른다)
+		}
+		if err != nil {
+			m.log.Warn("에이전트 제목을 읽지 못함", "thread", threadID, "err", err)
+			continue
+		}
+		if title = clip(title, maxTitleRunes); title != "" && !m.setAgentTitle(threadID, title) {
+			return
+		}
+	}
 }
+
+// setAgentTitle은 에이전트 제목을 저장하고 바뀌었으면 모든 기기에 알린다. 더 읽을 필요가 없으면 false다:
+// 사용자가 바꾼 제목(덮지 않음), 기본 채팅("기본 채팅"으로 둔다), 읽지 못한 대화.
+func (m *Manager) setAgentTitle(threadID, title string) bool {
+	m.save.Lock()
+	defer m.save.Unlock()
+	ctx, cancel := m.storeCtx()
+	defer cancel()
+	t, err := m.store.Thread(ctx, threadID)
+	if err != nil {
+		m.log.Error("대화를 읽지 못해 에이전트 제목을 저장하지 못함", "thread", threadID, "err", err)
+		return false
+	}
+	if titleFixed(t) { // 읽는 사이 사용자가 이름을 바꿨을 수 있다
+		return false
+	}
+	if t.Title == title && t.TitleSource == protocol.TitleAgent {
+		return true
+	}
+	t, err = m.store.UpdateThread(ctx, threadID, store.ThreadPatch{Title: &title, TitleSource: protocol.TitleAgent})
+	if err != nil {
+		m.log.Error("에이전트 제목을 저장하지 못함", "thread", threadID, "err", err)
+		return true
+	}
+	m.emit(upserted(t))
+	return true
+}
+
+// titleFixed는 에이전트 제목으로 바꾸지 않는 대화인가다: 기본 채팅("기본 채팅" 유지), 사용자가 바꾼 제목.
+func titleFixed(t store.Thread) bool {
+	return t.Main || store.TitleRank(t.TitleSource) > store.TitleRank(protocol.TitleAgent)
+}
+
+func validTitle(s string) bool {
+	return strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= maxTitleRunes &&
+		!strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || hidden(r) })
+}
+
+// hidden은 보이지 않는 서식 문자(unicode.Cf: 방향 바꾸기 U+202E, 폭 없는 공백 U+200B 등)다. 제목을 다른 글처럼 보이게
+// 꾸미는 데 쓰인다. 폭 없는 이음(U+200D)은 가족·직업 이모지를 잇는 데 필요해 둔다.
+func hidden(r rune) bool { return unicode.Is(unicode.Cf, r) && r != '\u200d' }
 
 // announce는 대화의 지금 모습을 모든 기기에 알린다. m.save를 잡고 부른다: 저장 순서와 보내는 순서가 어긋나면
 // 앱(전체 교체)에 옛 모습이 남는다.
@@ -264,8 +341,14 @@ func inputKey(device, frameID string) string {
 	return base32.StdEncoding.EncodeToString(sum[:])[:26] // 130비트, rand.Text와 같은 모양
 }
 
-// clip은 글을 목록에 보일 한 줄로 만든다: 줄바꿈·제어 문자를 공백으로, 앞 n자만.
+// clip은 글을 목록에 보일 한 줄로 만든다: 줄바꿈·제어 문자를 공백으로, 보이지 않는 서식 문자는 지우고, 앞 n자만.
 func clip(s string, n int) string {
+	s = strings.Map(func(r rune) rune {
+		if hidden(r) {
+			return -1
+		}
+		return r
+	}, s)
 	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 	if r := []rune(s); len(r) > n {
 		return string(r[:n])

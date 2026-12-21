@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"antee/connector/adapters/hermes"
 	"antee/connector/adapters/hermes/hermestest"
 	"antee/connector/agent"
+	"antee/connector/agent/agenttest"
 	"antee/connector/protocol"
 	"antee/connector/summary"
 )
@@ -388,4 +391,58 @@ func TestDriverCancelDuringApproval(t *testing.T) {
 	}
 	srv.Bypass(rec.ApprovalID, true) // Hermes가 중단하며 내는 settled
 	wait(t, done)
+}
+
+// Title은 캡처한 GET /api/sessions/{id} 응답(testdata/title.*)에서 session.title을 읽는다. 제목이 null인 세션은 캡처에
+// 없어(Hermes가 실행 시작 때 임시 제목을 바로 씀) 캡처를 고쳐 만든다.
+func TestDriverTitle(t *testing.T) {
+	read := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	titled := read("title.session.json")
+	var sess struct {
+		Session map[string]any `json:"session"`
+	}
+	if err := json.Unmarshal(titled, &sess); err != nil {
+		t.Fatal(err)
+	}
+	id := sess.Session["id"].(string)
+	sess.Session["title"] = nil
+	untitled, _ := json.Marshal(sess)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Header.Get("Authorization") != "Bearer "+hermestest.Key || r.Method != http.MethodGet:
+			w.WriteHeader(http.StatusUnauthorized)
+		case r.URL.Path == "/api/sessions/"+id:
+			w.Write(titled)
+		case r.URL.Path == "/api/sessions/untitled":
+			w.Write(untitled)
+		case r.URL.Path == "/api/sessions/other404": // 경로가 없는 옛 Hermes 등
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error": {"code": "not_found", "message": "x"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			w.Write(read("title.unknown.json"))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	driver := func(url string) agent.Driver {
+		c, err := hermes.NewClient(url, hermestest.Key, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hermes.NewDriver("mini", c, summary.Default(), fixedNow)
+	}
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
+	t.Cleanup(down.Close)
+	agenttest.TitleSuite{Driver: driver(srv.URL), Titled: id, Want: "오늘 날씨 이야기 짧게 하기", Untitled: "untitled",
+		Unknown: "AAAAAAAAAAAAAAAAAAAAAAAAAA", Down: driver(down.URL)}.Check(t)
+	if _, err := driver(srv.URL).Title(context.Background(), "other404"); err == nil {
+		t.Error("session_not_found가 아닌 404가 에러 없음")
+	}
 }
