@@ -30,7 +30,7 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         let store = ChatStore(outbox: nil)
         for f in frames { store.apply(.frame(f)) }
 
-        let items = store.items(for: "hermes")
+        let items = store.items(in: frames[0].threadId)
         #expect(items.compactMap(tool).map(\.name) == ["read_file", "terminal"])
         #expect(items.compactMap(tool).map(\.summary) == ["파일 읽는 중...", "명령어 실행 중..."])
         #expect(items.compactMap(tool).allSatisfy { $0.phase == .done }) // RUN_FINISHED가 닫는다(TOOL_CALL_END만으로는 아님)
@@ -41,7 +41,7 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         }
         #expect(messages[0].text == deltas.joined())
         #expect(messages[0].role == .assistant && !messages[0].isStreaming)
-        #expect(store.items(for: "other").isEmpty)
+        #expect(store.items(in: "other").isEmpty)
     }
 
     @Test func toolStaysRunningAfterEndUntilRunCloses() throws {
@@ -50,19 +50,19 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         // 첫 TOOL_CALL_END까지만
         let firstEnd = frames.firstIndex { $0.body["type"] == .string("TOOL_CALL_END") }!
         for f in frames[...firstEnd] { store.apply(.frame(f)) }
-        #expect(store.items(for: "hermes").compactMap(tool).first?.phase == .running)
+        #expect(store.items(in: frames[0].threadId).compactMap(tool).first?.phase == .running)
     }
 
     @Test func cancelledAndFailedRuns() throws {
         let stop = ChatStore(outbox: nil)
         for f in try golden("run-stop") { stop.apply(.frame(f)) }
-        let items = stop.items(for: "hermes")
+        let items = stop.items(in: "fixture-run-stop-150102")
         #expect(items.compactMap(tool).map(\.phase) == [.cancelled])
         #expect(items.last.map { $0.kind == .notice("실행을 취소했습니다.", isError: false) } == true)
 
         let bogus = ChatStore(outbox: nil)
         for f in try golden("model-bogus") { bogus.apply(.frame(f)) }
-        guard case .notice(let text, let isError)? = bogus.items(for: "hermes").last?.kind else { Issue.record("오류 알림 없음"); return }
+        guard case .notice(let text, let isError)? = bogus.items(in: "fixture-model-bogus-150102").last?.kind else { Issue.record("오류 알림 없음"); return }
         #expect(isError && text.contains("no-such-model"))
     }
 
@@ -71,7 +71,7 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         let frames = try golden("run-basic")
         let store = ChatStore(outbox: nil)
         for f in frames { store.apply(.frame(f)) }
-        let before = store.items(for: "hermes")
+        let before = store.items(in: frames[0].threadId)
 
         store.apply(.state(.waiting(retryIn: .seconds(1))))
         store.apply(.state(.connecting))
@@ -80,7 +80,7 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         store.apply(.frame(env(#"{"v":1,"id":"s","ch":"status","ts":"2026-12-17T09:00:00Z","body":{"op":"snapshot","records":[{"agentId":"hermes","id":null,"state":"idle"}]}}"#)))
         for f in frames { store.apply(.frame(f)) }
 
-        #expect(store.items(for: "hermes") == before)
+        #expect(store.items(in: frames[0].threadId) == before)
         #expect(store.agents == [Antee.Agent(id: "hermes", kind: "hermes")])
         #expect(store.status.root(of: "hermes")?.state == "idle") // 상태는 StatusStore가 스냅숏으로 교체
         #expect(store.connection == .connected)
@@ -95,7 +95,7 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         let store = ChatStore(outbox: nil)
 
         let first = Task { await store.run(transport: InMemoryTransport(connector: fake)) }
-        await eventually { store.items(for: "hermes").count == 1 }
+        await eventually { store.items(in: frames[0].threadId).count == 1 }
         first.cancel()
         await first.value
 
@@ -114,15 +114,18 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         defer { stream.cancel() }
         await eventually { store.connection == .connected }
 
-        #expect(store.send("  안녕  ", to: "hermes"))
+        // 새 채팅(키 없음): 봉투 id가 임시 대화 키다.
+        let key = try #require(store.send("  안녕  ", to: "hermes", in: nil))
         await eventually { fake.frames.count == 1 && store.pendingCount == 0 }
         let sent = try #require(fake.frames.first)
         #expect(sent.ch == Channel.antee)
         #expect(sent.agentId == "hermes") // 커넥터 error가 봉투 agentId를 복사한다
         #expect(try sent.decodeBody(Antee.Message.self) == .runStart(Antee.RunStart(agentId: "hermes", threadId: nil, input: "안녕")))
         #expect(outbox.pendingCount == 0) // 2xx를 받은 파일은 지운다
-        #expect(store.items(for: "hermes").map(\.id) == [sent.id]) // 사용자 메시지 = 봉투 id
-        #expect(!store.send("   ", to: "hermes"))
+        #expect(key == sent.id)
+        #expect(store.items(in: key).map(\.id) == [sent.id]) // 사용자 메시지 = 봉투 id
+        #expect(store.threadId(for: key) == nil) // 커넥터가 대화를 만들기 전
+        #expect(store.send("   ", to: "hermes", in: key) == nil)
 
         // 커넥터가 되보낸 내 메시지는 글을 두 번 쌓지 않고, 다른 기기가 보낸 메시지는 새로 붙는다(PROTOCOL.md §6B).
         for (id, text) in [(sent.id, "안녕"), ("other-device", "나도")] {
@@ -132,12 +135,18 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
                 store.apply(.frame(env(#"{"v":1,"id":"\#(id).e\#(n)","ch":"agui","ts":"2026-12-17T09:00:00Z","agentId":"hermes","threadId":"t1","body":\#(body)}"#)))
             }
         }
-        let texts = store.items(for: "hermes").map { if case .message(let m) = $0.kind { "\(m.role) \(m.text) \(m.isStreaming)" } else { "" } }
+        // 되보낸 내 메시지로 새 채팅이 커넥터가 만든 대화(t1)로 바뀐다(ADR-031: threadId 없이 보내 커넥터가 만든 대화로 전환).
+        #expect(store.resolve(key) == "t1" && store.threadId(for: key) == "t1")
+        #expect(store.items(in: key) == store.items(in: "t1"))
+        let texts = store.items(in: key).map { if case .message(let m) = $0.kind { "\(m.role) \(m.text) \(m.isStreaming)" } else { "" } }
         #expect(texts == ["user 안녕 false", "user 나도 false"])
 
-        // RUN_STARTED의 threadId로 다음 메시지가 같은 대화를 잇는다.
+        // 다른 기기가 시작한 새 대화(t2)는 이 화면의 대화를 옮기지 않는다.
+        store.apply(.frame(env(#"{"v":1,"id":"o.0","ch":"agui","ts":"2026-12-17T09:00:00Z","agentId":"hermes","threadId":"t2","body":{"type":"TEXT_MESSAGE_START","messageId":"o","role":"user"}}"#)))
+        #expect(store.resolve(key) == "t1")
+        // 고른 대화의 threadId로 다음 메시지를 보낸다("마지막 대화" 지름길 없음).
         store.apply(.frame(env(#"{"v":1,"id":"r.0","ch":"agui","ts":"2026-12-17T09:00:00Z","agentId":"hermes","threadId":"t1","runId":"r","body":{"type":"RUN_STARTED","threadId":"t1","runId":"r"}}"#)))
-        store.send("또", to: "hermes")
+        #expect(store.send("또", to: "hermes", in: key) == "t1")
         await eventually { fake.frames.count == 2 }
         guard case .runStart(let next)? = try fake.frames.last?.decodeBody(Antee.Message.self) else { Issue.record("run.start 아님"); return }
         #expect(next.threadId == "t1")
@@ -153,14 +162,14 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         defer { stream.cancel() }
         await eventually { store.connection == .connected }
 
-        store.send("하나", to: "hermes")
+        let key = try #require(store.send("하나", to: "hermes", in: nil))
         await eventually { fake.frames.count == 1 }
         await store.flush() // 첫 시도 결과가 반영될 때까지(겹친 비우기는 다음 응답 400을 받는다)
         await eventually { outbox.pendingCount == 0 }
         // 503은 남겼다가 다음 비우기에서 400으로 거절되어 지워지고, 메시지는 실패로 표시된다.
         #expect(fake.frames.count == 2 && fake.frames[0].id == fake.frames[1].id) // 같은 봉투를 다시 보냄
-        await eventually { store.items(for: "hermes").first.flatMap(message)?.failure != nil }
-        #expect(store.items(for: "hermes").first.flatMap(message)?.failure == "m")
+        await eventually { store.items(in: key).first.flatMap(message)?.failure != nil }
+        #expect(store.items(in: key).first.flatMap(message)?.failure == "m")
     }
 
     @Test func unavailableKeepsFrame() async throws {
@@ -171,20 +180,20 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         let stream = Task { await store.run(transport: InMemoryTransport(connector: fake)) }
         defer { stream.cancel() }
         await eventually { store.connection == .connected }
-        store.send("하나", to: "hermes")
+        let key = store.send("하나", to: "hermes", in: nil)
         await store.flush()
         #expect(outbox.pendingCount == 1)
         #expect(store.pendingCount == 1)
-        #expect(store.items(for: "hermes").first.flatMap(message)?.failure == nil) // 실패가 아니라 "보내는 중"
+        #expect(store.items(in: key).first.flatMap(message)?.failure == nil) // 실패가 아니라 "보내는 중"
     }
 
     @Test func errorWithRequestIdMarksMessage() throws {
         let store = ChatStore(outbox: try tempOutbox())
-        store.send("하나", to: "hermes")
-        let id = try #require(store.items(for: "hermes").first?.id)
+        let key = store.send("하나", to: "hermes", in: nil)
+        let id = try #require(store.items(in: key).first?.id)
         store.apply(.frame(try JSONDecoder().decode(Envelope.self, from: errorData("halted", requestId: id))))
-        #expect(store.items(for: "hermes").count == 1)
-        #expect(store.items(for: "hermes").first.flatMap(message)?.failure == "m")
+        #expect(store.items(in: key).count == 1)
+        #expect(store.items(in: key).first.flatMap(message)?.failure == "m")
     }
 
     /// 취소할 실행은 AG-UI가 아니라 상태 레코드(run/<runId>)에서 찾는다.
@@ -195,10 +204,12 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         defer { stream.cancel() }
         await eventually { store.connection == .connected }
 
-        #expect(!store.cancel(agentId: "hermes")) // 진행 중인 실행 없음
+        #expect(!store.cancel(agentId: "hermes", in: "t1")) // 진행 중인 실행 없음
         store.apply(.frame(try JSONDecoder().decode(Envelope.self, from: statusData("working", id: "run/r1"))))
-        #expect(store.activeRunId(of: "hermes") == "r1")
-        #expect(store.cancel(agentId: "hermes"))
+        // 어느 대화의 실행인지 모르면(기록·목록을 못 읽음) 모든 대화에서 멈출 수 있다.
+        #expect(store.activeRunId(of: "hermes", in: "t1") == "r1")
+        #expect(store.activeRunId(of: "hermes", in: nil) == "r1")
+        #expect(store.cancel(agentId: "hermes", in: "t1"))
         await eventually { fake.frames.count == 1 }
         #expect(try fake.frames.first?.decodeBody(Antee.Message.self) == .runCancel(Antee.RunCancel(runId: "r1")))
     }
@@ -212,7 +223,7 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         let stream = Task { await store.run(transport: InMemoryTransport(connector: fake)) }
         defer { stream.cancel() }
         await eventually { store.connection == .connected }
-        store.send("하나", to: "hermes")
+        store.send("하나", to: "hermes", in: nil)
         await eventually { outbox.pendingCount == 0 && store.pendingCount == 0 }
         #expect(fake.frames.count == 3) // 503, 503, 204
         #expect(Set(fake.frames.map(\.id)).count == 1)
@@ -224,10 +235,10 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         let store = ChatStore(outbox: nil)
         let firstText = frames.firstIndex { $0.body["type"] == .string("TEXT_MESSAGE_CONTENT") }!
         for f in frames[...firstText] { store.apply(.frame(f)) }
-        #expect(store.items(for: "hermes").compactMap(message).first?.isStreaming == true)
+        #expect(store.items(in: frames[0].threadId).compactMap(message).first?.isStreaming == true)
 
         store.apply(.frame(env(#"{"v":1,"id":"s","ch":"status","ts":"2026-12-17T09:00:00Z","body":{"op":"snapshot","records":[{"agentId":"hermes","id":null,"state":"idle"}]}}"#)))
-        let items = store.items(for: "hermes")
+        let items = store.items(in: frames[0].threadId)
         #expect(items.compactMap(message).allSatisfy { !$0.isStreaming })
         #expect(items.compactMap(tool).allSatisfy { $0.phase == .cancelled })
     }
@@ -238,7 +249,7 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         let store = ChatStore(outbox: nil)
         let firstTool = frames.firstIndex { $0.body["type"] == .string("TOOL_CALL_START") }!
         for f in frames[...(firstTool + 2)] { store.apply(.frame(f)) } // START, ACTIVITY_SNAPSHOT, 상태 upsert(working)
-        #expect(store.items(for: "hermes").compactMap(tool).first?.phase == .running)
+        #expect(store.items(in: frames[0].threadId).compactMap(tool).first?.phase == .running)
     }
 
     /// "답하는 중" 점: 일하는 중(상태 레코드)이고 자라나는 글자·도구 줄이 없을 때만 보인다.
@@ -248,26 +259,26 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
             store.apply(.frame(env(#"{"v":1,"id":"\#(UUID().uuidString)","ch":"status","ts":"2026-12-17T09:00:00Z","agentId":"hermes","body":{"op":"upsert","record":{"agentId":"hermes","id":"run/r1","state":"\#(state)"}}}"#)))
         }
         func event(_ body: String) {
-            store.apply(.frame(env(#"{"v":1,"id":"\#(UUID().uuidString)","ch":"agui","ts":"2026-12-17T09:00:00Z","agentId":"hermes","runId":"r1","body":\#(body)}"#)))
+            store.apply(.frame(env(#"{"v":1,"id":"\#(UUID().uuidString)","ch":"agui","ts":"2026-12-17T09:00:00Z","agentId":"hermes","threadId":"t1","runId":"r1","body":\#(body)}"#)))
         }
         run("working")
-        #expect(!store.isAwaitingOutput(from: "hermes")) // 아직 연결 전
+        #expect(!store.isAwaitingOutput(from: "hermes", in: "t1")) // 아직 연결 전
         store.apply(.state(.connected))
-        #expect(store.isAwaitingOutput(from: "hermes"))
+        #expect(store.isAwaitingOutput(from: "hermes", in: "t1"))
         event(#"{"type":"TEXT_MESSAGE_START","messageId":"m1","role":"assistant"}"#)
-        #expect(store.isAwaitingOutput(from: "hermes")) // 빈 말풍선 대신 점
+        #expect(store.isAwaitingOutput(from: "hermes", in: "t1")) // 빈 말풍선 대신 점
         event(#"{"type":"TEXT_MESSAGE_CONTENT","messageId":"m1","delta":"안녕"}"#)
-        #expect(!store.isAwaitingOutput(from: "hermes"))
+        #expect(!store.isAwaitingOutput(from: "hermes", in: "t1"))
         event(#"{"type":"TEXT_MESSAGE_END","messageId":"m1"}"#)
-        #expect(store.isAwaitingOutput(from: "hermes")) // 실행은 계속된다
+        #expect(store.isAwaitingOutput(from: "hermes", in: "t1")) // 실행은 계속된다
         event(#"{"type":"TOOL_CALL_START","toolCallId":"t1","toolCallName":"terminal"}"#)
-        #expect(!store.isAwaitingOutput(from: "hermes")) // 도구 줄이 진행 중을 보인다
+        #expect(!store.isAwaitingOutput(from: "hermes", in: "t1")) // 도구 줄이 진행 중을 보인다
         event(#"{"type":"TOOL_CALL_RESULT","messageId":"m2","toolCallId":"t1","content":""}"#)
-        #expect(store.isAwaitingOutput(from: "hermes"))
+        #expect(store.isAwaitingOutput(from: "hermes", in: "t1"))
         run("blocked")
-        #expect(!store.isAwaitingOutput(from: "hermes")) // 사람을 기다린다
+        #expect(!store.isAwaitingOutput(from: "hermes", in: "t1")) // 사람을 기다린다
         run("done")
-        #expect(!store.isAwaitingOutput(from: "hermes"))
+        #expect(!store.isAwaitingOutput(from: "hermes", in: "t1"))
     }
 
     /// 보내면 RUN_STARTED(실행 연결)까지, 실행 중에는 상태 레코드가 끝날 때까지 다음 메시지를 막는다.
@@ -277,16 +288,19 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         let stream = Task { await store.run(transport: InMemoryTransport(connector: fake)) }
         defer { stream.cancel() }
         await eventually { store.connection == .connected }
-        #expect(store.canSend(to: "hermes"))
-        store.send("하나", to: "hermes")
+        #expect(store.canSend(to: "hermes", in: nil))
+        let key = store.send("하나", to: "hermes", in: nil)
         await eventually { store.pendingCount == 0 }
-        #expect(!store.canSend(to: "hermes")) // 큐는 비었지만 아직 RUN_STARTED 전
+        #expect(!store.canSend(to: "hermes", in: key)) // 큐는 비었지만 아직 RUN_STARTED 전
+        #expect(store.canSend(to: "hermes", in: "other")) // 다른 대화는 막지 않는다
+        store.apply(.frame(env(#"{"v":1,"id":"e.0","ch":"agui","ts":"2026-12-17T09:00:00Z","agentId":"hermes","threadId":"t1","body":{"type":"TEXT_MESSAGE_START","messageId":"\#(key!)","role":"user"}}"#)))
+        #expect(!store.canSend(to: "hermes", in: key)) // 에코만 받음
 
         store.apply(.frame(env(#"{"v":1,"id":"r.0","ch":"agui","ts":"2026-12-17T09:00:00Z","agentId":"hermes","threadId":"t1","runId":"r","body":{"type":"RUN_STARTED","threadId":"t1","runId":"r"}}"#)))
         store.apply(.frame(try JSONDecoder().decode(Envelope.self, from: statusData("working", id: "run/r"))))
-        #expect(!store.canSend(to: "hermes")) // 실행 중
+        #expect(!store.canSend(to: "hermes", in: key)) // 실행 중
         store.apply(.frame(try JSONDecoder().decode(Envelope.self, from: statusData("done", id: "run/r"))))
-        #expect(store.canSend(to: "hermes"))
+        #expect(store.canSend(to: "hermes", in: key))
     }
 
     /// RUN_STARTED 전에 커넥터가 다시 시작하면(welcome instance가 바뀜) 실행 전 메시지의 막힘을 푼다. 같은 커넥터면 풀지 않는다.
@@ -299,11 +313,11 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
         for (n, body) in [#"{"type":"TEXT_MESSAGE_START","messageId":"m1","role":"user"}"#, #"{"type":"TEXT_MESSAGE_END","messageId":"m1"}"#].enumerated() {
             store.apply(.frame(env(#"{"v":1,"id":"m1.\#(n)","ch":"agui","ts":"2026-12-17T09:00:00Z","agentId":"hermes","threadId":"t1","body":\#(body)}"#)))
         }
-        #expect(!store.canSend(to: "hermes")) // 에코만 받고 아직 RUN_STARTED 전
+        #expect(!store.canSend(to: "hermes", in: "t1")) // 에코만 받고 아직 RUN_STARTED 전
         welcome("A")
-        #expect(!store.canSend(to: "hermes")) // 같은 커넥터에 다시 붙음: 아직 접수 중일 수 있다
+        #expect(!store.canSend(to: "hermes", in: "t1")) // 같은 커넥터에 다시 붙음: 아직 접수 중일 수 있다
         welcome("B")
-        #expect(store.canSend(to: "hermes"))
+        #expect(store.canSend(to: "hermes", in: "t1"))
     }
 
     /// 커넥터가 다시 시작해도 아직 큐에 있는(커넥터가 받기 전인) 메시지는 풀지 않는다: 큐가 비면 곧 실행될 메시지다.
@@ -318,10 +332,10 @@ private func message(_ item: ChatItem) -> ChatMessage? { if case .message(let m)
             store.apply(.frame(env(#"{"v":1,"id":"w\#(instance)","ch":"antee","ts":"2026-12-17T09:00:00Z","body":{"type":"welcome","connectorVersion":"1","agui":"1.0","status":"s","agents":[],"instance":"\#(instance)"}}"#)))
         }
         welcome("A")
-        store.send("하나", to: "hermes")
+        let key = store.send("하나", to: "hermes", in: nil)
         welcome("B") // 아직 503으로 큐에 있다
         await eventually { store.pendingCount == 0 } // 백오프로 다시 보내 2xx
         #expect(fake.frames.count == 2)
-        #expect(!store.canSend(to: "hermes")) // 커넥터가 이제 받았으니 RUN_STARTED를 기다린다
+        #expect(!store.canSend(to: "hermes", in: key)) // 커넥터가 이제 받았으니 RUN_STARTED를 기다린다
     }
 }

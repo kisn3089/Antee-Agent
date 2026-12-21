@@ -473,7 +473,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 
 ## 6B. 대화 저장·기기 간 동기화·대화 목록 (2026-12-20 결정, 커넥터 구현 2026-12-21)
 
-결정 근거·요구사항은 DESIGN.md ADR-030(저장)·ADR-031(대화 목록). 앱은 이 메시지만 보고 커넥터의 저장 방식(지금은 로컬 SQLite)은 모른다. 저장소를 나중에 클라우드로 바꿔도 이 절은 바뀌지 않는다. 모양의 원천은 `proto/schema/antee.schema.json`·`approval-activity.schema.json`이다. 커넥터 구현: `connector/store`(저장소), `connector/session`의 `record.go`(무엇을 저장하나)·`threads.go`(요청·에코). 아직 없는 것: 에이전트가 요약한 제목(지금 `titleSource`는 `auto`·`user`만 나온다), 앱 화면.
+결정 근거·요구사항은 DESIGN.md ADR-030(저장)·ADR-031(대화 목록). 앱은 이 메시지만 보고 커넥터의 저장 방식(지금은 로컬 SQLite)은 모른다. 저장소를 나중에 클라우드로 바꿔도 이 절은 바뀌지 않는다. 모양의 원천은 `proto/schema/antee.schema.json`·`approval-activity.schema.json`이다. 커넥터 구현: `connector/store`(저장소), `connector/session`의 `record.go`(무엇을 저장하나)·`threads.go`(요청·에코). 아직 없는 것: 에이전트가 요약한 제목(지금 `titleSource`는 `auto`·`user`만 나온다). 앱 구현(2026-12-21): `ThreadStore`(목록)·`ChatStore`(대화별 기록 합치기·보내기), 화면은 `apps/apple/Shared/SidebarView`·`ChatView`.
 
 **AG-UI가 덮는 것과 덮지 않는 것 (스키마 `proto/vendor/ag-ui/1.0/schema.json`로 확인):**
 
