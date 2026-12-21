@@ -62,8 +62,10 @@ struct ServerView: View {
         switch model.check {
         case .ready(let port):
             // 2026-12-21 실기기 피드백: 만들 파일 설명은 지우고 버튼만 둔다. 누르기 전에는 키를 복사하지 않는다(동의 = 이 버튼).
+            let about = "Hermes API 키를 이 맥의 커넥터 설정 폴더에 0600 파일로 복사하고 커넥터 설정(127.0.0.1:\(port))을 만듭니다."
             Button("동의하고 설정 만들기") { model.createConfig() }
-                .accessibilityHint("Hermes API 키를 이 맥의 커넥터 설정 폴더에 0600 파일로 복사하고 커넥터 설정(127.0.0.1:\(port))을 만듭니다.")
+                .accessibilityHint(about)
+                .help(about) // 화면 문구 대신 마우스를 올리면 보이는 툴팁
         case .hermesNotFound:
             Text("이 계정에서 Hermes를 찾지 못했습니다(~/.hermes/.env). Hermes를 설치한 계정에서 앱을 여세요.")
             Button("다시 확인") { model.refresh() }

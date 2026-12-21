@@ -57,12 +57,23 @@ struct OnboardingView: View {
 }
 
 /// macOS `.bordered` 버튼은 라벨을 가운데로 모아 두 버튼의 아이콘·글자 줄이 어긋난다. 같은 회색 칸을 시맨틱 채움으로 직접 그린다.
-/// 키보드 포커스 링은 SwiftUI가 그대로 그린다.
 private struct ChoiceButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(configuration.isPressed ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.fill.tertiary), in: .rect(cornerRadius: 14))
-    }
+    func makeBody(configuration: Configuration) -> some View { ChoiceLabel(configuration: configuration) }
 }
 
-#Preview { OnboardingView(onChoose: { _ in }) }
+/// 환경값(포커스·대비)은 View 안에서만 읽을 수 있어 라벨을 따로 둔다.
+private struct ChoiceLabel: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.isFocused) private var focused
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14)
+        configuration.label
+            .background(configuration.isPressed ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.fill.tertiary), in: shape)
+            .overlay {
+                // 키보드 포커스: 시스템 포커스 링에 더해 강조색 테두리(사용자 정의 스타일이라 링이 칸 모양과 어긋날 수 있다). 대비 높이기: 구분선 테두리.
+                if focused { shape.strokeBorder(.tint, lineWidth: 2) } else if contrast == .increased { shape.strokeBorder(.separator) }
+            }
+    }
+}

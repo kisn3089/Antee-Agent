@@ -18,28 +18,23 @@ struct MacSettingsView: View {
             } footer: {
                 Text("바꿔도 Hermes 키·커넥터 설정·페어링·대화 기록은 지우지 않습니다. 화면만 바뀝니다.")
             }
+            // "켜 둔 채 바꾸기"를 했거나 온보딩 전 버전에서 켜 둔 서버: 서버 화면이 안 보이므로 여기서 알리고 끌 수 있게 한다.
+            if roles.role == .client, server.isOn {
+                Section {
+                    LabeledContent("이 맥의 서버", value: "켜짐")
+                    Button("서버 끄기") { server.setOn(false) }
+                }
+            }
+            // 여기서 서버 끄기에 실패하면(역할은 그대로) 이유를 보인다.
+            if let message = server.message {
+                Text(message).foregroundStyle(.red)
+            }
         }
         .formStyle(.grouped)
         .frame(width: 440)
         .onAppear { server.refresh() } // 클라이언트 모드에서는 서버 화면이 상태를 갱신하지 않는다
-        .confirmationDialog("이 맥의 서버가 켜져 있습니다", isPresented: .init(get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible) {
-            Button("서버 끄고 바꾸기", role: .destructive) {
-                server.setOn(false)
-                // 끄지 못하면 역할을 그대로 둔다(실패 문구는 서버 화면에 보인다).
-                if server.isOn { pending = nil } else { switchTo(.client) }
-            }
-            Button("켜 둔 채 바꾸기") { switchTo(.client) }
-        } message: {
-            Text("서버는 창과 무관하게 계속 돕니다. 이 맥의 클라이언트는 같은 맥의 서버에 연결할 수 없습니다.")
-        }
+        .roleSwitchDialog(pending: $pending)
     }
 
-    private func request(_ new: MacRole) {
-        if roles.shouldAskToStopServer(switchingTo: new, serverOn: server.isOn) { pending = new } else { switchTo(new) }
-    }
-
-    private func switchTo(_ new: MacRole) {
-        pending = nil
-        roles.choose(new)
-    }
+    private func request(_ new: MacRole) { requestRole(new, roles: roles, server: server, pending: &pending) }
 }

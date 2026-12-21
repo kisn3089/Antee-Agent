@@ -53,7 +53,10 @@ final class ServerModel {
         refresh()
     }
 
-    func setOn(_ on: Bool) {
+    /// 성공하면 true. 결과는 register/unregister가 던졌는지로만 본다: 직후 `agent.status`는 늦게 반영될 수 있어 성공을 실패로 볼 수 있다.
+    @discardableResult
+    func setOn(_ on: Bool) -> Bool {
+        defer { refresh() }
         do {
             if on {
                 try agent.register()
@@ -65,10 +68,11 @@ final class ServerModel {
                 devicesAtLink = nil
             }
             message = nil
+            return true
         } catch {
             message = on ? "서버를 켜지 못했습니다. Xcode에서 개인 팀으로 서명해 실행했는지 확인하세요." : "서버를 끄지 못했습니다."
+            return false
         }
-        refresh()
     }
 
     func openLoginItems() { SMAppService.openSystemSettingsLoginItems() }

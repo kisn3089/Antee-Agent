@@ -14,20 +14,35 @@ struct AnteeMacApp: App {
     var body: some Scene {
         // 창 하나(Window): WindowGroup이면 ⌘N마다 창이 늘고 창마다 화면 상태가 생긴다. 창을 닫았다 다시 열어도 App의 상태가 남는다.
         Window("Antee", id: "main") {
-            Group {
-                switch roles.role {
-                case nil: OnboardingView(onChoose: roles.choose)
-                case .server: ServerView().environment(server)
-                // ClientRoot가 처음 보일 때만 내장 노드를 띄우므로 서버로 고른 맥에는 클라이언트 노드가 생기지 않는다.
-                case .client: ClientRoot(client: client) // iOS 앱과 같은 클라이언트(Shared/)
-                }
-            }
-            .frame(minWidth: 640, minHeight: 560)
+            MacRootView(client: client)
+                .environment(roles)
+                .environment(server)
+                .frame(minWidth: 640, minHeight: 560)
         }
         Settings {
             MacSettingsView()
                 .environment(roles)
                 .environment(server)
+        }
+    }
+}
+
+/// 역할로 창 내용을 고른다. 선택 전 → 온보딩, 서버 → 서버 화면, 클라이언트 → iOS 앱과 같은 클라이언트(Shared/).
+private struct MacRootView: View {
+    let client: AnteeClient
+    @Environment(MacRoleStore.self) private var roles
+    @Environment(ServerModel.self) private var server
+    @State private var pending: MacRole?
+
+    var body: some View {
+        switch roles.role {
+        case nil:
+            // 온보딩 전 버전에서 서버를 켜 둔 맥이 "서버에 연결"을 고르면 끌지 묻는다(MacRoleStore.shouldAskToStopServer).
+            OnboardingView { requestRole($0, roles: roles, server: server, pending: &pending) }
+                .roleSwitchDialog(pending: $pending)
+        case .server: ServerView()
+        // ClientRoot가 처음 보일 때만 내장 노드를 띄우므로 서버로 고른 맥에는 클라이언트 노드가 생기지 않는다.
+        case .client: ClientRoot(client: client)
         }
     }
 }

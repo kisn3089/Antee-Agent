@@ -31,9 +31,17 @@ public final class MacRoleStore {
         role = new
     }
 
-    /// 서버에서 클라이언트로 바꿀 때 서버가 켜져 있으면 끌지 먼저 묻는다(LaunchAgent라 창과 무관하게 계속 돈다).
+    /// 클라이언트로 바꿀 때 서버가 켜져 있으면 끌지 먼저 묻는다(LaunchAgent라 창과 무관하게 계속 돈다).
+    /// 선택 전(nil)도 묻는다: 온보딩 전 버전에서 서버를 켜 둔 채 업데이트한 맥이 "서버에 연결"을 고르면 서버가 안 보이는 채로 돌기 때문이다.
     public func shouldAskToStopServer(switchingTo new: MacRole, serverOn: Bool) -> Bool {
-        role == .server && new == .client && serverOn
+        role != .client && new == .client && serverOn
+    }
+
+    /// "서버 끄고 바꾸기"의 끝. 서버를 끄지 못했으면 역할을 그대로 둔다(보이지 않는 서버가 남지 않게). 바꿨으면 true.
+    @discardableResult
+    public func finishSwitch(to new: MacRole, serverStopped: Bool) -> Bool {
+        if serverStopped { choose(new) }
+        return serverStopped
     }
 }
 #endif
