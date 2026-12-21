@@ -56,6 +56,8 @@ type Manager struct {
 	haltPath string
 	ctl      sync.Mutex // Halt와 resume을 차례로: 재개 도중 들어온 감지가 지워지지 않게
 
+	titleDelays []time.Duration // 실행이 끝난 뒤 에이전트 제목을 읽는 간격(threads.go retitle). 테스트가 줄인다
+
 	save sync.Mutex // 저장 + Publish를 한 묶음으로: 기록의 순서와 기기들이 받는 순서를 같게 한다. mu보다 먼저 잡는다
 
 	calls  sync.WaitGroup // 진행 중인 start. Wait가 이것을 먼저 기다려 그 뒤 wg.Go가 불리지 않게 한다
@@ -85,7 +87,7 @@ type haltState struct {
 // haltPath는 킬 스위치 상태 파일이다. 정지 상태이거나 읽지 못하면 정지 상태로 시작해 에이전트 런타임을 다시 내린다:
 // 커넥터가 꺼진 사이 누가 게이트웨이를 켰을 수 있다.
 func New(ctx context.Context, hub Hub, st store.Store, drivers map[string]agent.Driver, log *slog.Logger, haltPath string) *Manager {
-	m := &Manager{ctx: ctx, hub: hub, store: st, drivers: drivers, log: log, haltPath: haltPath,
+	m := &Manager{ctx: ctx, hub: hub, store: st, drivers: drivers, log: log, haltPath: haltPath, titleDelays: titleDelays,
 		runs: map[string]string{}, cancelling: map[string]bool{}, answers: map[string]*answer{}, finished: map[string][]string{}}
 	sctx, cancel := m.storeCtx()
 	defer cancel()
@@ -232,6 +234,7 @@ func (m *Manager) start(device string, f protocol.Envelope, received time.Time) 
 	m.wg.Go(func() { // Go 1.25+: Add(1) + go + Done을 한 번에
 		d.Pump(m.ctx, thread.ID, runID, rec.emit)
 		m.end(b.AgentID, runID)
+		m.retitle(d, thread.ID, thread.AgentSessionID)
 	})
 	return nil
 }

@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"antee/connector/agent"
 	"antee/connector/protocol"
 	"antee/connector/server"
 	"antee/connector/store"
@@ -215,6 +216,66 @@ func (m *Manager) threadUpdate(_ string, f protocol.Envelope, _ time.Time) error
 	}
 	m.emit(upserted(t))
 	return nil
+}
+
+// titleDelays는 실행이 끝난 뒤 에이전트 제목을 읽기 전에 기다리는 시간들이다(DESIGN.md ADR-031). 캡처(hermes testdata
+// title.poll.jsonl)에서 Hermes는 실행이 끝났을 때 이미 모델 제목을 써 두었다. 30초 뒤 한 번 더 읽는 것은 제목 모델이
+// 실행보다 늦게 끝날 때를 위해서다(Hermes 제목 호출 제한 시간 기본 30초). 읽기 횟수의 상한이기도 하다.
+var titleDelays = []time.Duration{0, 30 * time.Second}
+
+// titleTimeout은 제목 읽기 한 번의 상한이다.
+const titleTimeout = 5 * time.Second
+
+// retitle은 끝난 실행의 대화 제목을 에이전트에게서 읽어 저장한다. 실패해도 대화·실행에는 영향이 없고 앱에도 알리지 않는다
+// (제목은 첫 메시지 앞부분으로 남는다). 제목 글은 로그에 남기지 않는다. 커넥터가 꺼지면 기다리지 않고 돌아온다.
+func (m *Manager) retitle(d agent.Driver, threadID, sessionID string) {
+	for _, wait := range m.titleDelays {
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		ctx, cancel := context.WithTimeout(m.ctx, titleTimeout)
+		title, err := d.Title(ctx, sessionID)
+		cancel()
+		if m.ctx.Err() != nil {
+			return // 종료 중(select는 둘 다 준비되면 아무거나 고른다)
+		}
+		if err != nil {
+			m.log.Warn("에이전트 제목을 읽지 못함", "thread", threadID, "err", err)
+			continue
+		}
+		if title = clip(title, maxTitleRunes); title != "" && !m.setAgentTitle(threadID, title) {
+			return
+		}
+	}
+}
+
+// setAgentTitle은 에이전트 제목을 저장하고 바뀌었으면 모든 기기에 알린다. 더 읽을 필요가 없으면 false다:
+// 사용자가 바꾼 제목(덮지 않음), 기본 채팅("기본 채팅"으로 둔다), 읽지 못한 대화.
+func (m *Manager) setAgentTitle(threadID, title string) bool {
+	m.save.Lock()
+	defer m.save.Unlock()
+	ctx, cancel := m.storeCtx()
+	defer cancel()
+	t, err := m.store.Thread(ctx, threadID)
+	if err != nil {
+		m.log.Error("대화를 읽지 못해 에이전트 제목을 저장하지 못함", "thread", threadID, "err", err)
+		return false
+	}
+	if t.Main || store.TitleRank(t.TitleSource) > store.TitleRank(protocol.TitleAgent) {
+		return false
+	}
+	if t.Title == title && t.TitleSource == protocol.TitleAgent {
+		return true
+	}
+	t, err = m.store.UpdateThread(ctx, threadID, store.ThreadPatch{Title: &title, TitleSource: protocol.TitleAgent})
+	if err != nil {
+		m.log.Error("에이전트 제목을 저장하지 못함", "thread", threadID, "err", err)
+		return true
+	}
+	m.emit(upserted(t))
+	return true
 }
 
 func validTitle(s string) bool {
