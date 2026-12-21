@@ -28,6 +28,16 @@ public struct PairingLink: Sendable, Equatable, CustomStringConvertible, CustomR
         self.token = token
     }
 
+    /// 붙여 넣은 글자. 화면 공유 클립보드·채팅 앱이 끼우는 공백·줄바꿈·보이지 않는 문자(zero-width 등)를 모두 지운 뒤 검사한다.
+    /// 링크에는 원래 이런 문자가 없으므로 지워도 다른 링크가 되지 않는다. 검사는 위 init이 그대로 한다.
+    public init?(pasted text: String) {
+        let kept = text.unicodeScalars.filter {
+            !$0.properties.isWhitespace && ![.format, .control].contains($0.properties.generalCategory)
+        }
+        guard let url = URL(string: String(String.UnicodeScalarView(kept))) else { return nil }
+        self.init(url)
+    }
+
     /// 커넥터 주소. tsnet이 MagicDNS 이름으로 인증서를 받는 HTTPS :443이다(PROTOCOL.md §2 "주소").
     public var connectorURL: URL { URL(string: "https://\(host)/")! } // host는 isHostName을 통과한 글자뿐이라 실패하지 않는다
 

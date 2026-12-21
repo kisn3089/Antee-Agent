@@ -12,6 +12,11 @@ final class ServerModel {
     private(set) var state: ServerState?
     /// 마지막으로 만든 페어링 링크(10분·1회용). 화면에만 두고 저장하지 않는다.
     private(set) var link: String?
+    /// QR을 띄운 뒤 새 기기가 페어링되면 true. QR 대신 "다음 할 일"을 보인다.
+    private(set) var justPaired = false
+    /// QR을 만들 때의 페어링 기기 수. 이보다 늘면 그 QR로 페어링된 것으로 본다.
+    /// shortcut: 이미 페어링한 기기가 다시 페어링하면 수가 그대로라 알아채지 못한다(QR은 남고 토큰은 이미 쓰임). 필요해지면 로컬 소켓 state에 마지막 페어링 시각을 넣는다.
+    @ObservationIgnored private var devicesAtLink: Int?
     private(set) var message: String?
     /// 커넥터가 응답하지 않을 때 보이는 connector.log 끝부분(시작 실패 이유).
     private(set) var logTail = ""
@@ -56,6 +61,8 @@ final class ServerModel {
                 try agent.unregister()
                 state = nil
                 link = nil
+                justPaired = false
+                devicesAtLink = nil
             }
             message = nil
         } catch {
@@ -75,6 +82,11 @@ final class ServerModel {
                 do {
                     state = ServerState(try await LocalConnector.ask("state", socketPath: setup.socketPath))
                     logTail = ""
+                    if case .running(_, let devices)? = state, let before = devicesAtLink, devices > before {
+                        link = nil // 1회용 토큰은 이미 쓰였다
+                        devicesAtLink = nil
+                        justPaired = true
+                    }
                 } catch {
                     state = nil
                     logTail = await Self.tail(of: setup.logURL)
@@ -86,7 +98,11 @@ final class ServerModel {
 
     func makePairingLink() async {
         do {
+            // 기준 기기 수는 토큰을 받기 전에 새로 묻는다(2초 폴링 값은 방금 끝난 페어링을 아직 모를 수 있다).
+            let before = try? await LocalConnector.ask("state", socketPath: setup.socketPath)
             link = try await LocalConnector.ask("pair", socketPath: setup.socketPath).link
+            if let before, case .running(_, let devices) = ServerState(before) { devicesAtLink = devices } else { devicesAtLink = nil }
+            justPaired = false
             message = nil
         } catch LocalConnectorError.rejected(let reason) {
             message = reason

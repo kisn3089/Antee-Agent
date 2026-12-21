@@ -63,6 +63,15 @@ func pairingLinkRejects(_ s: String) {
     #expect(PairingLink(URL(string: s)!) == nil)
 }
 
+/// 붙여넣기: 앞뒤·중간의 공백·줄바꿈과 보이지 않는 문자(ZWSP·BOM·제어 문자)를 지운 뒤 같은 검사를 한다.
+@Test func pairingLinkAcceptsPastedTextWithInvisibleCharacters() throws {
+    let link = try #require(PairingLink(pasted: "\u{FEFF} antee://pair?host=mac-mini.tail1234.ts.net&\u{200B}token=ABC\nDEF\u{7}\n"))
+    #expect(link.host == "mac-mini.tail1234.ts.net")
+    #expect(link.token == "ABCDEF")
+    #expect(PairingLink(pasted: "antee://pair?host=evil.com&token=\u{200B}T") == nil) // 지운 뒤에도 검사는 그대로
+    #expect(PairingLink(pasted: "\u{200B}") == nil)
+}
+
 /// 페어링 전체 흐름: 링크 → URLSession POST /v1/pair → 커넥터 주소.
 @Test func pairingLinkPairsOverURLSession() async throws {
     let c = FakeConnector()

@@ -61,6 +61,8 @@ struct PairingView: View {
                         .keyboardType(.URL)
                         #endif
                         .autocorrectionDisabled()
+                        // 고친 글자에 지난 시도의 오류를 남기지 않는다. 비울 때는 그대로: 페어링 실패가 칸을 비우며 띄운 오류를 지우지 않게
+                        .onChange(of: pasted) { _, new in if !new.isEmpty { message = nil } }
                     Button("다음") { accept(pasted) }
                         .disabled(pasted.isEmpty)
                 } header: {
@@ -82,6 +84,7 @@ struct PairingView: View {
                     Text(message).foregroundStyle(.red)
                 }
             }
+            .formStyle(.grouped) // macOS 기본(columns)은 라벨을 왼쪽 칸에 따로 둬 링크 칸·문구가 어긋난다
             .navigationTitle("커넥터 연결")
             .toolbar {
                 Button("tailnet 로그아웃", action: onLogout)
@@ -100,7 +103,7 @@ struct PairingView: View {
     /// QR·붙여넣기 공용. 모양 검사는 PairingLink가 한다(`*.ts.net`만, 토큰 글자 제한).
     private func accept(_ text: String) {
         guard pending == nil, !pairing else { return } // 스캐너는 같은 QR을 계속 알려 오므로 확인 중에는 무시
-        guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), let link = PairingLink(url) else {
+        guard let link = PairingLink(pasted: text) else {
             show("Antee 페어링 링크가 아닙니다.")
             return
         }

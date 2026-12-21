@@ -55,7 +55,7 @@ struct ServerView: View {
         case .requiresApproval:
             Text("시스템 설정 → 일반 → 로그인 항목에서 Antee 백그라운드 실행을 허용해야 합니다.").foregroundStyle(.secondary)
             Button("로그인 항목 열기") { model.openLoginItems() }
-        case .notFound: Text("앱 번들에 커넥터 LaunchAgent가 없습니다. 빌드를 확인하세요.").foregroundStyle(.red)
+        // .notFound는 한 번도 등록하지 않은 에이전트에도 나온다(번들에 plist가 있어도). 꺼짐으로 보이고, 정말 없으면 켤 때 register()가 실패해 알린다.
         default: LabeledContent("상태", value: "꺼짐")
         }
     }
@@ -116,7 +116,13 @@ struct ServerView: View {
     }
 
     @ViewBuilder private var pairingSection: some View {
-        if let link = model.link, let qr = QRCode.image(link) {
+        if model.justPaired {
+            Label("기기가 페어링되었습니다", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+            Text("이제 그 기기의 Antee 앱 연결 탭에서 에이전트(hermes)를 눌러 대화를 시작하세요.")
+                .foregroundStyle(.secondary)
+            Button("다른 기기 페어링") { Task { await model.makePairingLink() } }
+        } else if let link = model.link, let qr = QRCode.image(link) {
             HStack {
                 Spacer()
                 // QR은 스캐너가 읽도록 흰 바탕·검은 칸 그대로 둔다(다크 모드에서도 반전하지 않음). 확대 시 흐려지지 않게 보간을 끈다.
