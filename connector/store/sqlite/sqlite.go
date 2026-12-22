@@ -90,6 +90,16 @@ CREATE TABLE soul_state (
 	done_at TEXT NOT NULL,
 	done_by TEXT NOT NULL
 ) STRICT;
+`, `
+-- 진행 중인 SOUL 온보딩(계약 10). 진행 id는 이 표가 원천이라 soul_state.session(메모리 진행 시절의 표시)을 지운다.
+CREATE TABLE soul_progress (
+	agent_id TEXT PRIMARY KEY,
+	session_id TEXT NOT NULL,
+	revision INTEGER NOT NULL CHECK (revision >= 1),
+	data TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+) STRICT;
+ALTER TABLE soul_state DROP COLUMN session;
 `}
 
 // SQLite는 파일 하나에 두는 Store다.
@@ -118,6 +128,7 @@ func openSQLite(path string) (*SQLite, error) {
 		"journal_mode(WAL)",
 		"synchronous(FULL)", // 커밋마다 디스크까지(계약 1)
 		"fullfsync(1)",      // macOS의 fsync는 디스크 캐시를 비우지 않아 F_FULLFSYNC를 쓰게 한다(수신함과 같은 수준)
+		"secure_delete(1)",  // 지운 행(끝난 SOUL 진행의 초안·답 등)의 자리를 0으로 덮는다. WAL에는 체크포인트 전까지 남을 수 있다
 	}}
 	dsn := url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()} // 경로의 ?·#·%·공백을 URL 규칙으로 감싼다
 	db, err := sql.Open("sqlite", dsn.String())
@@ -505,8 +516,8 @@ func (s *SQLite) run(ctx context.Context, col, v string) (r store.Run, err error
 
 func (s *SQLite) SoulState(ctx context.Context, agentID string) (st store.SoulState, err error) {
 	var done string
-	err = s.db.QueryRowContext(ctx, `SELECT agent_id, status, display_name, thread_id, session, sha256, done_at, done_by FROM soul_state WHERE agent_id = ?`, agentID).
-		Scan(&st.AgentID, &st.Status, &st.DisplayName, &st.ThreadID, &st.Session, &st.SHA256, &done, &st.DoneBy)
+	err = s.db.QueryRowContext(ctx, `SELECT agent_id, status, display_name, thread_id, sha256, done_at, done_by FROM soul_state WHERE agent_id = ?`, agentID).
+		Scan(&st.AgentID, &st.Status, &st.DisplayName, &st.ThreadID, &st.SHA256, &done, &st.DoneBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, store.ErrNotFound
 	}
@@ -517,10 +528,64 @@ func (s *SQLite) SoulState(ctx context.Context, agentID string) (st store.SoulSt
 	return st, err
 }
 
-func (s *SQLite) SaveSoulState(ctx context.Context, st store.SoulState) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO soul_state (agent_id, status, display_name, thread_id, session, sha256, done_at, done_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+// execer는 *sql.DB와 *sql.Tx가 함께 가진 메서드다(같은 문장을 트랜잭션 안팎에서 쓴다).
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func saveSoulState(ctx context.Context, db execer, st store.SoulState) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO soul_state (agent_id, status, display_name, thread_id, sha256, done_at, done_by) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (agent_id) DO UPDATE SET status = excluded.status, display_name = excluded.display_name, thread_id = excluded.thread_id,
-			session = excluded.session, sha256 = excluded.sha256, done_at = excluded.done_at, done_by = excluded.done_by`,
-		st.AgentID, st.Status, st.DisplayName, st.ThreadID, st.Session, st.SHA256, formatTime(st.DoneAt), st.DoneBy)
+			sha256 = excluded.sha256, done_at = excluded.done_at, done_by = excluded.done_by`,
+		st.AgentID, st.Status, st.DisplayName, st.ThreadID, st.SHA256, formatTime(st.DoneAt), st.DoneBy)
 	return err
+}
+
+func (s *SQLite) SaveSoulState(ctx context.Context, st store.SoulState) error {
+	return saveSoulState(ctx, s.db, st)
+}
+
+func (s *SQLite) SoulProgress(ctx context.Context, agentID string) (p store.SoulProgress, err error) {
+	var data, updated string
+	err = s.db.QueryRowContext(ctx, `SELECT agent_id, session_id, revision, data, updated_at FROM soul_progress WHERE agent_id = ?`, agentID).
+		Scan(&p.AgentID, &p.SessionID, &p.Revision, &data, &updated)
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, store.ErrNotFound
+	}
+	if err != nil {
+		return p, err
+	}
+	p.Data = []byte(data)
+	p.UpdatedAt, err = parseTime(updated)
+	return p, err
+}
+
+// SaveSoulProgress는 계약 10의 조건부 쓰기를 문장 하나로 한다(만들기는 충돌하면 아무것도 안 함, 바꾸기는 revision 조건): 비교와 쓰기 사이가 없다.
+func (s *SQLite) SaveSoulProgress(ctx context.Context, p store.SoulProgress) error {
+	args := []any{p.AgentID, p.SessionID, p.Revision, string(p.Data), formatTime(p.UpdatedAt)}
+	var res sql.Result
+	var err error
+	if p.Revision == 1 {
+		res, err = s.db.ExecContext(ctx, `INSERT INTO soul_progress (agent_id, session_id, revision, data, updated_at) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT (agent_id) DO NOTHING`, args...)
+	} else {
+		res, err = s.db.ExecContext(ctx, `UPDATE soul_progress SET session_id = ?2, revision = ?3, data = ?4, updated_at = ?5
+			WHERE agent_id = ?1 AND revision = ?3 - 1`, args...)
+	}
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return errors.Join(store.ErrConflict, err)
+	}
+	return nil
+}
+
+func (s *SQLite) EndSoulProgress(ctx context.Context, st store.SoulState) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM soul_progress WHERE agent_id = ?`, st.AgentID); err != nil {
+			return err
+		}
+		return saveSoulState(ctx, tx, st)
+	})
 }

@@ -46,6 +46,7 @@ func Check(t *testing.T, open Open) {
 		"실행":           runs,
 		"실행 입력":        runInputs,
 		"SOUL 상태":      soulStates,
+		"SOUL 진행":      soulProgress,
 		"쪽 바이트 상한":     pageBytes,
 		"없는 id·잘못된 커서": missing,
 		"동시 쓰기":        concurrent,
@@ -374,10 +375,10 @@ func soulStates(t *testing.T, s store.Store, reopen func() store.Store) {
 	if _, err := s.SoulState(t.Context(), "mini"); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("저장한 적 없는 상태 → %v", err)
 	}
-	first := store.SoulState{AgentID: "mini", Status: protocol.SoulNeeded, ThreadID: "t", Session: "s1"}
+	first := store.SoulState{AgentID: "mini", Status: protocol.SoulNeeded, ThreadID: "t", DisplayName: "옛 이름"}
 	must(t, s.SaveSoulState(t.Context(), first))
 	done := store.SoulState{AgentID: "mini", Status: protocol.SoulDone, DisplayName: "모모", ThreadID: "t", SHA256: "ab", DoneAt: at(3).UTC(), DoneBy: "phone"}
-	must(t, s.SaveSoulState(t.Context(), done)) // Session을 비우면 빈 값으로 바뀐다(통째로)
+	must(t, s.SaveSoulState(t.Context(), done)) // 통째로 바뀐다
 	must(t, s.SaveSoulState(t.Context(), store.SoulState{AgentID: "other", Status: protocol.SoulSkipped}))
 	s = reopen()
 	if got, err := s.SoulState(t.Context(), "mini"); err != nil || !reflect.DeepEqual(got, done) {
@@ -386,6 +387,72 @@ func soulStates(t *testing.T, s store.Store, reopen func() store.Store) {
 	if got, err := s.SoulState(t.Context(), "other"); err != nil || got.Status != protocol.SoulSkipped || !got.DoneAt.IsZero() {
 		t.Errorf("다른 에이전트 상태 %+v, %v", got, err)
 	}
+}
+
+// SOUL 진행은 에이전트마다 하나이고, 저장된 revision의 다음 값으로만 바뀐다. 끝내면 진행이 지워지고 상태가 함께 저장된다(계약 10).
+func soulProgress(t *testing.T, s store.Store, reopen func() store.Store) {
+	ctx := t.Context()
+	if _, err := s.SoulProgress(ctx, "mini"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("저장한 적 없는 진행 → %v", err)
+	}
+	p := func(sid string, rev int64, data string) store.SoulProgress {
+		return store.SoulProgress{AgentID: "mini", SessionID: sid, Revision: rev, Data: json.RawMessage(data), UpdatedAt: at(int(rev)).UTC()}
+	}
+	if err := s.SaveSoulProgress(ctx, p("s1", 2, `{}`)); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("없는 진행을 revision 2로 → %v", err)
+	}
+	must(t, s.SaveSoulProgress(ctx, p("s1", 1, `{"a":1}`)))
+	if err := s.SaveSoulProgress(ctx, p("s9", 1, `{}`)); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("둘째 진행 만들기 → %v", err)
+	}
+	must(t, s.SaveSoulProgress(ctx, p("s1", 2, `{"a":2}`)))
+	for _, rev := range []int64{2, 4, 1} { // 같은 revision 두 번·건너뛰기·되돌리기
+		if err := s.SaveSoulProgress(ctx, p("s1", rev, `{"bad":true}`)); !errors.Is(err, store.ErrConflict) {
+			t.Errorf("revision %d → %v", rev, err)
+		}
+	}
+	must(t, s.SaveSoulProgress(ctx, p("s2", 3, `{"a":3}`))) // 진행 id가 바뀌어도(soul_changed) revision은 이어진다
+	must(t, s.SaveSoulProgress(ctx, store.SoulProgress{AgentID: "other", SessionID: "o", Revision: 1, Data: json.RawMessage(`{}`), UpdatedAt: at(0)}))
+	s = reopen()
+	want := p("s2", 3, `{"a":3}`)
+	if got, err := s.SoulProgress(ctx, "mini"); err != nil || got.SessionID != want.SessionID || got.Revision != 3 || !got.UpdatedAt.Equal(want.UpdatedAt) || got.UpdatedAt.Location() != time.UTC {
+		t.Errorf("진행 %+v, %v", got, err)
+	} else {
+		var v map[string]int
+		if json.Unmarshal(got.Data, &v) != nil || v["a"] != 3 {
+			t.Errorf("Data %s", got.Data)
+		}
+	}
+	// 동시에 같은 revision을 쓰면 하나만 이긴다.
+	var wg sync.WaitGroup
+	var wins sync.Map
+	for i := range 8 {
+		wg.Go(func() {
+			if s.SaveSoulProgress(ctx, p("s2", 4, fmt.Sprintf(`{"w":%d}`, i))) == nil {
+				wins.Store(i, true)
+			}
+		})
+	}
+	wg.Wait()
+	n := 0
+	wins.Range(func(any, any) bool { n++; return true })
+	if n != 1 {
+		t.Errorf("같은 revision을 쓴 동시 요청 %d개가 성공", n)
+	}
+	done := store.SoulState{AgentID: "mini", Status: protocol.SoulDone, DisplayName: "모모", ThreadID: "t", SHA256: "ab", DoneAt: at(5).UTC(), DoneBy: "phone"}
+	must(t, s.EndSoulProgress(ctx, done))
+	must(t, s.EndSoulProgress(ctx, done)) // 진행이 없어도 에러가 아니다
+	s = reopen()
+	if _, err := s.SoulProgress(ctx, "mini"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("끝낸 진행 → %v", err)
+	}
+	if got, err := s.SoulState(ctx, "mini"); err != nil || !reflect.DeepEqual(got, done) {
+		t.Errorf("끝내며 저장한 상태 %+v, %v", got, err)
+	}
+	if _, err := s.SoulProgress(ctx, "other"); err != nil {
+		t.Errorf("다른 에이전트 진행이 지워짐: %v", err)
+	}
+	must(t, s.SaveSoulProgress(ctx, p("s3", 1, `{}`))) // 끝낸 뒤 새 진행은 1부터
 }
 
 // 한 쪽은 MaxPageBytes를 넘지 않고, 그보다 큰 한 줄도 혼자 나온다(계약 7).
