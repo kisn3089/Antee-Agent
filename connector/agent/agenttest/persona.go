@@ -145,6 +145,23 @@ func (s PersonaSuite) Check(t *testing.T) {
 			t.Errorf("백업 실패인데 씀: %q", b)
 		}
 	})
+	t.Run("다 읽지 못하는 큰 파일은 거절", func(t *testing.T) { // 잘린 내용으로 백업하고 덮으면 뒷부분을 잃는다
+		p, path, backups := setup(t)
+		big := strings.Repeat("가", 2<<20) // 6MiB
+		write(t, path, big, 0o600)
+		if _, err := p.ReadSoul(ctx); err == nil {
+			t.Error("큰 파일을 읽음")
+		}
+		if _, err := p.WriteSoul(ctx, "새 글", ""); err == nil {
+			t.Error("큰 파일 자리에 씀")
+		}
+		if b, _ := os.ReadFile(path); string(b) != big {
+			t.Error("큰 파일이 바뀜")
+		}
+		if _, err := os.Stat(backups); !os.IsNotExist(err) {
+			t.Error("잘린 백업을 만듦")
+		}
+	})
 	t.Run("쓰기 실패면 원본 그대로", func(t *testing.T) {
 		p, path, backups := setup(t)
 		write(t, path, "옛 글", 0o600)

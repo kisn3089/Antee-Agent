@@ -589,7 +589,10 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 - `phase: failed`: 첫 초안을 못 만들었을 때. `soul.revise`로 다시 시도한다(앞 초안이 있으면 `review`에 `error`).
 - 오류 코드 `soul_refresh_failed`를 더했다: 저장은 됐고 `refresh-prompts`만 실패(새 대화부터 반영). 이 경우에도 `phase: done`.
 - 결과 기록(`<sessionId>.result`)은 끝날 때 **한 번만** 쓴다(`pending`·`failed`와 내용 교체는 없음). 저장소의 메시지 계약(같은 id는 한 번만)을 바꾸지 않기 위해서다. 저장 실패는 `error`로만 알리고 진행은 `review`로 돌아간다.
-- `soul_changed`이면 답을 버리고 바뀐 파일로 처음부터 다시 정한다(분석 또는 확인).
+- `soul_changed`이면 답을 버리고 바뀐 파일로 처음부터 다시 정한다(분석 또는 확인). 이때 **새 `sessionId`**를 쓴다(기록 id가 겹쳐 두 번째 질문·초안이 빠지지 않게).
+- `soul.apply`에 `confirmSecret`을 더했다: 사용자가 미리보기에서 고친 전문도 비밀 모양이면 `soul_secret_like`로 거절하고, 같은 글을 `confirmSecret: true`로 다시 보내야 저장한다.
+- `soul.answer`·`soul.revise`·`soul.apply`·`soul.keep`·`soul.reask`·`soul.cancel`의 본문은 커넥터 수신함 파일(`inbox.jsonl`)에 남기지 않는다(봉투 id만 남겨 중복은 막는다). 진행이 메모리에만 있어 재시작 뒤 다시 처리할 일이 없고, 거절한 비밀 모양 답이나 SOUL.md 전문이 디스크에 남지 않게 하기 위해서다.
+- 다시 쓰기 상한(10회)은 첫 초안 실패(`failed`) 뒤 재시도에도 센다. 취소·만료되면 도는 분석·초안 실행도 멈춘다. 킬 스위치 중에는 모델을 부르지 않는다.
 - 진행은 커넥터 메모리에만 있다. 커넥터가 재시작하면 남은 진행을 `result(expired)`로 닫고 상태는 그대로(needed면 다음 연결에 다시 묻는다).
 - 너무 긴 SOUL.md(`tooLarge`)에서 "일부 고치기"는 그대로 두기가 없다(초안에 기존 글을 넘기지 않으므로).
 - 상태 레코드 id `soul`은 에이전트 루트 요약에 들어간다(§4.4).
@@ -615,7 +618,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 | 커넥터→앱 | `soul.session` | `{session: SoulSession}` | 생기거나 바뀔 때 스트림으로 모든 기기에. **전체 교체** |
 | 앱→커넥터 | `soul.answer` | `{sessionId, stepId, text?, keep?: true, confirmSecret?: true, baseRevision}` | 204 후 `soul.session` + 온보딩 대화에 기록. `keep`은 "그대로 두기". `text` 1~2,000자. 비밀 모양이면 저장하지 않고 `error(soul_secret_like)`, 같은 글을 `confirmSecret: true`로 다시 보내야 저장. 마지막 단계 뒤 커넥터가 초안을 만든다 |
 | 앱→커넥터 | `soul.revise` | `{sessionId, instruction, confirmSecret?: true, baseRevision}` | 초안 다시 쓰기("더 짧게"). 1~500자, 진행당 10회. 기록·비밀 검사는 `soul.answer`와 같다 |
-| 앱→커넥터 | `soul.apply` | `{sessionId, content, baseRevision}` | 사용자가 확인한(고친) 전문을 저장. 검증·백업·원자적 쓰기·`refresh-prompts`(ADR-032) 뒤 204, `phase: done` |
+| 앱→커넥터 | `soul.apply` | `{sessionId, content, confirmSecret?: true, baseRevision}` | 사용자가 확인한(고친) 전문을 저장. 검증·백업·원자적 쓰기·`refresh-prompts`(ADR-032) 뒤 204, `phase: done` |
 | 앱→커넥터 | `soul.keep` | `{sessionId, displayName?, baseRevision}` | "이대로 쓰기". 파일을 쓰지 않고 `done` |
 | 앱→커넥터 | `soul.reask` | `{sessionId, baseRevision}` | "일부 고치기". 4항목을 모두 `steps`에 넣고 `asking`으로. 각 단계는 `keep`(그대로 두기)으로 넘길 수 있다 |
 | 앱→커넥터 | `soul.cancel` | `{sessionId}` | "나중에 하기". `onboarding`이면 `skipped`(SOUL.md 그대로 = 기본 성격으로 대화, 다른 기기도 다시 묻지 않음, 설정에서 `soul.begin`으로 다시 시작), `edit`면 아무것도 바꾸지 않는다. 진행 삭제, 기록에 `result(skipped)` |
@@ -646,7 +649,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 - `confirmExisting`: 4항목이 모두 있을 때. 앱은 커넥터 문구와 버튼 둘("이대로 쓰기" = `soul.keep` / "일부 고치기" = `soul.reask`)을 그리고 기존 전문 보기를 둔다. 문구는 커넥터 리소스에 있다.
 - 기존 SOUL.md 전문은 `review`·`confirmExisting`에서만 보낸다(`existing.content`). 페어링된 기기에만 가는 스트림이다.
 - **진행 표시:** 분석·초안 중 상태 레코드 `{id: "soul", state: "working", msg}`, 끝나면 `clear`, 실패면 `error`(§4).
-- **오류 코드**(`error`, requestId = 원 프레임 봉투 id): `unknown_agent`, `soul_unsupported`(어댑터에 SOUL 계약 없음), `unknown_soul_session`(없거나 끝남·만료), `soul_conflict`(revision 불일치 → 최신 `soul.session`을 다시 보냄), `soul_secret_like`(답에 비밀 모양, 저장 안 함), `soul_changed`(진행 시작 뒤 파일이 바뀜 → 다시 분석), `soul_invalid`(UTF-8·제어 문자·빈 글), `soul_too_large`(20,000자 초과), `soul_limit`(다시 쓰기 횟수 초과), `soul_draft_failed`(분석 실패는 오류가 아니라 4항목 묻기로 떨어진다), `soul_backup_failed`·`soul_write_failed`(쓰지 않음), `soul_refresh_failed`(저장됨, 새 대화부터 반영), `halted`(킬 스위치 중에는 `soul.cancel` 외 모두 거절).
+- **오류 코드**(`error`, requestId = 원 프레임 봉투 id): `unknown_agent`, `soul_unsupported`(어댑터에 SOUL 계약 없음), `unknown_soul_session`(없거나 끝남·만료), `soul_conflict`(revision 불일치 → 최신 `soul.session`을 다시 보냄), `soul_secret_like`(답에 비밀 모양, 저장 안 함), `soul_changed`(진행 시작 뒤 파일이 바뀜 → 다시 분석), `soul_invalid`(UTF-8·제어 문자·빈 글), `soul_too_large`(20,000자 초과), `soul_invalid`는 SOUL.md를 읽지 못할 때도(일반 파일 아님·권한·4MiB 초과), `soul_limit`(다시 쓰기 횟수 초과), `soul_draft_failed`(분석 실패는 오류가 아니라 4항목 묻기로 떨어진다), `soul_backup_failed`·`soul_write_failed`(쓰지 않음), `soul_refresh_failed`(저장됨, 새 대화부터 반영), `halted`(킬 스위치 중에는 `soul.cancel` 외 모두 거절).
 - **유실 금지:** `soul.answer`·`soul.revise`·`soul.apply`·`soul.keep`·`soul.reask`·`soul.cancel`은 앱 오프라인 큐로 보내고 봉투 `id`로 멱등 처리한다. 같은 `soul.apply`가 다시 와도 한 번만 쓴다.
 - **온보딩 대화 (2026-12-21 사용자 결정: 기록을 남긴다).** Thread 스키마와 커넥터 `store` 계약은 바꾸지 않는다. 상세 근거: DESIGN.md ADR-032 "온보딩 대화".
   - 에이전트마다 대화 하나(`main: false`, 제목 "에이전트 성격 정하기", 보관 가능). 첫 `soul.begin` 때 만들고 `thread.upserted`로 알린다. 이후 고치기도 같은 대화에 이어 붙인다. 어느 대화인지는 `welcome.agents[].soulThreadId`로만 알린다.

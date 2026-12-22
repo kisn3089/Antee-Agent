@@ -14,6 +14,7 @@ import (
 )
 
 // maxSoulRead는 성격 파일을 읽는 상한이다. 저장 상한(20,000자)보다 훨씬 크게 잡아 "너무 김"을 판정할 수 있게만 한다.
+// 넘으면 읽기를 에러로 끝낸다: 잘린 내용으로 백업하고 원본을 덮으면 뒷부분을 잃는다.
 const maxSoulRead = 4 << 20
 
 // SoulFile은 파일 하나로 된 성격 파일의 Persona 읽기·쓰기 공용 구현이다(Persona 계약 1~5). 어댑터는 경로·기본 문구 판정을 정하고
@@ -55,7 +56,11 @@ func readRegular(path string) ([]byte, error) {
 	if !st.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: 일반 파일이 아님(%v)", path, st.Mode().Type())
 	}
-	return io.ReadAll(io.LimitReader(fd, maxSoulRead))
+	b, err := io.ReadAll(io.LimitReader(fd, maxSoulRead+1))
+	if err == nil && len(b) > maxSoulRead {
+		return nil, fmt.Errorf("%s: %dMiB를 넘음", path, maxSoulRead>>20)
+	}
+	return b, err
 }
 
 func sum(b []byte) string {

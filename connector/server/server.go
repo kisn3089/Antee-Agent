@@ -65,6 +65,9 @@ type Config struct {
 	Inbox    Inbox
 	Handlers map[string]Handler // ch=antee body.type → 처리기. 없는 type은 저장하지 않고 422
 	Queries  map[string]Query   // ch=antee body.type → 바로 답하는 읽기 요청
+	// Volatile은 본문을 수신함에 남기지 않는 Handlers의 type이다(id만 남겨 중복은 막는다). 처리 상태가 메모리에만 있어
+	// 재시작 뒤 다시 처리할 일이 없고, 본문에 디스크에 두면 안 되는 글(SOUL 답·SOUL.md 전문, ADR-032)이 있는 메시지에 쓴다.
+	Volatile map[string]bool
 	// Snapshot은 재연결 스냅숏에서 상태 레코드 뒤에 보낼 이벤트들(ch=antee body: 진행 중인 soul.session, 마지막에 대화 목록 첫 쪽)을
 	// 만든다. nil이면 상태 레코드까지만 보낸다.
 	Snapshot func(context.Context) []any
@@ -119,6 +122,12 @@ func newServer(c Config, beat time.Duration) (http.Handler, error) {
 	for _, p := range c.Inbox.Pending() {
 		ty, _ := messageType(p.Frame)
 		h := c.Handlers[ty]
+		if c.Volatile[ty] { // 본문 없이 저장했고 처리할 진행도 사라졌다
+			if err := c.Inbox.Done(p.Device, p.Frame.ID); err != nil {
+				c.Log.Warn("수신함 완료 기록 실패", "id", p.Frame.ID, "err", err)
+			}
+			continue
+		}
 		if h == nil {
 			c.Log.Warn("저장된 프레임을 처리할 수 없음", "type", ty, "id", p.Frame.ID)
 			continue
@@ -288,7 +297,7 @@ func (s *server) frames(w http.ResponseWriter, r *http.Request, device string) {
 		s.fail(w, http.StatusUnprocessableEntity, "unsupported", fmt.Sprintf("지원하지 않는 메시지: ch=%s type=%q", env.Ch, ty), env.ID)
 		return
 	}
-	if err := s.accept(h, device, env); err != nil {
+	if err := s.accept(h, device, env, ty); err != nil {
 		s.fail(w, http.StatusInternalServerError, protocol.CodeStoreFailed, "커넥터가 저장하지 못함", env.ID)
 		return
 	}
@@ -307,7 +316,7 @@ func (s *server) welcome(ctx context.Context) protocol.Welcome {
 }
 
 // accept는 프레임을 수신함에 저장하고 처리한다. 이미 처리한 프레임이면 아무것도 하지 않고 nil.
-func (s *server) accept(h Handler, device string, env protocol.Envelope) error {
+func (s *server) accept(h Handler, device string, env protocol.Envelope, ty string) error {
 	k := frameKey{device, env.ID}
 	s.mu.Lock()
 	if a := s.running[k]; a != nil {
@@ -320,7 +329,11 @@ func (s *server) accept(h Handler, device string, env protocol.Envelope) error {
 	again := s.failed[k]
 	s.mu.Unlock()
 
-	first, at, err := s.Inbox.Put(device, env)
+	stored := env
+	if s.Volatile[ty] {
+		stored.Body, _ = json.Marshal(map[string]string{"type": ty})
+	}
+	first, at, err := s.Inbox.Put(device, stored)
 	if err != nil {
 		s.Log.Error("프레임 저장 실패", "id", env.ID, "err", err)
 	} else if first || again {

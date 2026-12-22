@@ -413,10 +413,11 @@ type SoulRevise struct {
 
 // SoulApply는 proto/schema/antee.schema.json#/$defs/SoulApply에서 생성했다.
 type SoulApply struct {
-	Type         string `json:"type"`
-	SessionID    string `json:"sessionId"`
-	Content      string `json:"content"`
-	BaseRevision int64  `json:"baseRevision"`
+	Type          string `json:"type"`
+	SessionID     string `json:"sessionId"`
+	Content       string `json:"content"`
+	ConfirmSecret *bool  `json:"confirmSecret,omitempty"`
+	BaseRevision  int64  `json:"baseRevision"`
 }
 
 // SoulKeep는 proto/schema/antee.schema.json#/$defs/SoulKeep에서 생성했다.
@@ -617,6 +618,18 @@ const (
 	SoulPhaseDone            = "done"
 	SoulPhaseCancelled       = "cancelled"
 	SoulPhaseFailed          = "failed"
+)
+
+// soul.begin의 purpose(§6C) (proto/schema/antee.schema.json).
+const (
+	SoulPurposeOnboarding = "onboarding"
+	SoulPurposeEdit       = "edit"
+)
+
+// SOUL 초안 경고(§6C) (proto/schema/antee.schema.json).
+const (
+	SoulWarningSecretLike = "secret_like"
+	SoulWarningTooLarge   = "too_large"
 )
 
 // SOUL 온보딩이 묻는 항목(§6C) (proto/schema/antee.schema.json).

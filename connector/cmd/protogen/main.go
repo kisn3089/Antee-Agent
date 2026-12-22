@@ -118,6 +118,8 @@ var goConsts = []constSpec{
 	{"Approval", schemaApproval, rootKey, "outcome", "승인·되묻기 기록의 outcome(§6B)"},
 	{"Soul", schemaAntee, "Agent", "soul", "에이전트의 SOUL 온보딩 상태(§6C)"},
 	{"SoulPhase", schemaAntee, "SoulSession", "phase", "SOUL 온보딩 진행 단계(§6C)"},
+	{"SoulPurpose", schemaAntee, "SoulBegin", "purpose", "soul.begin의 purpose(§6C)"},
+	{"SoulWarning", schemaAntee, "SoulDraft", "warnings", "SOUL 초안 경고(§6C)"},
 	{"SoulItem", schemaAntee, "SoulStep", "id", "SOUL 온보딩이 묻는 항목(§6C)"},
 	{"SoulKind", schemaSoul, rootKey, "kind", "SOUL 온보딩 기록 종류(§6C)"},
 	{"SoulOutcome", schemaSoul, rootKey, "outcome", "SOUL 온보딩 기록 result의 outcome(§6C)"},

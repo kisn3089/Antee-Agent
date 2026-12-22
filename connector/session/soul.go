@@ -52,8 +52,10 @@ type soulRun struct {
 	file     agent.Soul // 진행을 시작할 때 읽은 SOUL.md. Content는 메모리에만
 	answers  map[string]*string
 	name     string // 분석이 찾은 이름 후보
-	drafts   int
+	drafts   int    // 이 진행에서 만든 초안 수(기록 id)
+	revises  int    // soul.revise를 받은 수(실패한 첫 초안 재시도 포함, 상한 soul.MaxRevisions)
 	timer    *time.Timer
+	cancel   context.CancelFunc // 도는 모델 실행(있으면). end가 불러 취소한 진행의 실행을 멈춘다
 }
 
 // NewSoul은 지난 실행에서 끝나지 못한 진행의 기록을 expired로 닫는다(진행은 메모리에만 있어 이어지지 않는다).
@@ -91,6 +93,15 @@ func (s *Soul) Handlers() map[string]server.Handler {
 		protocol.MsgSoulReask:  s.reask,
 		protocol.MsgSoulCancel: s.cancel,
 	}
+}
+
+// Volatile은 server.Config.Volatile이다: 진행은 메모리에만 있으니 soul.* 본문(답·SOUL.md 전문)을 수신함 파일에 남기지 않는다.
+func (s *Soul) Volatile() map[string]bool {
+	v := map[string]bool{}
+	for ty := range s.Handlers() {
+		v[ty] = true
+	}
+	return v
 }
 
 func (s *Soul) Queries() map[string]server.Query {
@@ -146,6 +157,8 @@ func (s *Soul) Snapshot() []any {
 	return out
 }
 
+func newSessionID() string { return "s_" + strings.ToLower(rand.Text()) }
+
 func reject(status int, code, msg string) error {
 	return &server.Reject{Status: status, Code: code, Message: msg}
 }
@@ -153,7 +166,7 @@ func reject(status int, code, msg string) error {
 // begin은 진행 중인 온보딩을 돌려주거나 새로 만든다(응답 본문 soul.session). 다시 불려도 같은 진행을 돌려준다.
 func (s *Soul) begin(ctx context.Context, device string, f protocol.Envelope) (any, error) {
 	var b protocol.SoulBegin
-	if err := decode(f.Body, &b); err != nil || b.AgentID == "" || b.Purpose != "onboarding" && b.Purpose != "edit" {
+	if err := decode(f.Body, &b); err != nil || b.AgentID == "" || b.Purpose != protocol.SoulPurposeOnboarding && b.Purpose != protocol.SoulPurposeEdit {
 		return nil, reject(http.StatusBadRequest, protocol.CodeInvalidBody, "soul.begin에는 agentId와 purpose(onboarding|edit)가 필요합니다")
 	}
 	d, ok := s.m.drivers[b.AgentID]
@@ -181,14 +194,14 @@ func (s *Soul) begin(ctx context.Context, device string, f protocol.Envelope) (a
 	file, err := p.ReadSoul(ctx)
 	if err != nil {
 		s.m.log.Error("SOUL.md를 읽지 못함", "agent", b.AgentID, "err", err)
-		return nil, reject(http.StatusUnprocessableEntity, protocol.CodeSoulInvalid, "SOUL.md를 읽지 못했습니다(일반 파일이 아니거나 권한 없음)")
+		return nil, reject(http.StatusUnprocessableEntity, protocol.CodeSoulInvalid, "SOUL.md를 읽지 못했습니다(일반 파일이 아니거나, 권한이 없거나, 4MiB를 넘음)")
 	}
 	loc := s.steps.For(b.Locale)
 	if st.ThreadID == "" {
 		st.ThreadID = rand.Text()
 	}
 	r := &soulRun{locale: loc, threadID: st.ThreadID, device: device,
-		s: protocol.SoulSession{SessionID: "s_" + strings.ToLower(rand.Text()), AgentID: b.AgentID, Purpose: b.Purpose, Texts: loc.Texts}}
+		s: protocol.SoulSession{SessionID: newSessionID(), AgentID: b.AgentID, Purpose: b.Purpose, Texts: loc.Texts}}
 	st.Session = r.s.SessionID
 	if err := s.m.store.SaveSoulState(sctx, st); err != nil {
 		return nil, err
@@ -214,7 +227,7 @@ func (s *Soul) begin(ctx context.Context, device string, f protocol.Envelope) (a
 // 시작할 때와, 저장하려는데 그 사이 파일이 바뀌었을 때(soul_changed) 부른다. 답·초안은 비운다.
 func (s *Soul) decide(ctx context.Context, r *soulRun, file agent.Soul) error {
 	chars := utf8.RuneCountInString(file.Content)
-	r.file, r.answers, r.name, r.drafts = file, map[string]*string{}, "", 0
+	r.file, r.answers, r.name, r.drafts, r.revises = file, map[string]*string{}, "", 0, 0
 	r.s.Existing = protocol.SoulExisting{Exists: file.Exists, IsDefault: file.IsDefault, Chars: int64(chars), TooLarge: chars > soul.MaxContentRunes}
 	r.s.Covered, r.s.Steps, r.s.Current, r.s.Draft, r.s.Error = []string{}, []protocol.SoulStep{}, "", nil, nil
 	switch {
@@ -340,16 +353,13 @@ func (s *Soul) drafted(ctx context.Context, r *soulRun, out string, err error) e
 	}
 	warnings := []string{}
 	if soul.SecretLike(content) {
-		warnings = append(warnings, "secret_like")
+		warnings = append(warnings, protocol.SoulWarningSecretLike)
 	}
 	chars := utf8.RuneCountInString(content)
 	if chars > soul.MaxContentRunes {
-		warnings = append(warnings, "too_large")
+		warnings = append(warnings, protocol.SoulWarningTooLarge)
 	}
-	left := int64(soul.MaxRevisions)
-	if r.s.Draft != nil {
-		left = r.s.Draft.RevisesLeft
-	}
+	left := int64(soul.MaxRevisions - r.revises)
 	r.drafts++
 	n, c := int64(r.drafts), int64(chars)
 	if err := s.activity(ctx, r, r.s.SessionID+".draft."+strconv.Itoa(r.drafts), protocol.SoulActivity{Kind: protocol.SoulKindDraft, N: &n, Chars: &c}); err != nil {
@@ -366,17 +376,22 @@ func (s *Soul) drafted(ctx context.Context, r *soulRun, out string, err error) e
 func (s *Soul) spawn(r *soulRun, msg string, run func(context.Context, agent.OneShot) (string, error), done func(context.Context, *soulRun, string, error) error) {
 	_, o, _ := capable(s.m.drivers[r.s.AgentID])
 	sid, phase := r.s.SessionID, r.s.Phase
+	if s.m.isHalted() { // 저장 중에 킬 스위치가 켜지고 soul_changed로 다시 분석하는 경우: 모델을 부르지 않는다(실패로 처리)
+		run = func(context.Context, agent.OneShot) (string, error) { return "", errors.New("킬 스위치") }
+	}
 	s.setStatus(r.s.AgentID, protocol.StateWorking, msg)
+	ctx, cancel := context.WithTimeout(s.m.ctx, onceTimeout)
+	r.cancel = cancel
 	s.m.wg.Go(func() {
-		ctx, cancel := context.WithTimeout(s.m.ctx, onceTimeout)
 		out, err := run(ctx, o)
 		cancel()
 		s.m.save.Lock()
 		defer s.m.save.Unlock()
-		s.clearStatus(r.s.AgentID)
 		if cur := s.runs[r.s.AgentID]; cur != r || r.s.SessionID != sid || r.s.Phase != phase {
-			return // 그 사이 취소·만료됨
+			return // 그 사이 취소·만료됨. 상태 레코드는 end가 지웠고, 지금 것은 새 진행의 것이라 건드리지 않는다
 		}
+		r.cancel = nil
+		s.clearStatus(r.s.AgentID)
 		if s.m.ctx.Err() != nil {
 			return // 커넥터 종료: 진행은 다음 시작 때 expired로 닫힌다
 		}
@@ -494,7 +509,7 @@ func (s *Soul) revise(device string, f protocol.Envelope, _ time.Time) error {
 	if r.s.Phase != protocol.SoulPhaseReview && r.s.Phase != protocol.SoulPhaseFailed {
 		return s.m.fail(f, protocol.CodeSoulInvalid, "지금은 다시 쓸 수 없습니다", nil)
 	}
-	if r.s.Draft != nil && r.s.Draft.RevisesLeft <= 0 {
+	if r.revises >= soul.MaxRevisions {
 		return s.m.fail(f, protocol.CodeSoulLimit, "다시 쓰기는 "+strconv.Itoa(soul.MaxRevisions)+"번까지입니다", nil)
 	}
 	if code, msg := checkText(b.Instruction, soul.MaxRevisionRunes); code != "" {
@@ -508,8 +523,9 @@ func (s *Soul) revise(device string, f protocol.Envelope, _ time.Time) error {
 	if err := s.userMessage(ctx, r, device, f.ID, b.Instruction); err != nil {
 		return err
 	}
+	r.revises++
 	if r.s.Draft != nil {
-		r.s.Draft.RevisesLeft--
+		r.s.Draft.RevisesLeft = int64(soul.MaxRevisions - r.revises)
 	}
 	s.draft(r, b.Instruction)
 	return nil
@@ -529,6 +545,10 @@ func (s *Soul) apply(device string, f protocol.Envelope, _ time.Time) error {
 	if code, msg := checkText(b.Content, soul.MaxContentRunes); code != "" {
 		s.m.save.Unlock()
 		return s.m.fail(f, code, msg, nil)
+	}
+	if soul.SecretLike(b.Content) && (b.ConfirmSecret == nil || !*b.ConfirmSecret) { // 사용자가 미리보기에서 고친 글도 검사한다
+		s.m.save.Unlock()
+		return s.m.fail(f, protocol.CodeSoulSecretLike, r.locale.Texts.SecretWarning, nil)
 	}
 	p, _, _ := capable(s.m.drivers[r.s.AgentID])
 	base := r.file.SHA256
@@ -558,7 +578,17 @@ func (s *Soul) apply(device string, f protocol.Envelope, _ time.Time) error {
 	switch {
 	case errors.Is(werr, agent.ErrSoulChanged):
 		s.m.fail(f, protocol.CodeSoulChanged, "그 사이 다른 곳에서 SOUL.md가 바뀌었어요. 다시 확인합니다", nil)
-		file, err := p.ReadSoul(ctx)
+		// 처음부터 다시 정하므로 새 진행 id를 쓴다: 기록 id(<sessionId>.<stepId>.q 등)가 겹쳐 두 번째 질문·초안이 빠지지 않게.
+		r.s.SessionID = newSessionID()
+		st, err := s.state(ctx, r.s.AgentID)
+		if err == nil {
+			st.Session = r.s.SessionID
+			err = s.m.store.SaveSoulState(ctx, st)
+		}
+		var file agent.Soul
+		if err == nil {
+			file, err = p.ReadSoul(ctx)
+		}
 		if err == nil {
 			err = s.decide(ctx, r, file)
 		}
@@ -660,7 +690,7 @@ func (s *Soul) end(ctx context.Context, r *soulRun, device, phase, sha string, r
 			if r.s.DisplayName != "" { // 이름을 새로 정하지 않았으면(이름 후보 없음) 전에 정한 이름을 둔다
 				st.DisplayName = r.s.DisplayName
 			}
-		case result != nil && result.Outcome == protocol.SoulOutcomeSkipped && r.s.Purpose == "onboarding" && st.Status == protocol.SoulNeeded:
+		case result != nil && result.Outcome == protocol.SoulOutcomeSkipped && r.s.Purpose == protocol.SoulPurposeOnboarding && st.Status == protocol.SoulNeeded:
 			st.Status = protocol.SoulSkipped
 		}
 		err = s.m.store.SaveSoulState(ctx, st)
@@ -670,6 +700,9 @@ func (s *Soul) end(ctx context.Context, r *soulRun, device, phase, sha string, r
 		env := protocol.NewEnvelope(protocol.ChAntee, protocol.Error{Type: protocol.MsgError, Code: protocol.CodeStoreFailed, Message: "성격 정하기 상태를 저장하지 못했습니다"})
 		env.AgentID = r.s.AgentID
 		s.m.emit(env)
+	}
+	if r.cancel != nil {
+		r.cancel() // 취소한 진행의 분석·초안 실행을 멈춘다(토큰 낭비 방지)
 	}
 	s.clearStatus(r.s.AgentID)
 	r.s.Phase, r.s.Current = phase, ""

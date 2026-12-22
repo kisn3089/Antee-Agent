@@ -74,8 +74,8 @@ func newRig(t *testing.T, dir string, d agent.Driver, wrap func(store.Store) sto
 		Identify: func(r *http.Request) (string, error) { return "node-secret-id", nil },
 		Hub:      hub, Inbox: in, Handlers: handlers, Queries: queries, Log: log,
 		Snapshot: func(ctx context.Context) []any { return append(sl.Snapshot(), m.Snapshot(ctx)) },
-		Agents:   sl.Agents,
-		Welcome:  protocol.Welcome{ConnectorVersion: "test", AGUI: protocol.AGUIVersion, Status: protocol.StatusVersion},
+		Agents:   sl.Agents, Volatile: sl.Volatile(),
+		Welcome: protocol.Welcome{ConnectorVersion: "test", AGUI: protocol.AGUIVersion, Status: protocol.StatusVersion},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -340,15 +340,17 @@ extension Antee {
         public let type: String = "soul.apply"
         public var sessionId: String
         public var content: String
+        public var confirmSecret: Bool?
         public var baseRevision: Int64
 
-        public init(sessionId: String, content: String, baseRevision: Int64) {
+        public init(sessionId: String, content: String, confirmSecret: Bool? = nil, baseRevision: Int64) {
             self.sessionId = sessionId
             self.content = content
+            self.confirmSecret = confirmSecret
             self.baseRevision = baseRevision
         }
 
-        private enum CodingKeys: String, CodingKey { case type, sessionId, content, baseRevision }
+        private enum CodingKeys: String, CodingKey { case type, sessionId, content, confirmSecret, baseRevision }
 
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -357,6 +359,7 @@ extension Antee {
             }
             self.sessionId = try c.decode(String.self, forKey: .sessionId)
             self.content = try c.decode(String.self, forKey: .content)
+            self.confirmSecret = try c.decodeIfPresent(Bool.self, forKey: .confirmSecret)
             self.baseRevision = try c.decode(Int64.self, forKey: .baseRevision)
         }
     }

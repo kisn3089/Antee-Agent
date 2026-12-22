@@ -242,9 +242,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	h, err := server.New(server.Config{
 		Identify: gate.Identify, Hub: hub, Inbox: inbox, Handlers: handlers, Queries: queries, Files: files, MaxFile: maxFile, Log: log,
 		Snapshot: func(ctx context.Context) []any { return append(souls.Snapshot(), mgr.Snapshot(ctx)) },
-		Agents:   souls.Agents,
-		Welcome:  protocol.Welcome{ConnectorVersion: version, AGUI: protocol.AGUIVersion, Status: protocol.StatusVersion},
-		Pair:     gate, Hosts: []string{host},
+		Agents:   souls.Agents, Volatile: souls.Volatile(),
+		Welcome: protocol.Welcome{ConnectorVersion: version, AGUI: protocol.AGUIVersion, Status: protocol.StatusVersion},
+		Pair:    gate, Hosts: []string{host},
 	})
 	if err != nil {
 		return err

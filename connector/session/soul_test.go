@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -246,6 +247,9 @@ func TestSoulFirstPairing(t *testing.T) {
 			t.Errorf("기록에 SOUL.md 전문: %s", raw)
 		}
 	}
+	if in, _ := os.ReadFile(filepath.Join(r.dir, "inbox.jsonl")); strings.Contains(string(in), "## 성격과 말투") || strings.Contains(string(in), "차분하게") {
+		t.Errorf("수신함 파일에 SOUL 본문: %s", in)
+	}
 	log, _ := os.ReadFile(filepath.Join(r.dir, "access.jsonl"))
 	if !strings.Contains(string(log), `"action":"write"`) || strings.Contains(string(log), "토리") {
 		t.Errorf("접근 로그: %s", log)
@@ -373,6 +377,9 @@ func TestSoulSecretAndConflict(t *testing.T) {
 			t.Fatal("확인 전 비밀 같은 답이 기록됨")
 		}
 	}
+	if in, _ := os.ReadFile(filepath.Join(r.dir, "inbox.jsonl")); strings.Contains(string(in), "sk-proj") {
+		t.Fatal("거절한 비밀 같은 답이 수신함 파일에 남음")
+	}
 	r.send("old", protocol.SoulAnswer{Type: protocol.MsgSoulAnswer, SessionID: s.SessionID, StepID: "persona", Text: "x", BaseRevision: s.Revision - 1})
 	if c := r.failed("old"); c != protocol.CodeSoulConflict {
 		t.Errorf("낡은 revision → %s", c)
@@ -414,13 +421,37 @@ func TestSoulApplyFailures(t *testing.T) {
 		if b, _ := os.ReadFile(r.path); string(b) != other {
 			t.Errorf("다른 편집을 덮음: %q", b)
 		}
+		old := s.SessionID
 		s = r.session(phase(protocol.SoulPhaseConfirmExisting)) // 바뀐 글로 다시 분석
-		if s.Existing.Content != other {
-			t.Errorf("다시 읽지 않음: %+v", s.Existing)
+		if s.Existing.Content != other || s.SessionID == old {
+			t.Errorf("다시 읽지 않았거나 같은 진행 id: %+v", s)
+		}
+		n := 0
+		for _, k := range kinds(activities(t, r.history(r.agentInfo("mini").SoulThreadID))) {
+			if k == protocol.SoulKindConfirmExisting {
+				n++
+			}
+		}
+		if n != 2 { // 같은 id면 두 번째 기록이 조용히 빠진다
+			t.Errorf("확인 기록 %d개", n)
 		}
 		if a := r.agentInfo("mini"); a.Soul != protocol.SoulNeeded {
 			t.Errorf("상태: %+v", a)
 		}
+	})
+	t.Run("secret_in_edited_content", func(t *testing.T) {
+		r, _ := newSoulRig(t, t.TempDir(), &user)
+		s := review(r)
+		edited := fakeDraft + "\n키: sk-proj-AbCdEfGhIjKlMnOpQrStUvWx0123456789"
+		r.send("ap", protocol.SoulApply{Type: protocol.MsgSoulApply, SessionID: s.SessionID, Content: edited, BaseRevision: s.Revision})
+		if c := r.failed("ap"); c != protocol.CodeSoulSecretLike {
+			t.Fatalf("→ %s", c)
+		}
+		if b, _ := os.ReadFile(r.path); string(b) != user {
+			t.Errorf("확인 전에 씀: %q", b)
+		}
+		r.send("ap2", protocol.SoulApply{Type: protocol.MsgSoulApply, SessionID: s.SessionID, Content: edited, ConfirmSecret: ptr(true), BaseRevision: s.Revision})
+		r.session(phase(protocol.SoulPhaseDone))
 	})
 	t.Run("backup_failed", func(t *testing.T) {
 		r, _ := newSoulRig(t, t.TempDir(), &user)
@@ -482,5 +513,34 @@ func TestSoulExpiresOnRestart(t *testing.T) {
 	st, _ := r2.m.store.SoulState(context.Background(), "mini")
 	if st.ThreadID != a.SoulThreadID {
 		t.Errorf("온보딩 대화가 바뀜: %s → %s", a.SoulThreadID, st.ThreadID)
+	}
+}
+
+// 첫 초안이 계속 실패해도(failed) 다시 시도는 진행당 soul.MaxRevisions번까지다(모델 호출 상한).
+func TestSoulRetryLimit(t *testing.T) {
+	r, _ := newSoulRig(t, t.TempDir(), nil)
+	r.d.draft = func(string) (string, error) { return "", errors.New("모델 오류") }
+	s := r.begin("onboarding")
+	for i, text := range []string{"토리", "차분하게", "개발자", "결제 전 확인"} {
+		r.answer("a"+strconv.Itoa(i), s, text)
+		s = r.session(func(n protocol.SoulSession) bool {
+			return n.Revision > s.Revision && n.Phase != protocol.SoulPhaseDrafting
+		})
+	}
+	for i := range 11 {
+		if s.Phase != protocol.SoulPhaseFailed {
+			t.Fatalf("%d: %+v", i, s)
+		}
+		id := "rv" + strconv.Itoa(i)
+		r.send(id, protocol.SoulRevise{Type: protocol.MsgSoulRevise, SessionID: s.SessionID, Instruction: "다시", BaseRevision: s.Revision})
+		if i == 10 {
+			if c := r.failed(id); c != protocol.CodeSoulLimit {
+				t.Fatalf("11번째 → %s", c)
+			}
+			return
+		}
+		s = r.session(func(n protocol.SoulSession) bool {
+			return n.Revision > s.Revision && n.Phase == protocol.SoulPhaseFailed
+		})
 	}
 }
