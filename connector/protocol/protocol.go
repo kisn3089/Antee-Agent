@@ -104,7 +104,7 @@ const (
 
 	// SOUL 온보딩(§6C).
 	CodeSoulUnsupported   = "soul_unsupported"     // 어댑터에 SOUL 계약 없음
-	CodeUnknownSoul       = "unknown_soul_session" // 없거나 끝났거나 만료된 진행
+	CodeUnknownSoul       = "unknown_soul_session" // 없거나 끝난 진행
 	CodeSoulConflict      = "soul_conflict"        // baseRevision이 지금 revision과 다름
 	CodeSoulSecretLike    = "soul_secret_like"     // 답에 비밀 모양 → 저장하지 않음(confirmSecret으로 다시)
 	CodeSoulChanged       = "soul_changed"         // 진행 시작 뒤 SOUL.md가 바뀜 → 다시 분석

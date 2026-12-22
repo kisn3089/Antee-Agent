@@ -680,6 +680,52 @@ func TestHandlerFailureIsRetried(t *testing.T) {
 	in.Close()
 }
 
+// Volatile 프레임은 본문 없이 수신함에 남는다. 처리 전에 꺼졌으면 시작할 때 처리하지 않고, 앱이 같은 id로 다시 보낸 본문으로 처리한다.
+func TestVolatileRetriedAfterRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "inbox.jsonl")
+	in, err := OpenInbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := frame("v", `{"type":"test.secret","text":"sk-비밀"}`)
+	var env protocol.Envelope
+	if err := json.Unmarshal([]byte(f), &env); err != nil {
+		t.Fatal(err)
+	}
+	stripped := env
+	stripped.Body = json.RawMessage(`{"type":"test.secret"}`)
+	if _, _, err := in.Put("dev-a", stripped); err != nil { // 저장 뒤 처리 전에 꺼진 흉내
+		t.Fatal(err)
+	}
+	in.Close()
+	if in, err = OpenInbox(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { in.Close() })
+	var got []string
+	c := config(t)
+	c.Inbox, c.Volatile = in, map[string]bool{"test.secret": true}
+	c.Handlers = map[string]Handler{"test.secret": func(_ string, e protocol.Envelope, _ time.Time) error {
+		got = append(got, string(e.Body))
+		return nil
+	}}
+	srv := start(t, c)
+	if len(got) != 0 {
+		t.Fatalf("본문 없는 프레임을 시작할 때 처리함: %v", got)
+	}
+	for range 2 { // 다시 보낸 것은 처리하고, 그다음은 이미 처리됨
+		if code, body := post(t, srv.URL, "a", f); code != 204 {
+			t.Fatalf("다시 보냄 → %d %s", code, body)
+		}
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "sk-비밀") {
+		t.Errorf("처리 %v", got)
+	}
+	if b, _ := os.ReadFile(path); strings.Contains(string(b), "sk-비밀") {
+		t.Error("Volatile 본문이 수신함 파일에 남음")
+	}
+}
+
 func TestQueries(t *testing.T) {
 	c := config(t)
 	c.Queries = map[string]Query{

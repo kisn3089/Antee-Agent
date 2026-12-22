@@ -126,7 +126,7 @@ func TestNewerSchemaRefused(t *testing.T) {
 			t.Errorf("schema_version %q를 엶", v)
 		}
 	}
-	set("2")
+	set("3")
 	if p, err := open(t, path).Messages(t.Context(), "t", "", 10); err != nil || len(p.Messages) != 1 {
 		t.Errorf("거절한 뒤 기록 %d개, %v", len(p.Messages), err)
 	}
@@ -152,6 +152,7 @@ func TestMigrateFromV1(t *testing.T) {
 	seed(t, s)
 	s.Close()
 	exec(t, path, `DROP TABLE soul_state`)
+	exec(t, path, `DROP TABLE soul_progress`)
 	exec(t, path, `UPDATE meta SET value = '1'`)
 	s = open(t, path)
 	if p, err := s.Messages(t.Context(), "t", "", 10); err != nil || len(p.Messages) != 1 {
@@ -159,6 +160,23 @@ func TestMigrateFromV1(t *testing.T) {
 	}
 	if err := s.SaveSoulState(t.Context(), store.SoulState{AgentID: "a", Status: protocol.SoulDone}); err != nil {
 		t.Errorf("올린 뒤 SOUL 상태 저장: %v", err)
+	}
+}
+
+// 스키마 2(진행이 메모리에만 있던 때)의 파일은 열 때 soul_progress가 생기고 soul_state.session이 빠진다. 상태는 그대로다.
+func TestMigrateFromV2(t *testing.T) {
+	path := dbPath(t.TempDir())
+	open(t, path).Close()
+	exec(t, path, `DROP TABLE soul_progress`)
+	exec(t, path, `ALTER TABLE soul_state ADD COLUMN session TEXT NOT NULL DEFAULT ''`)
+	exec(t, path, `INSERT INTO soul_state (agent_id, status, display_name, thread_id, session, sha256, done_at, done_by) VALUES ('a', 'done', '모모', 't', 's_old', 'ab', '', 'phone')`)
+	exec(t, path, `UPDATE meta SET value = '2'`)
+	s := open(t, path)
+	if st, err := s.SoulState(t.Context(), "a"); err != nil || st.DisplayName != "모모" || st.ThreadID != "t" || st.DoneBy != "phone" {
+		t.Errorf("올린 뒤 상태 %+v, %v", st, err)
+	}
+	if err := s.SaveSoulProgress(t.Context(), store.SoulProgress{AgentID: "a", SessionID: "s", Revision: 1, Data: []byte(`{}`)}); err != nil {
+		t.Errorf("올린 뒤 진행 저장: %v", err)
 	}
 }
 
@@ -177,7 +195,7 @@ func TestNotADatabase(t *testing.T) {
 
 // 커밋이 디스크까지 내려가는 설정인지(계약 1). 값은 연결에 걸리므로 드라이버가 DSN을 무시하면 여기서 드러난다.
 func TestDurabilityPragmas(t *testing.T) {
-	for pragma, want := range map[string]string{"journal_mode": "wal", "synchronous": "2", "fullfsync": "1", "foreign_keys": "1"} {
+	for pragma, want := range map[string]string{"journal_mode": "wal", "synchronous": "2", "fullfsync": "1", "foreign_keys": "1", "secure_delete": "1"} {
 		if got := sqlite.Pragma(t, open(t, dbPath(t.TempDir())), pragma); got != want {
 			t.Errorf("%s = %s, want %s", pragma, got, want)
 		}
