@@ -428,7 +428,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 | 커넥터→앱 | `registry.snapshot` | 센서 레지스트리·Antee 폴더 단축어 목록 |
 | 커넥터→앱 | `surface.closed` | 생성형 UI surface가 응답·만료·닫힘으로 읽기 전용이 됨 (`surfaceId`, `reason`, `answeredBy`) |
 | 양방향 | `thread.list`·`thread.messages`·`thread.update`·`thread.upserted` (+ `*.result`) | 대화 목록·기록·제목/보관. §6B |
-| 양방향 | `soul.begin`·`soul.session`·`soul.answer`·`soul.revise`·`soul.apply`·`soul.keep`·`soul.reask`·`soul.cancel` | SOUL.md 온보딩(설계안, 미구현). §6C |
+| 양방향 | `soul.begin`·`soul.session`·`soul.answer`·`soul.revise`·`soul.apply`·`soul.keep`·`soul.reask`·`soul.cancel` | SOUL.md 온보딩(승인, 미구현). §6C |
 | 양방향 | `error` | 코드, 메시지, 원 요청 id |
 
 승인 요청은 별도 메시지가 아니라 **상태 레코드 `blocked(kind=permission)` + `approvalId`**로 표현하고, 응답은 `run.resume`(AG-UI interrupt를 지원하는 에이전트) 또는 `approval.respond`(Hermes 실행 도중 승인, 커넥터 정책 승인, 파일 복사 승인 등)로 보낸다. 되묻기(`blocked(kind=question)`)는 `clarify.respond`로 답한다.
@@ -579,7 +579,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 
 **쪽 크기:** `thread.messages.result` 한 쪽은 `limit`과 함께 메시지 본문 합 4 MiB에서도 끊고 `nextBefore`를 준다. 한 메시지가 4 MiB보다 커도 최소 하나는 준다.
 
-## 6C. SOUL 온보딩 (설계안, 미구현 — DESIGN.md ADR-032)
+## 6C. SOUL 온보딩 (2026-12-22 승인, 미구현 — DESIGN.md ADR-032)
 
 결정 근거·요구사항·보안은 DESIGN.md ADR-032. 이 절은 메시지 모양 초안이다. 구현 PR에서 `proto/schema/antee.schema.json`에 먼저 넣고 Go·Swift 생성 코드를 함께 갱신한다.
 
