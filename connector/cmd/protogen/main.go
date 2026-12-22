@@ -20,6 +20,7 @@ const (
 	schemaAntee       = "proto/schema/antee.schema.json"
 	schemaToolSummary = "proto/schema/tool-summary.schema.json"
 	schemaApproval    = "proto/schema/approval-activity.schema.json"
+	schemaSoul        = "proto/schema/soul-activity.schema.json"
 	schemaPair        = "proto/schema/pair.schema.json"
 	schemaLocal       = "proto/schema/local.schema.json"
 	schemaAGUI        = "proto/vendor/ag-ui/1.0/schema.json"
@@ -52,6 +53,7 @@ var goTypes = []struct{ file, def, name string }{
 	{schemaAGUI, "ActivityMessage", "ActivityMessage"},
 	{schemaToolSummary, rootKey, "ToolSummary"},
 	{schemaApproval, rootKey, "ApprovalActivity"},
+	{schemaSoul, rootKey, "SoulActivity"},
 	{schemaStatus, rootKey, "StatusBody"},
 	{schemaStatus, "StatusRecord", "StatusRecord"},
 	{schemaAntee, "Hello", "Hello"},
@@ -71,6 +73,20 @@ var goTypes = []struct{ file, def, name string }{
 	{schemaAntee, "ThreadMessagesResult", "ThreadMessagesResult"},
 	{schemaAntee, "ThreadUpdate", "ThreadUpdate"},
 	{schemaAntee, "ThreadUpserted", "ThreadUpserted"},
+	{schemaAntee, "SoulBegin", "SoulBegin"},
+	{schemaAntee, "SoulSessionUpdate", "SoulSessionUpdate"},
+	{schemaAntee, "SoulAnswer", "SoulAnswer"},
+	{schemaAntee, "SoulRevise", "SoulRevise"},
+	{schemaAntee, "SoulApply", "SoulApply"},
+	{schemaAntee, "SoulKeep", "SoulKeep"},
+	{schemaAntee, "SoulReask", "SoulReask"},
+	{schemaAntee, "SoulCancel", "SoulCancel"},
+	{schemaAntee, "SoulSession", "SoulSession"},
+	{schemaAntee, "SoulExisting", "SoulExisting"},
+	{schemaAntee, "SoulStep", "SoulStep"},
+	{schemaAntee, "SoulDraft", "SoulDraft"},
+	{schemaAntee, "SoulTexts", "SoulTexts"},
+	{schemaAntee, "SoulError", "SoulError"},
 	{schemaPair, rootKey, "PairRequest"},
 	{schemaLocal, rootKey, "LocalReply"},
 }
@@ -100,6 +116,11 @@ var goConsts = []constSpec{
 	{"LocalState", schemaLocal, rootKey, "state", "로컬 소켓 응답 state 값(PROTOCOL.md §2 \"로컬 소켓\")"},
 	{"Title", schemaAntee, "Thread", "titleSource", "대화 제목 출처(§6B)"},
 	{"Approval", schemaApproval, rootKey, "outcome", "승인·되묻기 기록의 outcome(§6B)"},
+	{"Soul", schemaAntee, "Agent", "soul", "에이전트의 SOUL 온보딩 상태(§6C)"},
+	{"SoulPhase", schemaAntee, "SoulSession", "phase", "SOUL 온보딩 진행 단계(§6C)"},
+	{"SoulItem", schemaAntee, "SoulStep", "id", "SOUL 온보딩이 묻는 항목(§6C)"},
+	{"SoulKind", schemaSoul, rootKey, "kind", "SOUL 온보딩 기록 종류(§6C)"},
+	{"SoulOutcome", schemaSoul, rootKey, "outcome", "SOUL 온보딩 기록 result의 outcome(§6C)"},
 	{"Decision", schemaAntee, "ApprovalRespond", "decision", "approval.respond의 decision 값. always(영구 허용)는 없다: Hermes는 경로가 아니라 규칙 패턴 전체를 영구 허용한다(§6)"},
 }
 
@@ -110,6 +131,7 @@ var swiftFiles = []struct{ file, out, ns, root string }{
 	{schemaStatus, "Status.gen.swift", "", "StatusBody"},
 	{schemaToolSummary, "ToolSummary.gen.swift", "", "ToolSummary"},
 	{schemaApproval, "ApprovalActivity.gen.swift", "", "ApprovalActivity"},
+	{schemaSoul, "SoulActivity.gen.swift", "", "SoulActivity"},
 	{schemaPair, "Pair.gen.swift", "", "PairRequest"},
 	{schemaLocal, "Local.gen.swift", "", "LocalReply"},
 	{schemaAntee, "Antee.gen.swift", "Antee", "Message"},
@@ -141,7 +163,7 @@ func main() {
 // generate는 저장소 루트 기준 경로 → 파일 내용을 돌려준다.
 func generate(root string) (map[string][]byte, error) {
 	files := map[string]*file{}
-	for _, rel := range []string{schemaEnvelope, schemaStatus, schemaAntee, schemaToolSummary, schemaApproval, schemaPair, schemaLocal, schemaAGUI} {
+	for _, rel := range []string{schemaEnvelope, schemaStatus, schemaAntee, schemaToolSummary, schemaApproval, schemaSoul, schemaPair, schemaLocal, schemaAGUI} {
 		b, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
 			return nil, err

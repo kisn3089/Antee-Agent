@@ -1,0 +1,42 @@
+{
+  "ko": {
+    "threadTitle": "에이전트 성격 정하기",
+    "steps": [
+      { "id": "name", "prompt": "저를 뭐라고 부를까요?", "hint": "앱과 아바타에 보이는 이름이에요.", "suggestions": ["모모", "루나", "하루"], "maxChars": 40 },
+      { "id": "persona", "prompt": "어떤 성격과 말투면 좋을까요?", "hint": "예: 차분하게, 유머 있게, 존댓말이나 반말", "suggestions": ["차분하고 다정하게, 존댓말로", "밝고 유머 있게, 반말로", "짧고 담백하게"], "maxChars": 2000 },
+      { "id": "user", "prompt": "당신에 대해 알려 주세요. 어떻게 부르면 될까요? 무슨 일을 하고, 무엇에 관심이 있나요?", "hint": "비밀번호·API 키·카드 번호는 넣지 마세요. SOUL.md는 모든 대화마다 모델 회사로 보내집니다.", "suggestions": [], "maxChars": 2000 },
+      { "id": "rules", "prompt": "꼭 지켜야 할 것이나 하지 말았으면 하는 것이 있나요?", "hint": "비밀번호·API 키·카드 번호는 넣지 마세요.", "suggestions": ["결제하기 전에는 꼭 확인받기", "모르면 모른다고 말하기"], "maxChars": 2000 }
+    ],
+    "texts": {
+      "confirmExisting": "기존 SOUL.md에 이름·성격·사용자 정보·규칙이 모두 들어 있어요. 이대로 쓸까요?",
+      "keep": "이대로 쓰기",
+      "reask": "일부 고치기",
+      "later": "나중에 하기",
+      "consent": "맥미니 Hermes의 SOUL.md를 이 내용으로 바꿉니다. 지금 파일은 백업합니다. Telegram 등 같은 Hermes를 쓰는 다른 채널에도 적용됩니다.",
+      "secretWarning": "비밀번호·API 키·카드 번호처럼 보이는 글이 있어요. SOUL.md는 모든 대화마다 모델 회사로 보내집니다.",
+      "tooLarge": "SOUL.md가 길어 자동으로 확인하지 못했어요. 이대로 쓰거나 처음부터 다시 쓸 수 있어요."
+    },
+    "status": { "analyzing": "기존 성격을 확인하는 중", "drafting": "성격을 정리하는 중" },
+    "draft": { "language": "Korean", "headings": ["## 이름", "## 성격과 말투", "## 사용자", "## 규칙"] }
+  },
+  "en": {
+    "threadTitle": "Agent personality",
+    "steps": [
+      { "id": "name", "prompt": "What should I be called?", "hint": "This name appears in the app and on the avatar.", "suggestions": ["Momo", "Luna", "Haru"], "maxChars": 40 },
+      { "id": "persona", "prompt": "What personality and tone would you like?", "hint": "For example: calm, playful, formal or casual", "suggestions": ["Calm and kind", "Cheerful with some humor", "Short and plain"], "maxChars": 2000 },
+      { "id": "user", "prompt": "Tell me about yourself. What should I call you? What do you do, and what are you interested in?", "hint": "Do not enter passwords, API keys or card numbers. SOUL.md is sent to the model provider with every conversation.", "suggestions": [], "maxChars": 2000 },
+      { "id": "rules", "prompt": "Anything I must always do, or never do?", "hint": "Do not enter passwords, API keys or card numbers.", "suggestions": ["Always ask before paying for anything", "Say so when you don't know"], "maxChars": 2000 }
+    ],
+    "texts": {
+      "confirmExisting": "Your SOUL.md already has a name, personality, user info and rules. Use it as is?",
+      "keep": "Use as is",
+      "reask": "Change some",
+      "later": "Later",
+      "consent": "This replaces SOUL.md of Hermes on your Mac mini. The current file is backed up. Other channels using the same Hermes, such as Telegram, also get this personality.",
+      "secretWarning": "Some text looks like a password, API key or card number. SOUL.md is sent to the model provider with every conversation.",
+      "tooLarge": "SOUL.md is too long to check automatically. You can use it as is or start over."
+    },
+    "status": { "analyzing": "Checking the current personality", "drafting": "Writing the personality" },
+    "draft": { "language": "English", "headings": ["## Name", "## Personality and tone", "## User", "## Rules"] }
+  }
+}

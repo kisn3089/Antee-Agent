@@ -119,26 +119,46 @@ func TestNewerSchemaRefused(t *testing.T) {
 	s := open(t, path)
 	seed(t, s)
 	s.Close()
-	set := func(v string) {
-		t.Helper()
-		db, err := sql.Open("sqlite", "file:"+strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer db.Close()
-		if _, err := db.Exec(`UPDATE meta SET value = ?`, v); err != nil {
-			t.Fatal(err)
-		}
-	}
+	set := func(v string) { t.Helper(); exec(t, path, `UPDATE meta SET value = ?`, v) }
 	for _, v := range []string{"99", "엉뚱한 값"} {
 		set(v)
 		if _, err := sqlite.Open(path); err == nil {
 			t.Errorf("schema_version %q를 엶", v)
 		}
 	}
-	set("1")
+	set("2")
 	if p, err := open(t, path).Messages(t.Context(), "t", "", 10); err != nil || len(p.Messages) != 1 {
 		t.Errorf("거절한 뒤 기록 %d개, %v", len(p.Messages), err)
+	}
+}
+
+// exec는 커넥터를 거치지 않고 DB 파일에 SQL을 직접 돌린다(다른 버전의 파일 흉내).
+func exec(t *testing.T, path, q string, args ...any) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(q, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 스키마 1(SOUL 상태 전)의 파일은 열 때 올라가고 기록은 그대로다.
+func TestMigrateFromV1(t *testing.T) {
+	path := dbPath(t.TempDir())
+	s := open(t, path)
+	seed(t, s)
+	s.Close()
+	exec(t, path, `DROP TABLE soul_state`)
+	exec(t, path, `UPDATE meta SET value = '1'`)
+	s = open(t, path)
+	if p, err := s.Messages(t.Context(), "t", "", 10); err != nil || len(p.Messages) != 1 {
+		t.Errorf("올린 뒤 기록 %d개, %v", len(p.Messages), err)
+	}
+	if err := s.SaveSoulState(t.Context(), store.SoulState{AgentID: "a", Status: protocol.SoulDone}); err != nil {
+		t.Errorf("올린 뒤 SOUL 상태 저장: %v", err)
 	}
 }
 

@@ -190,6 +190,15 @@ func (m *Manager) start(device string, f protocol.Envelope, received time.Time) 
 	if !ok {
 		return m.fail(f, protocol.CodeUnknownAgent, "모르는 agentId: "+b.AgentID, nil)
 	}
+	sctx, scancel := m.storeCtx()
+	onboarding, err := m.soulThread(sctx, b.AgentID, b.ThreadID)
+	scancel()
+	if err != nil {
+		return err // 500: 판단하지 못한 채 실행하지 않는다
+	}
+	if onboarding { // 커넥터의 질문을 남긴 읽기 전용 대화다(Hermes 세션 아님, PROTOCOL.md §6C)
+		return m.fail(f, protocol.CodeInvalidBody, "성격 정하기 대화에는 메시지를 보낼 수 없습니다. 성격을 다시 정하려면 버튼을 쓰세요", nil)
+	}
 	if m.isHalted() {
 		return m.fail(f, protocol.CodeHalted, msgHalted, nil)
 	}
@@ -204,7 +213,7 @@ func (m *Manager) start(device string, f protocol.Envelope, received time.Time) 
 		return err
 	}
 	input := inputKey(device, f.ID)
-	sctx, scancel := m.storeCtx()
+	sctx, scancel = m.storeCtx()
 	_, err = m.store.RunByInput(sctx, input)
 	scancel()
 	switch {

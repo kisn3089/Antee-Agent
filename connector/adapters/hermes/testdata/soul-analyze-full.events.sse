@@ -1,0 +1,100 @@
+: open
+
+id: 0
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.657175, "delta": "{\"", "seq": 0}
+
+id: 1
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.658037, "delta": "name", "seq": 1}
+
+id: 2
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.710044, "delta": "\":{\"", "seq": 2}
+
+id: 3
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.7106361, "delta": "present", "seq": 3}
+
+id: 4
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.7112498, "delta": "\":", "seq": 4}
+
+id: 5
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.711723, "delta": "true", "seq": 5}
+
+id: 6
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.7882938, "delta": ",\"", "seq": 6}
+
+id: 7
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.7888021, "delta": "value", "seq": 7}
+
+id: 8
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.789263, "delta": "\":\"", "seq": 8}
+
+id: 9
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.79876, "delta": "\ud1a0", "seq": 9}
+
+id: 10
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.841151, "delta": "\ub9ac", "seq": 10}
+
+id: 11
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.84164, "delta": "\"}", "seq": 11}
+
+id: 12
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.842101, "delta": ",\"", "seq": 12}
+
+id: 13
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.842575, "delta": "persona", "seq": 13}
+
+id: 14
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.91242, "delta": "\":{\"", "seq": 14}
+
+id: 15
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.912986, "delta": "present", "seq": 15}
+
+id: 16
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.91348, "delta": "\":", "seq": 16}
+
+id: 17
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.913964, "delta": "true", "seq": 17}
+
+id: 18
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.9879591, "delta": "},\"", "seq": 18}
+
+id: 19
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.988418, "delta": "user", "seq": 19}
+
+id: 20
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.988719, "delta": "\":{\"", "seq": 20}
+
+id: 21
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905028.9889228, "delta": "present", "seq": 21}
+
+id: 22
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905029.0550342, "delta": "\":", "seq": 22}
+
+id: 23
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905029.0557911, "delta": "true", "seq": 23}
+
+id: 24
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905029.056349, "delta": "},\"", "seq": 24}
+
+id: 25
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905029.0568588, "delta": "rules", "seq": 25}
+
+id: 26
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905029.127007, "delta": "\":{\"", "seq": 26}
+
+id: 27
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905029.1275818, "delta": "present", "seq": 27}
+
+id: 28
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905029.128046, "delta": "\":", "seq": 28}
+
+id: 29
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905029.128504, "delta": "true", "seq": 29}
+
+id: 30
+data: {"event": "message.delta", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905029.1714602, "delta": "}}", "seq": 30}
+
+id: 31
+data: {"event": "run.completed", "run_id": "run_00cf8b81b968461d91f9b0af2cb88764", "timestamp": 1797905029.754808, "output": "{\"name\":{\"present\":true,\"value\":\"\ud1a0\ub9ac\"},\"persona\":{\"present\":true},\"user\":{\"present\":true},\"rules\":{\"present\":true}}", "usage": {"input_tokens": 4515, "output_tokens": 35, "total_tokens": 4550}, "runtime": {"provider": "", "model": "", "route_source": "raw_request", "requested": {"provider": "", "model": "gpt-6-luna"}}, "completed": true, "partial": false, "interrupted": false, "seq": 31}
+
+: stream closed
+

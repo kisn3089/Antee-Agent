@@ -79,6 +79,17 @@ CREATE TABLE runs (
 	usage TEXT NOT NULL
 ) STRICT;
 CREATE UNIQUE INDEX runs_input ON runs (input) WHERE input != ''; -- 계약 8
+`, `
+CREATE TABLE soul_state (
+	agent_id TEXT PRIMARY KEY,
+	status TEXT NOT NULL,
+	display_name TEXT NOT NULL,
+	thread_id TEXT NOT NULL,
+	session TEXT NOT NULL,
+	sha256 TEXT NOT NULL,
+	done_at TEXT NOT NULL,
+	done_by TEXT NOT NULL
+) STRICT;
 `}
 
 // SQLite는 파일 하나에 두는 Store다.
@@ -490,4 +501,26 @@ func (s *SQLite) run(ctx context.Context, col, v string) (r store.Run, err error
 	}
 	r.EndedAt, err = parseTime(ended)
 	return r, err
+}
+
+func (s *SQLite) SoulState(ctx context.Context, agentID string) (st store.SoulState, err error) {
+	var done string
+	err = s.db.QueryRowContext(ctx, `SELECT agent_id, status, display_name, thread_id, session, sha256, done_at, done_by FROM soul_state WHERE agent_id = ?`, agentID).
+		Scan(&st.AgentID, &st.Status, &st.DisplayName, &st.ThreadID, &st.Session, &st.SHA256, &done, &st.DoneBy)
+	if errors.Is(err, sql.ErrNoRows) {
+		return st, store.ErrNotFound
+	}
+	if err != nil {
+		return st, err
+	}
+	st.DoneAt, err = parseTime(done)
+	return st, err
+}
+
+func (s *SQLite) SaveSoulState(ctx context.Context, st store.SoulState) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO soul_state (agent_id, status, display_name, thread_id, session, sha256, done_at, done_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (agent_id) DO UPDATE SET status = excluded.status, display_name = excluded.display_name, thread_id = excluded.thread_id,
+			session = excluded.session, sha256 = excluded.sha256, done_at = excluded.done_at, done_by = excluded.done_by`,
+		st.AgentID, st.Status, st.DisplayName, st.ThreadID, st.Session, st.SHA256, formatTime(st.DoneAt), st.DoneBy)
+	return err
 }

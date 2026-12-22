@@ -80,6 +80,9 @@ const ActivityToolSummary = "antee.tool.summary"
 // ActivityApproval은 대화에 남는 승인·되묻기 기록의 activityType이다(§6B, proto/schema/approval-activity.schema.json).
 const ActivityApproval = "antee.approval"
 
+// ActivitySoul은 "에이전트 성격 정하기" 대화에 남는 SOUL 온보딩 기록의 activityType이다(§6C, proto/schema/soul-activity.schema.json).
+const ActivitySoul = "antee.soul"
+
 // Op*·State*·Kind*·Source*·Msg*·Decision* 상수는 스키마 enum에서 생성한다(protocol_gen.go, cmd/protogen의 goConsts).
 
 // StatusVersion은 welcome에 싣는 상태 의미 체계 버전이다(§8).
@@ -98,6 +101,20 @@ const (
 	CodeUnknownThread  = "unknown_thread"
 	CodeStoreFailed    = "store_failed" // 대화 저장소에 쓰거나 읽지 못함(§6B "저장이 실패하면")
 	CodeHalted         = "halted"       // 킬 스위치가 켜져 있어 실행을 받지 않음, 또는 킬 스위치가 방금 작동함
+
+	// SOUL 온보딩(§6C).
+	CodeSoulUnsupported   = "soul_unsupported"     // 어댑터에 SOUL 계약 없음
+	CodeUnknownSoul       = "unknown_soul_session" // 없거나 끝났거나 만료된 진행
+	CodeSoulConflict      = "soul_conflict"        // baseRevision이 지금 revision과 다름
+	CodeSoulSecretLike    = "soul_secret_like"     // 답에 비밀 모양 → 저장하지 않음(confirmSecret으로 다시)
+	CodeSoulChanged       = "soul_changed"         // 진행 시작 뒤 SOUL.md가 바뀜 → 다시 분석
+	CodeSoulInvalid       = "soul_invalid"         // 지금 단계에서 받을 수 없는 요청, UTF-8·제어 문자·빈 글
+	CodeSoulTooLarge      = "soul_too_large"       // 20,000자 초과
+	CodeSoulLimit         = "soul_limit"           // 다시 쓰기 횟수 초과
+	CodeSoulDraftFailed   = "soul_draft_failed"    // 초안을 만들지 못함
+	CodeSoulBackupFailed  = "soul_backup_failed"   // 백업 실패 → 쓰지 않음
+	CodeSoulWriteFailed   = "soul_write_failed"    // 쓰기 실패 → 원본 그대로
+	CodeSoulRefreshFailed = "soul_refresh_failed"  // 저장은 됐지만 이어지는 대화에 반영 요청을 못 함(새 대화부터 반영)
 )
 
 // NewEnvelope는 커넥터가 직접 만드는 봉투다(id는 무작위, ts는 지금). 앱은 이 봉투를 순번(seq)으로 이어 받으므로

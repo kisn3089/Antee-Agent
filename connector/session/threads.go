@@ -88,7 +88,7 @@ func limit(n *int) (int, error) {
 	return *n, nil
 }
 
-func (m *Manager) threadList(ctx context.Context, f protocol.Envelope) (any, error) {
+func (m *Manager) threadList(ctx context.Context, _ string, f protocol.Envelope) (any, error) {
 	var b protocol.ThreadList
 	if err := decode(f.Body, &b); err != nil {
 		return nil, invalid("thread.list 본문이 잘못되었습니다")
@@ -113,7 +113,7 @@ func (m *Manager) threads(ctx context.Context, q store.ThreadQuery) (protocol.Th
 	return r, err
 }
 
-func (m *Manager) threadMessages(ctx context.Context, f protocol.Envelope) (any, error) {
+func (m *Manager) threadMessages(ctx context.Context, _ string, f protocol.Envelope) (any, error) {
 	var b protocol.ThreadMessages
 	if err := decode(f.Body, &b); err != nil || b.ThreadID == "" {
 		return nil, invalid("thread.messages에는 threadId가 필요합니다")

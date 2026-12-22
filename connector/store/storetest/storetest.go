@@ -45,6 +45,7 @@ func Check(t *testing.T, open Open) {
 		"승인 기록":        approvals,
 		"실행":           runs,
 		"실행 입력":        runInputs,
+		"SOUL 상태":      soulStates,
 		"쪽 바이트 상한":     pageBytes,
 		"없는 id·잘못된 커서": missing,
 		"동시 쓰기":        concurrent,
@@ -365,6 +366,25 @@ func runInputs(t *testing.T, s store.Store, reopen func() store.Store) {
 		if _, err := s.RunByInput(t.Context(), in); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("입력 %q → %v", in, err)
 		}
+	}
+}
+
+// SOUL 온보딩 상태는 에이전트마다 하나이고 통째로 바뀐다. 저장한 적 없으면 ErrNotFound(계약 9).
+func soulStates(t *testing.T, s store.Store, reopen func() store.Store) {
+	if _, err := s.SoulState(t.Context(), "mini"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("저장한 적 없는 상태 → %v", err)
+	}
+	first := store.SoulState{AgentID: "mini", Status: protocol.SoulNeeded, ThreadID: "t", Session: "s1"}
+	must(t, s.SaveSoulState(t.Context(), first))
+	done := store.SoulState{AgentID: "mini", Status: protocol.SoulDone, DisplayName: "모모", ThreadID: "t", SHA256: "ab", DoneAt: at(3).UTC(), DoneBy: "phone"}
+	must(t, s.SaveSoulState(t.Context(), done)) // Session을 비우면 빈 값으로 바뀐다(통째로)
+	must(t, s.SaveSoulState(t.Context(), store.SoulState{AgentID: "other", Status: protocol.SoulSkipped}))
+	s = reopen()
+	if got, err := s.SoulState(t.Context(), "mini"); err != nil || !reflect.DeepEqual(got, done) {
+		t.Errorf("상태 %+v, %v; want %+v", got, err, done)
+	}
+	if got, err := s.SoulState(t.Context(), "other"); err != nil || got.Status != protocol.SoulSkipped || !got.DoneAt.IsZero() {
+		t.Errorf("다른 에이전트 상태 %+v, %v", got, err)
 	}
 }
 

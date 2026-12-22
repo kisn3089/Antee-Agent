@@ -9,6 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
+
+	"antee/connector/adapters/hermes"
 )
 
 // configFile은 설정 폴더 안의 커넥터 설정 파일 이름이다(DESIGN.md §5.1).
@@ -46,6 +49,10 @@ type agentConfig struct {
 	BaseURL    string `json:"base_url"`     // 루프백만(hermes.NewClient가 검사)
 	APIKeyFile string `json:"api_key_file"` // 상대 경로면 설정 폴더 기준. 0600 파일만(ADR-017)
 	HermesBin  string `json:"hermes_bin"`   // 킬 스위치가 부를 hermes CLI 절대 경로. 없으면 ~/.local/bin/hermes(설치 스크립트 위치)
+	// SOUL 온보딩(ADR-032): HermesProfile은 이 에이전트의 Hermes 프로필(""=기본, SOUL.md 위치와 refresh-prompts -p),
+	// SoulModel은 분석·초안 실행의 model(""면 Hermes 기본 모델).
+	HermesProfile string `json:"hermes_profile"`
+	SoulModel     string `json:"soul_model"`
 }
 
 // anteeHome은 설정 폴더다. ANTEE_HOME이 있으면 그것, 없으면 ~/.antee.
@@ -107,6 +114,11 @@ func loadConfig(home string) (*config, error) {
 			return nil, fmt.Errorf("%s: agents[%d]: base_url·api_key_file 필요", configFile, i)
 		case a.HermesBin != "" && !filepath.IsAbs(a.HermesBin):
 			return nil, fmt.Errorf("%s: agents[%d]: hermes_bin은 절대 경로: %q", configFile, i, a.HermesBin)
+		case len(a.SoulModel) > 200 || strings.ContainsFunc(a.SoulModel, unicode.IsControl):
+			return nil, fmt.Errorf("%s: agents[%d]: soul_model이 너무 길거나 제어 문자가 있음", configFile, i)
+		}
+		if _, err := hermes.SoulPath("/", a.HermesProfile); err != nil { // 경로 조각이 되므로 시작할 때 막는다
+			return nil, fmt.Errorf("%s: agents[%d]: hermes_profile: %w", configFile, i, err)
 		}
 		seen[a.ID] = true
 	}
@@ -182,4 +194,19 @@ func readKey(home, path string) (string, error) {
 		return "", errors.New("키 파일 " + path + ": 비었음")
 	}
 	return key, nil
+}
+
+// hermesHome은 Hermes 설정 폴더다. HERMES_HOME이 있으면 그것(Hermes와 같은 규칙), 없으면 ~/.hermes.
+func hermesHome() (string, error) {
+	if h := os.Getenv("HERMES_HOME"); h != "" {
+		if !filepath.IsAbs(h) {
+			return "", fmt.Errorf("HERMES_HOME은 절대 경로: %q", h)
+		}
+		return h, nil
+	}
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(h, ".hermes"), nil
 }

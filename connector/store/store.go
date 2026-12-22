@@ -14,6 +14,7 @@
 //     만든 뒤에는 기본 채팅이 바뀌지 않고, 보관할 수 없다(ErrMainThread).
 //  7. Messages 한 쪽의 Body 합은 MaxPageBytes를 넘지 않는다. 한 줄이 그보다 커도 최소 한 줄은 준다(쪽을 넘길 수 있게).
 //  8. 실행의 Input(시작한 앱 입력의 키)은 비어 있지 않으면 실행마다 유일하다. 같은 Input의 다른 실행은 저장하지 않고 에러도 아니다.
+//  9. SOUL 온보딩 상태(SoulState)는 에이전트마다 하나다. SaveSoulState는 통째로 바꾼다(없으면 만든다). 저장한 적 없으면 ErrNotFound.
 package store
 
 import (
@@ -116,6 +117,19 @@ type Run struct {
 	Usage        json.RawMessage // AG-UI TokenUsage 배열. 없으면 nil
 }
 
+// SoulState는 에이전트 하나의 SOUL 온보딩 상태다(DESIGN.md ADR-032). SOUL.md 원문은 넣지 않는다(원천은 에이전트 파일).
+// 저장한 적 없는 에이전트는 needed로 본다(기능 전에 페어링한 설치도 다음 연결 때 한 번 묻는다).
+type SoulState struct {
+	AgentID     string
+	Status      string // protocol.SoulNeeded·SoulDone·SoulSkipped
+	DisplayName string
+	ThreadID    string // "에이전트 성격 정하기" 대화. 첫 soul.begin 전에는 빔
+	Session     string // 진행 중인 온보딩 id. 커넥터가 다시 시작할 때 이 진행의 기록을 expired로 닫는다. 비면 없음
+	SHA256      string // 마지막으로 저장(또는 이대로 쓰기)한 SOUL.md의 SHA-256
+	DoneAt      time.Time
+	DoneBy      string // 끝낸 기기
+}
+
 type Store interface {
 	CreateThread(ctx context.Context, t Thread) (created bool, err error)
 	UpdateThread(ctx context.Context, id string, p ThreadPatch) (Thread, error)
@@ -137,5 +151,8 @@ type Store interface {
 	Run(ctx context.Context, id string) (Run, error)
 	// RunByInput은 Input으로 실행을 찾는다. 없으면 ErrNotFound.
 	RunByInput(ctx context.Context, input string) (Run, error)
+
+	SoulState(ctx context.Context, agentID string) (SoulState, error)
+	SaveSoulState(ctx context.Context, st SoulState) error
 	Close() error
 }

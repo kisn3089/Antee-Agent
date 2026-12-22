@@ -45,6 +45,12 @@ type Driver struct {
 	Breach        func(reason string)
 	PromptTimeout time.Duration
 
+	// SOUL 온보딩(soul.go). Soul은 SOUL.md 읽기·쓰기(경로는 SoulPath), Profile은 Hermes 프로필 이름(""=기본, refresh-prompts의 -p),
+	// SoulModel은 분석·초안 실행의 model(""면 에이전트 기본, 설정 agents[].soul_model).
+	Soul      agent.SoulFile
+	Profile   string
+	SoulModel string
+
 	mu      sync.Mutex
 	prompts map[string]prompt // prompt_id → 답을 기다리는 승인·되묻기
 }

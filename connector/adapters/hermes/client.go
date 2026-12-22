@@ -51,10 +51,13 @@ func (e *APIError) Error() string {
 
 // RunRequest는 POST /v1/runs 본문이다. SessionID가 같으면 이전 대화를 이어간다.
 // Model은 요청마다 지정한다(테스트는 HERMES_TEST_MODEL, 하드코딩 금지).
+// Instructions는 그 실행에만 쓰는 시스템 지시다. Hermes는 저장한 시스템 프롬프트(SOUL.md 신원 포함) 뒤에 "\n\n"으로 붙이고
+// 저장하지 않는다(testdata/soul-instructions.*, 소스 agent/turn_context.py). 실행마다 SOUL.md를 빼는 옵션은 API에 없다.
 type RunRequest struct {
-	Input     string `json:"input"`
-	SessionID string `json:"session_id,omitempty"`
-	Model     string `json:"model,omitempty"`
+	Input        string `json:"input"`
+	SessionID    string `json:"session_id,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Instructions string `json:"instructions,omitempty"`
 }
 
 // StartRun은 실행을 접수하고 run_id를 돌려준다.
@@ -150,6 +153,16 @@ func (c *Client) SessionTitle(ctx context.Context, sessionID string) (string, er
 		return "", err
 	}
 	return res.Session.Title, nil
+}
+
+// DeleteSession은 세션을 지운다(DELETE /api/sessions/{id}, testdata/soul-*.delete.json). 없는 세션(404 session_not_found,
+// testdata/soul-delete-unknown.json)은 이미 지워진 것이라 nil이다.
+func (c *Client) DeleteSession(ctx context.Context, sessionID string) error {
+	err := c.do(ctx, http.MethodDelete, "/api/sessions/"+url.PathEscape(sessionID), nil, nil)
+	if ae := (*APIError)(nil); errors.As(err, &ae) && ae.Status == http.StatusNotFound && ae.Code == "session_not_found" {
+		return nil
+	}
+	return err
 }
 
 // Tools는 GET /v1/toolsets의 모든 도구 이름을 돌려준다(꺼진 도구 포함). 문구 표 점검용이며 이벤트 경로에서는 부르지 않는다.

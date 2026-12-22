@@ -40,9 +40,10 @@ const (
 // received는 커넥터가 그 프레임을 처음 받은 시각이다(Inbox.Put, 모르면 0).
 type Handler func(device string, frame protocol.Envelope, received time.Time) error
 
-// Query는 상태를 바꾸지 않는 요청(thread.list 등)에 바로 답한다. reply는 200 응답 봉투(ch=antee)의 body다.
-// *Reject가 아닌 에러는 저장소 장애로 보고 500으로 답한다. 수신함에 저장하지 않으므로 다시 보내면 다시 답한다.
-type Query func(ctx context.Context, frame protocol.Envelope) (reply any, err error)
+// Query는 응답 본문이 필요한 요청(thread.list, soul.begin 등)에 바로 답한다. reply는 200 응답 봉투(ch=antee)의 body다.
+// *Reject가 아닌 에러는 저장소 장애로 보고 500으로 답한다. 수신함에 저장하지 않으므로 다시 보내면 다시 답한다:
+// 상태를 바꾸는 Query(soul.begin)는 다시 불려도 결과가 같아야 한다. device는 Handler와 같은 전송 계층 신원이다.
+type Query func(ctx context.Context, device string, frame protocol.Envelope) (reply any, err error)
 
 // Reject는 다시 보내도 같은 결과인 거절이다(4xx + error 봉투).
 type Reject struct {
@@ -64,12 +65,15 @@ type Config struct {
 	Inbox    Inbox
 	Handlers map[string]Handler // ch=antee body.type → 처리기. 없는 type은 저장하지 않고 422
 	Queries  map[string]Query   // ch=antee body.type → 바로 답하는 읽기 요청
-	// Snapshot은 재연결 스냅숏의 마지막 이벤트(ch=antee body, 대화 목록 첫 쪽)를 만든다. nil이면 상태 레코드까지만 보낸다.
-	Snapshot func(context.Context) any
+	// Snapshot은 재연결 스냅숏에서 상태 레코드 뒤에 보낼 이벤트들(ch=antee body: 진행 중인 soul.session, 마지막에 대화 목록 첫 쪽)을
+	// 만든다. nil이면 상태 레코드까지만 보낸다.
+	Snapshot func(context.Context) []any
 	Welcome  protocol.Welcome
-	Files    *os.Root // 공유 작업 폴더. nil이면 파일은 모두 404
-	MaxFile  int64    // 파일 하나의 상한(바이트)
-	Log      *slog.Logger
+	// Agents는 welcome의 agents를 보낼 때마다 다시 만든다(SOUL 온보딩 상태·표시 이름이 바뀐다). nil이면 Welcome.Agents 그대로.
+	Agents  func(context.Context) []protocol.Agent
+	Files   *os.Root // 공유 작업 폴더. nil이면 파일은 모두 404
+	MaxFile int64    // 파일 하나의 상한(바이트)
+	Log     *slog.Logger
 	// Pair는 POST /v1/pair 처리기다(auth.Gate). 아직 페어링하지 않은 기기가 부르므로 Identify를 거치지 않는다. nil이면 404.
 	Pair http.Handler
 	// Hosts는 받을 Host 이름(커넥터의 MagicDNS 이름)이다. 비어 있으면 검사하지 않는다(테스트).
@@ -195,9 +199,11 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request, _ string) {
 		if !ok {
 			recs, seq := s.Hub.snapshot()
 			snap := protocol.NewEnvelope(protocol.ChStatus, protocol.StatusBody{Op: protocol.OpSnapshot, Records: recs})
-			envs := []protocol.Envelope{protocol.NewEnvelope(protocol.ChAntee, s.Welcome), snap}
+			envs := []protocol.Envelope{protocol.NewEnvelope(protocol.ChAntee, s.welcome(r.Context())), snap}
 			if s.Snapshot != nil { // seq를 정한 뒤에 읽는다: 저장이 Publish보다 먼저라 seq까지의 변경은 목록에 모두 들어 있다
-				envs = append(envs, protocol.NewEnvelope(protocol.ChAntee, s.Snapshot(r.Context())))
+				for _, b := range s.Snapshot(r.Context()) {
+					envs = append(envs, protocol.NewEnvelope(protocol.ChAntee, b))
+				}
 			}
 			// id는 마지막 이벤트에만 붙인다. 중간에 끊기면 앱의 Last-Event-ID가 그대로라 스냅숏을 처음부터 다시 받는다.
 			for i, env := range envs {
@@ -261,11 +267,11 @@ func (s *server) frames(w http.ResponseWriter, r *http.Request, device string) {
 			s.fail(w, http.StatusBadRequest, "invalid_frame", "hello에는 appVersion·deviceId가 필요", env.ID)
 			return
 		}
-		s.reply(w, http.StatusOK, s.Welcome) // 상태를 바꾸지 않아 저장하지 않는다. 다시 보내면 다시 답한다
+		s.reply(w, http.StatusOK, s.welcome(r.Context())) // 상태를 바꾸지 않아 저장하지 않는다. 다시 보내면 다시 답한다
 		return
 	}
 	if q := s.Queries[ty]; q != nil {
-		reply, err := q(r.Context(), env)
+		reply, err := q(r.Context(), device, env)
 		if rej := (*Reject)(nil); errors.As(err, &rej) { // errors.As: err(또는 감싼 에러)가 *Reject면 rej에 담는다
 			s.fail(w, rej.Status, rej.Code, rej.Message, env.ID)
 			return
@@ -287,6 +293,17 @@ func (s *server) frames(w http.ResponseWriter, r *http.Request, device string) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// welcome은 지금 에이전트 목록을 담은 welcome이다.
+func (s *server) welcome(ctx context.Context) protocol.Welcome {
+	w := s.Welcome
+	if s.Agents != nil {
+		if w.Agents = s.Agents(ctx); w.Agents == nil {
+			w.Agents = []protocol.Agent{} // nil은 JSON null이 되어 스키마를 어긴다
+		}
+	}
+	return w
 }
 
 // accept는 프레임을 수신함에 저장하고 처리한다. 이미 처리한 프레임이면 아무것도 하지 않고 nil.

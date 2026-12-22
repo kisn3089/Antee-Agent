@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://antee.local/proto/schema/soul-activity.schema.json",
+  "title": "Antee SOUL 온보딩 기록 (activityType=antee.soul의 content)",
+  "description": "\"에이전트 성격 정하기\" 대화에 남는 커넥터의 질문·진행 기록 (PROTOCOL.md §6C). 실시간은 ACTIVITY_SNAPSHOT, 기록은 ActivityMessage로 온다. SOUL.md 전문은 넣지 않는다. 사용자의 답·다시 쓰기 요청은 UserMessage다.",
+  "type": "object",
+  "properties": {
+    "kind": { "enum": ["question", "kept", "confirmExisting", "draft", "result"], "description": "question=커넥터의 질문(id <sessionId>.<stepId>.q), kept=그대로 두기(<sessionId>.<stepId>.kept), confirmExisting=4항목이 모두 있어 확인만 물음(<sessionId>.confirm), draft=초안을 만듦(<sessionId>.draft.<n>), result=진행이 끝남(<sessionId>.result)" },
+    "sessionId": { "type": "string", "minLength": 1 },
+    "stepId": { "enum": ["name", "persona", "user", "rules"], "description": "question·kept일 때" },
+    "prompt": { "type": "string", "description": "question일 때 질문 문구" },
+    "n": { "type": "integer", "minimum": 1, "description": "draft일 때 이 진행에서 몇 번째 초안인지" },
+    "chars": { "type": "integer", "minimum": 0, "description": "draft·result(applied)일 때 글자 수" },
+    "outcome": { "enum": ["applied", "kept", "skipped", "expired"], "description": "result일 때. applied=저장함, kept=이대로 쓰기, skipped=나중에 하기, expired=24시간 손대지 않았거나 커넥터가 다시 시작해 진행이 사라짐" },
+    "displayName": { "type": "string", "minLength": 1, "maxLength": 40, "description": "result(applied·kept)일 때 정한 표시 이름" },
+    "sha256Before": { "type": "string", "description": "result(applied)일 때 저장 전 파일의 SHA-256(없던 파일이면 빈 문자열)" },
+    "sha256After": { "type": "string", "description": "result(applied)일 때 저장한 파일의 SHA-256" },
+    "backupAt": { "type": "string", "description": "result(applied)일 때 백업 폴더 이름(UTC 시각). 없던 파일이면 없음" }
+  },
+  "required": ["kind", "sessionId"],
+  "additionalProperties": false
+}

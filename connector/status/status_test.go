@@ -113,7 +113,7 @@ func TestSummarize(t *testing.T) {
 }
 
 func TestSummarized(t *testing.T) {
-	for id, want := range map[string]bool{"run/r1": true, HaltID: true, "sub/a": false, "halt/x": false, "": false} {
+	for id, want := range map[string]bool{"run/r1": true, HaltID: true, SoulID: true, "soul/x": false, "sub/a": false, "halt/x": false, "": false} {
 		if Summarized(id) != want {
 			t.Errorf("Summarized(%q) != %v", id, want)
 		}

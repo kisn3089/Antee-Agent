@@ -18,7 +18,15 @@
     { "$ref": "#/$defs/ThreadMessages" },
     { "$ref": "#/$defs/ThreadMessagesResult" },
     { "$ref": "#/$defs/ThreadUpdate" },
-    { "$ref": "#/$defs/ThreadUpserted" }
+    { "$ref": "#/$defs/ThreadUpserted" },
+    { "$ref": "#/$defs/SoulBegin" },
+    { "$ref": "#/$defs/SoulSessionUpdate" },
+    { "$ref": "#/$defs/SoulAnswer" },
+    { "$ref": "#/$defs/SoulRevise" },
+    { "$ref": "#/$defs/SoulApply" },
+    { "$ref": "#/$defs/SoulKeep" },
+    { "$ref": "#/$defs/SoulReask" },
+    { "$ref": "#/$defs/SoulCancel" }
   ],
   "$defs": {
     "Hello": {
@@ -52,7 +60,10 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "description": "봉투 agentId와 같은 값" },
-        "kind": { "type": "string", "minLength": 1, "description": "어댑터 종류 (예: hermes)" }
+        "kind": { "type": "string", "minLength": 1, "description": "어댑터 종류 (예: hermes)" },
+        "displayName": {"type": "string", "minLength": 1, "maxLength": 40, "description": "에이전트 표시 이름(SOUL 온보딩, PROTOCOL.md §6C). 없으면 앱은 id를 보인다. 앱은 SOUL.md를 해석하지 않고 이 값만 쓴다"},
+        "soul": {"enum": ["needed", "done", "skipped", "unsupported"], "description": "SOUL 온보딩 상태. needed면 앱은 대화 화면 전에 온보딩을 연다. unsupported는 SOUL 계약이 없는 어댑터. 커넥터가 상태를 읽지 못하면 없음"},
+        "soulThreadId": {"type": "string", "minLength": 1, "description": "\"에이전트 성격 정하기\" 대화. 첫 soul.begin 전에는 없음. 앱은 이 값으로만 온보딩 대화를 알아본다"}
       },
       "required": ["id", "kind"],
       "additionalProperties": false
@@ -217,6 +228,186 @@
         "thread": { "$ref": "#/$defs/Thread" }
       },
       "required": ["type", "thread"],
+      "additionalProperties": false
+    },
+    "SoulBegin": {
+      "type": "object",
+      "description": "앱→커넥터. 응답 본문(200)은 soul.session. 진행 중인 온보딩이 있으면 그것을, 없으면 새로 만든다(에이전트마다 하나). 실패는 4xx error",
+      "properties": {
+        "type": {"const": "soul.begin"},
+        "agentId": {"type": "string", "minLength": 1},
+        "purpose": {"enum": ["onboarding", "edit"], "description": "edit는 설정에서 고치기. edit를 취소하면 상태를 바꾸지 않는다"},
+        "locale": {"type": "string", "minLength": 1, "maxLength": 35, "description": "질문 문구 로캘(BCP 47, 예: ko, en-US). 없거나 모르면 커넥터 기본(ko). 새 진행을 만들 때만 쓴다"}
+      },
+      "required": ["type", "agentId", "purpose"],
+      "additionalProperties": false
+    },
+    "SoulSessionUpdate": {
+      "type": "object",
+      "description": "커넥터→앱. 온보딩 진행이 생기거나 바뀔 때 모든 기기에. 전체 교체. phase가 done·cancelled면 진행이 끝나 사라졌다",
+      "properties": {
+        "type": {"const": "soul.session"},
+        "session": {"$ref": "#/$defs/SoulSession"}
+      },
+      "required": ["type", "session"],
+      "additionalProperties": false
+    },
+    "SoulAnswer": {
+      "type": "object",
+      "description": "앱→커넥터. 지금 단계(current)의 답. text와 keep 중 하나. 비밀 모양이면 저장하지 않고 error(soul_secret_like), 같은 글을 confirmSecret: true로 다시 보내야 저장",
+      "properties": {
+        "type": {"const": "soul.answer"},
+        "sessionId": {"type": "string", "minLength": 1},
+        "stepId": {"enum": ["name", "persona", "user", "rules"]},
+        "text": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "keep": {"type": "boolean", "description": "true면 그대로 두기(기존 SOUL.md 내용 유지). 단계의 keepable이 true일 때만"},
+        "confirmSecret": {"type": "boolean"},
+        "baseRevision": {"type": "integer", "minimum": 0, "description": "앱이 본 SoulSession.revision. 다르면 error(soul_conflict)"}
+      },
+      "required": ["type", "sessionId", "stepId", "baseRevision"],
+      "additionalProperties": false
+    },
+    "SoulRevise": {
+      "type": "object",
+      "description": "앱→커넥터. 초안 다시 쓰기 요청(\"더 짧게\"). review(또는 첫 초안이 실패한 failed)에서. 진행당 10회. 비밀 검사는 soul.answer와 같다",
+      "properties": {
+        "type": {"const": "soul.revise"},
+        "sessionId": {"type": "string", "minLength": 1},
+        "instruction": {"type": "string", "minLength": 1, "maxLength": 500},
+        "confirmSecret": {"type": "boolean"},
+        "baseRevision": {"type": "integer", "minimum": 0, "description": "앱이 본 SoulSession.revision. 다르면 error(soul_conflict)"}
+      },
+      "required": ["type", "sessionId", "instruction", "baseRevision"],
+      "additionalProperties": false
+    },
+    "SoulApply": {
+      "type": "object",
+      "description": "앱→커넥터. 사용자가 확인한(고친) SOUL.md 전문을 저장. 미리보기 화면의 \"저장\"이 동의다(ADR-017·032)",
+      "properties": {
+        "type": {"const": "soul.apply"},
+        "sessionId": {"type": "string", "minLength": 1},
+        "content": {"type": "string", "minLength": 1, "description": "20,000자 이하, NUL·제어 문자(탭·줄바꿈 제외) 없음"},
+        "baseRevision": {"type": "integer", "minimum": 0, "description": "앱이 본 SoulSession.revision. 다르면 error(soul_conflict)"}
+      },
+      "required": ["type", "sessionId", "content", "baseRevision"],
+      "additionalProperties": false
+    },
+    "SoulKeep": {
+      "type": "object",
+      "description": "앱→커넥터. \"이대로 쓰기\"(confirmExisting에서). 파일을 쓰지 않고 done",
+      "properties": {
+        "type": {"const": "soul.keep"},
+        "sessionId": {"type": "string", "minLength": 1},
+        "displayName": {"type": "string", "minLength": 1, "maxLength": 40, "description": "없으면 분석의 이름 후보"},
+        "baseRevision": {"type": "integer", "minimum": 0, "description": "앱이 본 SoulSession.revision. 다르면 error(soul_conflict)"}
+      },
+      "required": ["type", "sessionId", "baseRevision"],
+      "additionalProperties": false
+    },
+    "SoulReask": {
+      "type": "object",
+      "description": "앱→커넥터. \"일부 고치기\"(confirmExisting에서). 4항목을 모두 묻는다",
+      "properties": {
+        "type": {"const": "soul.reask"},
+        "sessionId": {"type": "string", "minLength": 1},
+        "baseRevision": {"type": "integer", "minimum": 0, "description": "앱이 본 SoulSession.revision. 다르면 error(soul_conflict)"}
+      },
+      "required": ["type", "sessionId", "baseRevision"],
+      "additionalProperties": false
+    },
+    "SoulCancel": {
+      "type": "object",
+      "description": "앱→커넥터. \"나중에 하기\". onboarding이면 skipped, edit면 상태를 바꾸지 않는다. 진행은 지운다. 킬 스위치 중에도 받는다",
+      "properties": {
+        "type": {"const": "soul.cancel"},
+        "sessionId": {"type": "string", "minLength": 1}
+      },
+      "required": ["type", "sessionId"],
+      "additionalProperties": false
+    },
+    "SoulSession": {
+      "type": "object",
+      "description": "SOUL 온보딩 진행 하나(PROTOCOL.md §6C). 문구는 모두 커넥터 리소스에서 온다(앱에 하드코딩하지 않음)",
+      "properties": {
+        "sessionId": {"type": "string", "minLength": 1},
+        "agentId": {"type": "string", "minLength": 1},
+        "purpose": {"enum": ["onboarding", "edit"]},
+        "phase": {"enum": ["analyzing", "asking", "confirmExisting", "drafting", "review", "applying", "done", "cancelled", "failed"], "description": "failed=첫 초안을 만들지 못함(soul.revise로 다시 시도)"},
+        "revision": {"type": "integer", "minimum": 0, "description": "바뀔 때마다 +1"},
+        "existing": {"$ref": "#/$defs/SoulExisting"},
+        "covered": {"type": "array", "items": {"enum": ["name", "persona", "user", "rules"]}, "description": "기존 SOUL.md에 이미 있어 묻지 않는 항목"},
+        "steps": {"type": "array", "items": {"$ref": "#/$defs/SoulStep"}, "description": "물을 단계, 순서대로"},
+        "current": {"enum": ["name", "persona", "user", "rules"], "description": "다음에 답할 단계. asking이 아니면 없음"},
+        "displayName": {"type": "string", "minLength": 1, "maxLength": 40},
+        "draft": {"$ref": "#/$defs/SoulDraft"},
+        "texts": {"$ref": "#/$defs/SoulTexts"},
+        "error": {"$ref": "#/$defs/SoulError"}
+      },
+      "required": ["sessionId", "agentId", "purpose", "phase", "revision", "existing", "covered", "steps", "texts"],
+      "additionalProperties": false
+    },
+    "SoulExisting": {
+      "type": "object",
+      "description": "진행을 시작할 때 읽은 SOUL.md",
+      "properties": {
+        "exists": {"type": "boolean"},
+        "isDefault": {"type": "boolean", "description": "고치지 않은 에이전트 기본 문구(또는 없음·빈 파일). 분석 없이 4항목을 묻고 초안에 넘기지 않는다"},
+        "chars": {"type": "integer", "minimum": 0},
+        "tooLarge": {"type": "boolean", "description": "20,000자 초과: 분석하지 않고 이대로 쓰기 / 처음부터 다시 쓰기만"},
+        "content": {"type": "string", "description": "전문. confirmExisting·review에서만, 20,000자 이하일 때만"}
+      },
+      "required": ["exists", "isDefault", "chars", "tooLarge"],
+      "additionalProperties": false
+    },
+    "SoulStep": {
+      "type": "object",
+      "properties": {
+        "id": {"enum": ["name", "persona", "user", "rules"]},
+        "prompt": {"type": "string", "minLength": 1},
+        "hint": {"type": "string"},
+        "suggestions": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "maxChars": {"type": "integer", "minimum": 1, "maximum": 2000},
+        "keepable": {"type": "boolean", "description": "\"그대로 두기\"를 보일지(기존 SOUL.md를 초안에 넘길 때만)"},
+        "answer": {"type": "string", "description": "받은 답. 그대로 두기면 없고 kept가 true"},
+        "kept": {"type": "boolean"}
+      },
+      "required": ["id", "prompt", "suggestions", "maxChars", "keepable"],
+      "additionalProperties": false
+    },
+    "SoulDraft": {
+      "type": "object",
+      "description": "review에서. 초안 전문은 진행에만 있고 대화 기록에는 남지 않는다",
+      "properties": {
+        "content": {"type": "string"},
+        "warnings": {"type": "array", "items": {"enum": ["secret_like", "too_large"]}},
+        "revisesLeft": {"type": "integer", "minimum": 0}
+      },
+      "required": ["content", "warnings", "revisesLeft"],
+      "additionalProperties": false
+    },
+    "SoulTexts": {
+      "type": "object",
+      "description": "고정 화면(확인·미리보기)의 커넥터 문구",
+      "properties": {
+        "confirmExisting": {"type": "string", "minLength": 1},
+        "keep": {"type": "string", "minLength": 1},
+        "reask": {"type": "string", "minLength": 1},
+        "later": {"type": "string", "minLength": 1},
+        "consent": {"type": "string", "minLength": 1},
+        "secretWarning": {"type": "string", "minLength": 1},
+        "tooLarge": {"type": "string", "minLength": 1}
+      },
+      "required": ["confirmExisting", "keep", "reask", "later", "consent", "secretWarning", "tooLarge"],
+      "additionalProperties": false
+    },
+    "SoulError": {
+      "type": "object",
+      "description": "마지막 실패(초안 실패 등). 다음 변경 때 사라진다",
+      "properties": {
+        "code": {"type": "string", "minLength": 1},
+        "message": {"type": "string"}
+      },
+      "required": ["code", "message"],
       "additionalProperties": false
     }
   }

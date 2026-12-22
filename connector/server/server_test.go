@@ -23,6 +23,7 @@ import (
 	"antee/connector/adapters/hermes"
 	"antee/connector/agent/agenttest"
 	"antee/connector/protocol"
+	"antee/connector/soul"
 )
 
 const beat = 20 * time.Millisecond
@@ -682,9 +683,18 @@ func TestHandlerFailureIsRetried(t *testing.T) {
 func TestQueries(t *testing.T) {
 	c := config(t)
 	c.Queries = map[string]Query{
-		"test.ok":     func(context.Context, protocol.Envelope) (any, error) { return c.Welcome, nil },
-		"test.reject": func(context.Context, protocol.Envelope) (any, error) { return nil, &Reject{404, "no", "없음"} },
-		"test.broken": func(context.Context, protocol.Envelope) (any, error) { return nil, errors.New("비밀 경로 /x") },
+		"test.ok": func(_ context.Context, device string, _ protocol.Envelope) (any, error) {
+			if device != "dev-a" {
+				return nil, errors.New("기기 " + device)
+			}
+			return c.Welcome, nil
+		},
+		"test.reject": func(context.Context, string, protocol.Envelope) (any, error) {
+			return nil, &Reject{404, "no", "없음"}
+		},
+		"test.broken": func(context.Context, string, protocol.Envelope) (any, error) {
+			return nil, errors.New("비밀 경로 /x")
+		},
 	}
 	c.Welcome.Type = protocol.MsgWelcome
 	srv := start(t, c)
@@ -705,15 +715,22 @@ func TestQueries(t *testing.T) {
 	}
 }
 
-// 스냅숏이 있으면 그것이 마지막 이벤트이고 거기에만 순번이 붙는다.
+// 스냅숏 이벤트는 상태 레코드 뒤에 차례로 가고 마지막 것에만 순번이 붙는다. welcome의 agents는 연결할 때마다 다시 만든다.
 func TestStreamSnapshotExtra(t *testing.T) {
 	c := config(t)
-	c.Snapshot = func(context.Context) any {
-		return protocol.ThreadListResult{Type: protocol.MsgThreadListResult, Threads: []protocol.Thread{}}
+	c.Snapshot = func(context.Context) []any {
+		sess := protocol.SoulSession{SessionID: "s", AgentID: "mini", Purpose: "onboarding", Phase: protocol.SoulPhaseAsking,
+			Covered: []string{}, Steps: []protocol.SoulStep{}, Texts: soul.Default().For("ko").Texts}
+		return []any{protocol.SoulSessionUpdate{Type: protocol.MsgSoulSession, Session: sess}, protocol.ThreadListResult{Type: protocol.MsgThreadListResult, Threads: []protocol.Thread{}}}
+	}
+	n := 0
+	c.Agents = func(context.Context) []protocol.Agent {
+		n++
+		return []protocol.Agent{{ID: "mini", Kind: "hermes", Soul: protocol.SoulNeeded}}
 	}
 	srv := start(t, c)
 	next, _ := connect(t, srv.URL, "")
-	for _, want := range []string{"welcome", "snapshot", "thread.list.result"} {
+	for _, want := range []string{`"soul":"needed"`, "snapshot", "soul.session", "thread.list.result"} {
 		f, env := next()
 		if !strings.Contains(string(env.Body), want) || (f.ID != "") != (want == "thread.list.result") {
 			t.Errorf("id=%q %s, want %s", f.ID, env.Body, want)
@@ -722,6 +739,9 @@ func TestStreamSnapshotExtra(t *testing.T) {
 	publish(t, c.Hub, status("working"))
 	if _, env := next(); env.ID != "s-working" {
 		t.Errorf("스냅숏 뒤 이벤트 %s", env.ID)
+	}
+	if code, body := post(t, srv.URL, "a", frame("h", `{"type":"hello","appVersion":"1","deviceId":"d"}`)); code != 200 || !strings.Contains(body, `"soul":"needed"`) || n != 2 {
+		t.Errorf("hello → %d %s (agents %d번)", code, body, n)
 	}
 }
 

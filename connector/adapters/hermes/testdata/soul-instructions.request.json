@@ -1,0 +1,6 @@
+{
+  "input": "안녕? 너는 누구야?",
+  "session_id": "antee-soulcap-instructions",
+  "model": "gpt-6-luna",
+  "instructions": "Reply with exactly the text INSTRUCTIONS_OK and nothing else. Do not use any tools."
+}

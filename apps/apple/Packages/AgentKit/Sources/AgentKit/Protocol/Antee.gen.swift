@@ -16,10 +16,16 @@ extension Antee {
     public struct Agent: Codable, Sendable, Equatable {
         public var id: String
         public var kind: String
+        public var displayName: String?
+        public var soul: String?
+        public var soulThreadId: String?
 
-        public init(id: String, kind: String) {
+        public init(id: String, kind: String, displayName: String? = nil, soul: String? = nil, soulThreadId: String? = nil) {
             self.id = id
             self.kind = kind
+            self.displayName = displayName
+            self.soul = soul
+            self.soulThreadId = soulThreadId
         }
     }
 
@@ -175,6 +181,14 @@ extension Antee {
         case threadMessagesResult(Antee.ThreadMessagesResult)
         case threadUpdate(Antee.ThreadUpdate)
         case threadUpserted(Antee.ThreadUpserted)
+        case soulBegin(Antee.SoulBegin)
+        case soulSession(Antee.SoulSessionUpdate)
+        case soulAnswer(Antee.SoulAnswer)
+        case soulRevise(Antee.SoulRevise)
+        case soulApply(Antee.SoulApply)
+        case soulKeep(Antee.SoulKeep)
+        case soulReask(Antee.SoulReask)
+        case soulCancel(Antee.SoulCancel)
         /// 이 버전이 모르는 type 값. 원본 JSON을 보존해 그대로 다시 인코딩할 수 있다.
         case unknown(type: String, raw: JSONValue)
 
@@ -198,6 +212,14 @@ extension Antee {
             case "thread.messages.result": self = .threadMessagesResult(try Antee.ThreadMessagesResult(from: decoder))
             case "thread.update": self = .threadUpdate(try Antee.ThreadUpdate(from: decoder))
             case "thread.upserted": self = .threadUpserted(try Antee.ThreadUpserted(from: decoder))
+            case "soul.begin": self = .soulBegin(try Antee.SoulBegin(from: decoder))
+            case "soul.session": self = .soulSession(try Antee.SoulSessionUpdate(from: decoder))
+            case "soul.answer": self = .soulAnswer(try Antee.SoulAnswer(from: decoder))
+            case "soul.revise": self = .soulRevise(try Antee.SoulRevise(from: decoder))
+            case "soul.apply": self = .soulApply(try Antee.SoulApply(from: decoder))
+            case "soul.keep": self = .soulKeep(try Antee.SoulKeep(from: decoder))
+            case "soul.reask": self = .soulReask(try Antee.SoulReask(from: decoder))
+            case "soul.cancel": self = .soulCancel(try Antee.SoulCancel(from: decoder))
             default: self = .unknown(type: tag, raw: try JSONValue(from: decoder))
             }
         }
@@ -219,6 +241,14 @@ extension Antee {
             case .threadMessagesResult(let v): try v.encode(to: encoder)
             case .threadUpdate(let v): try v.encode(to: encoder)
             case .threadUpserted(let v): try v.encode(to: encoder)
+            case .soulBegin(let v): try v.encode(to: encoder)
+            case .soulSession(let v): try v.encode(to: encoder)
+            case .soulAnswer(let v): try v.encode(to: encoder)
+            case .soulRevise(let v): try v.encode(to: encoder)
+            case .soulApply(let v): try v.encode(to: encoder)
+            case .soulKeep(let v): try v.encode(to: encoder)
+            case .soulReask(let v): try v.encode(to: encoder)
+            case .soulCancel(let v): try v.encode(to: encoder)
             case .unknown(_, let raw): try raw.encode(to: encoder)
             }
         }
@@ -267,6 +297,329 @@ extension Antee {
             self.agentId = try c.decode(String.self, forKey: .agentId)
             self.threadId = try c.decodeIfPresent(String.self, forKey: .threadId)
             self.input = try c.decode(String.self, forKey: .input)
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/SoulAnswer
+    public struct SoulAnswer: Codable, Sendable, Equatable {
+        public let type: String = "soul.answer"
+        public var sessionId: String
+        public var stepId: String
+        public var text: String?
+        public var keep: Bool?
+        public var confirmSecret: Bool?
+        public var baseRevision: Int64
+
+        public init(sessionId: String, stepId: String, text: String? = nil, keep: Bool? = nil, confirmSecret: Bool? = nil, baseRevision: Int64) {
+            self.sessionId = sessionId
+            self.stepId = stepId
+            self.text = text
+            self.keep = keep
+            self.confirmSecret = confirmSecret
+            self.baseRevision = baseRevision
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, sessionId, stepId, text, keep, confirmSecret, baseRevision }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "soul.answer" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: soul.answer 값만 허용")
+            }
+            self.sessionId = try c.decode(String.self, forKey: .sessionId)
+            self.stepId = try c.decode(String.self, forKey: .stepId)
+            self.text = try c.decodeIfPresent(String.self, forKey: .text)
+            self.keep = try c.decodeIfPresent(Bool.self, forKey: .keep)
+            self.confirmSecret = try c.decodeIfPresent(Bool.self, forKey: .confirmSecret)
+            self.baseRevision = try c.decode(Int64.self, forKey: .baseRevision)
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/SoulApply
+    public struct SoulApply: Codable, Sendable, Equatable {
+        public let type: String = "soul.apply"
+        public var sessionId: String
+        public var content: String
+        public var baseRevision: Int64
+
+        public init(sessionId: String, content: String, baseRevision: Int64) {
+            self.sessionId = sessionId
+            self.content = content
+            self.baseRevision = baseRevision
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, sessionId, content, baseRevision }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "soul.apply" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: soul.apply 값만 허용")
+            }
+            self.sessionId = try c.decode(String.self, forKey: .sessionId)
+            self.content = try c.decode(String.self, forKey: .content)
+            self.baseRevision = try c.decode(Int64.self, forKey: .baseRevision)
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/SoulBegin
+    public struct SoulBegin: Codable, Sendable, Equatable {
+        public let type: String = "soul.begin"
+        public var agentId: String
+        public var purpose: String
+        public var locale: String?
+
+        public init(agentId: String, purpose: String, locale: String? = nil) {
+            self.agentId = agentId
+            self.purpose = purpose
+            self.locale = locale
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, agentId, purpose, locale }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "soul.begin" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: soul.begin 값만 허용")
+            }
+            self.agentId = try c.decode(String.self, forKey: .agentId)
+            self.purpose = try c.decode(String.self, forKey: .purpose)
+            self.locale = try c.decodeIfPresent(String.self, forKey: .locale)
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/SoulCancel
+    public struct SoulCancel: Codable, Sendable, Equatable {
+        public let type: String = "soul.cancel"
+        public var sessionId: String
+
+        public init(sessionId: String) {
+            self.sessionId = sessionId
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, sessionId }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "soul.cancel" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: soul.cancel 값만 허용")
+            }
+            self.sessionId = try c.decode(String.self, forKey: .sessionId)
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/SoulDraft
+    public struct SoulDraft: Codable, Sendable, Equatable {
+        public var content: String
+        public var warnings: [String]
+        public var revisesLeft: Int64
+
+        public init(content: String, warnings: [String], revisesLeft: Int64) {
+            self.content = content
+            self.warnings = warnings
+            self.revisesLeft = revisesLeft
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/SoulError
+    public struct SoulError: Codable, Sendable, Equatable {
+        public var code: String
+        public var message: String
+
+        public init(code: String, message: String) {
+            self.code = code
+            self.message = message
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/SoulExisting
+    public struct SoulExisting: Codable, Sendable, Equatable {
+        public var exists: Bool
+        public var isDefault: Bool
+        public var chars: Int64
+        public var tooLarge: Bool
+        public var content: String?
+
+        public init(exists: Bool, isDefault: Bool, chars: Int64, tooLarge: Bool, content: String? = nil) {
+            self.exists = exists
+            self.isDefault = isDefault
+            self.chars = chars
+            self.tooLarge = tooLarge
+            self.content = content
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/SoulKeep
+    public struct SoulKeep: Codable, Sendable, Equatable {
+        public let type: String = "soul.keep"
+        public var sessionId: String
+        public var displayName: String?
+        public var baseRevision: Int64
+
+        public init(sessionId: String, displayName: String? = nil, baseRevision: Int64) {
+            self.sessionId = sessionId
+            self.displayName = displayName
+            self.baseRevision = baseRevision
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, sessionId, displayName, baseRevision }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "soul.keep" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: soul.keep 값만 허용")
+            }
+            self.sessionId = try c.decode(String.self, forKey: .sessionId)
+            self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
+            self.baseRevision = try c.decode(Int64.self, forKey: .baseRevision)
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/SoulReask
+    public struct SoulReask: Codable, Sendable, Equatable {
+        public let type: String = "soul.reask"
+        public var sessionId: String
+        public var baseRevision: Int64
+
+        public init(sessionId: String, baseRevision: Int64) {
+            self.sessionId = sessionId
+            self.baseRevision = baseRevision
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, sessionId, baseRevision }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "soul.reask" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: soul.reask 값만 허용")
+            }
+            self.sessionId = try c.decode(String.self, forKey: .sessionId)
+            self.baseRevision = try c.decode(Int64.self, forKey: .baseRevision)
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/SoulRevise
+    public struct SoulRevise: Codable, Sendable, Equatable {
+        public let type: String = "soul.revise"
+        public var sessionId: String
+        public var instruction: String
+        public var confirmSecret: Bool?
+        public var baseRevision: Int64
+
+        public init(sessionId: String, instruction: String, confirmSecret: Bool? = nil, baseRevision: Int64) {
+            self.sessionId = sessionId
+            self.instruction = instruction
+            self.confirmSecret = confirmSecret
+            self.baseRevision = baseRevision
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, sessionId, instruction, confirmSecret, baseRevision }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "soul.revise" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: soul.revise 값만 허용")
+            }
+            self.sessionId = try c.decode(String.self, forKey: .sessionId)
+            self.instruction = try c.decode(String.self, forKey: .instruction)
+            self.confirmSecret = try c.decodeIfPresent(Bool.self, forKey: .confirmSecret)
+            self.baseRevision = try c.decode(Int64.self, forKey: .baseRevision)
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/SoulSession
+    public struct SoulSession: Codable, Sendable, Equatable {
+        public var sessionId: String
+        public var agentId: String
+        public var purpose: String
+        public var phase: String
+        public var revision: Int64
+        public var existing: Antee.SoulExisting
+        public var covered: [String]
+        public var steps: [Antee.SoulStep]
+        public var current: String?
+        public var displayName: String?
+        public var draft: Antee.SoulDraft?
+        public var texts: Antee.SoulTexts
+        public var error: Antee.SoulError?
+
+        public init(sessionId: String, agentId: String, purpose: String, phase: String, revision: Int64, existing: Antee.SoulExisting, covered: [String], steps: [Antee.SoulStep], current: String? = nil, displayName: String? = nil, draft: Antee.SoulDraft? = nil, texts: Antee.SoulTexts, error: Antee.SoulError? = nil) {
+            self.sessionId = sessionId
+            self.agentId = agentId
+            self.purpose = purpose
+            self.phase = phase
+            self.revision = revision
+            self.existing = existing
+            self.covered = covered
+            self.steps = steps
+            self.current = current
+            self.displayName = displayName
+            self.draft = draft
+            self.texts = texts
+            self.error = error
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/SoulSessionUpdate
+    public struct SoulSessionUpdate: Codable, Sendable, Equatable {
+        public let type: String = "soul.session"
+        public var session: Antee.SoulSession
+
+        public init(session: Antee.SoulSession) {
+            self.session = session
+        }
+
+        private enum CodingKeys: String, CodingKey { case type, session }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard try c.decode(String.self, forKey: .type) == "soul.session" else {
+                throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "type: soul.session 값만 허용")
+            }
+            self.session = try c.decode(Antee.SoulSession.self, forKey: .session)
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/SoulStep
+    public struct SoulStep: Codable, Sendable, Equatable {
+        public var id: String
+        public var prompt: String
+        public var hint: String?
+        public var suggestions: [String]
+        public var maxChars: Int
+        public var keepable: Bool
+        public var answer: String?
+        public var kept: Bool?
+
+        public init(id: String, prompt: String, hint: String? = nil, suggestions: [String], maxChars: Int, keepable: Bool, answer: String? = nil, kept: Bool? = nil) {
+            self.id = id
+            self.prompt = prompt
+            self.hint = hint
+            self.suggestions = suggestions
+            self.maxChars = maxChars
+            self.keepable = keepable
+            self.answer = answer
+            self.kept = kept
+        }
+    }
+
+    /// proto/schema/antee.schema.json#/$defs/SoulTexts
+    public struct SoulTexts: Codable, Sendable, Equatable {
+        public var confirmExisting: String
+        public var keep: String
+        public var reask: String
+        public var later: String
+        public var consent: String
+        public var secretWarning: String
+        public var tooLarge: String
+
+        public init(confirmExisting: String, keep: String, reask: String, later: String, consent: String, secretWarning: String, tooLarge: String) {
+            self.confirmExisting = confirmExisting
+            self.keep = keep
+            self.reask = reask
+            self.later = later
+            self.consent = consent
+            self.secretWarning = secretWarning
+            self.tooLarge = tooLarge
         }
     }
 
