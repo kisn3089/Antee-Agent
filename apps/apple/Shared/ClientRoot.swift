@@ -13,6 +13,9 @@ final class AnteeClient {
     private(set) var chat = ChatStore(defaults: .standard) // 읽음 표시는 이 기기에 남긴다
     @ObservationIgnored private var stream: Task<Void, Never>?
     @ObservationIgnored private var streamSession: URLSession?
+    /// 큐·조회 POST의 응답 대기(초). 기본 60초는 `soul.apply`(커넥터가 SOUL.md 쓰기 최대 30초 + refresh-prompts 최대 30초 + 저장 뒤 응답,
+    /// PROTOCOL.md §6C)보다 짧을 수 있어 늘린다. 시간이 지나도 큐가 같은 봉투를 다시 보내고 커넥터가 봉투 id로 한 번만 처리한다.
+    static let postTimeout: TimeInterval = 120
 
     /// 커넥터 스트림을 연다. 세션(노드 재생성마다 바뀜)이 같으면 아무것도 안 한다. 화면이 사라져도 스트림은 계속된다:
     /// 앱 수명의 Task라 역할 전환·창 닫기로 끊기지 않는다. 세션이 바뀌면 이전 스트림을 끊고 이어 받는다(ChatStore가 SSE 순번을 기억).
@@ -21,7 +24,7 @@ final class AnteeClient {
         stream?.cancel()
         streamSession = session
         let chat = chat
-        stream = Task { await chat.run(transport: URLSessionTransport(baseURL: URL(string: "https://\(host)/")!, session: session)) }
+        stream = Task { await chat.run(transport: URLSessionTransport(baseURL: URL(string: "https://\(host)/")!, session: session, postTimeout: Self.postTimeout)) }
     }
 
     func unpair() {

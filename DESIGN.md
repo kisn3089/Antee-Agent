@@ -1303,7 +1303,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
   - 온보딩 답은 대화 기록에 남고 삭제 기능이 없다(보관은 숨기기만). 비밀 모양 검사가 첫 방어선이다.
 - 구현 PR 나누기(제안):
   1. **proto + 커넥터:** `proto/schema/antee.schema.json`에 `soul.*`·`SoulSession`, `Agent`에 `displayName`·`soul`·`soulThreadId` 추가 → Go·Swift 생성 코드 함께 갱신. 커넥터 `soul` 패키지(상태 저장, 온보딩 대화 기록(기존 `store` 계약), `run.start` 거절, 단계 리소스·i18n, 진행·revision, 검증·백업·원자적 쓰기·refresh, 접근 로그, 상태 레코드), Hermes `Persona` 구현, 계약 테스트. 그 전에 §14-33 캡처를 `connector/adapters/hermes/testdata/`에 저장.
-  2. **앱:** AgentKit `SoulStore`(순수 로직, `soul.session` 반영·테스트), `Shared/` 온보딩 채팅 화면(범용 단계 렌더러, 사이드바의 온보딩 대화와 같은 기록을 그림, "나중에 하기") + 고정 미리보기·저장 화면 + "이대로 쓰기" 화면, 설정의 "에이전트 성격 고치기", `displayName` 표시. iOS·macOS 클라이언트가 같은 화면을 쓴다(ADR-028).
+  2. **앱:** AgentKit `SoulStore`(순수 로직, `soul.session` 반영·테스트), `Shared/` 온보딩 채팅 화면(범용 단계 렌더러: `SoulSession.steps`의 질문·답을 말풍선으로 그림. 사이드바의 온보딩 대화는 커넥터가 남긴 같은 질문·답 기록을 대화 화면이 읽기 전용으로 그림, "나중에 하기") + 고정 미리보기·저장 화면 + "이대로 쓰기" 화면, 설정의 "에이전트 성격 고치기", `displayName` 표시. iOS·macOS 클라이언트가 같은 화면을 쓴다(ADR-028).
   3. (선택) 백업 목록·되돌리기, 단계 문구 다듬기.
 
 ## 13. 용어집

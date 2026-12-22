@@ -1,7 +1,8 @@
 // 에이전트 성격 정하기(SOUL.md 온보딩) 화면(DESIGN.md ADR-032·§8.10, PROTOCOL.md §6C). iOS·macOS 클라이언트 공용(ADR-028).
-// 커넥터의 SoulSession을 그대로 그린다(SoulStore.screen): 질문·도움말·보기·버튼 이름·동의·경고 문구는 모두 커넥터가 준 것이다.
+// 커넥터의 SoulSession을 그대로 그린다(SoulStore.screen): 질문 단계는 `session.steps`(앞 단계의 질문·답 + 지금 질문)를 말풍선으로 그리고,
+// 사이드바 "에이전트 성격 정하기" 대화의 기록(thread.messages)은 읽지 않는다. 질문·도움말·보기·버튼 이름·동의·경고 문구는 모두 커넥터가 준 것이다.
 // 초안 미리보기·저장은 고정 네이티브 화면이다(생성형 UI 금지, GENERATIVE-UI.md §1-4). "저장"이 SOUL.md를 바꾸는 동의다.
-// 답·SOUL.md 전문은 화면 상태에만 두고 로그에 남기지 않는다.
+// 입력 중인 답·고친 전문은 SoulStore 메모리에 두고(큐 대기·재연결에도 남음) 로그에 남기지 않는다.
 import AgentKit
 import SwiftUI
 
@@ -13,8 +14,8 @@ struct SoulOnboardingView: View {
 
     private var soul: SoulStore { chat.soul }
     private var session: Antee.SoulSession? { soul.sessions[agentId] }
-    /// 보낼 수 있는가. 끊겼거나 보내는 중이면 버튼을 막는다(soul.*는 큐에 넣지 않고 바로 보낸다, SoulStore).
-    private var canAct: Bool { chat.connection == .connected && !soul.sending }
+    /// 보낼 수 있는가. 앞 요청이 아직 커넥터에 닿지 않았으면(큐 대기) 막는다. 끊겨 있어도 큐에 넣어 두고 재연결 때 보낸다(SoulStore).
+    private var canAct: Bool { !soul.sending }
 
     var body: some View {
         content
@@ -25,7 +26,8 @@ struct SoulOnboardingView: View {
                 if soul.needsBegin(agentId), chat.connection == .connected { await soul.beginIfNeeded(agentId) }
             }
             .alert("민감한 정보일 수 있어요", isPresented: .init(get: { soul.secretCheck?.agentId == agentId }, set: { if !$0 { soul.dismissSecret() } })) {
-                Button("그대로 보내기") { Task { await soul.confirmSecret() } }
+                // 무엇이 일어나는지 드러나게: 저장(soul.apply)이면 SOUL.md에 그대로 저장된다.
+                Button(soul.secretCheck?.isSave == true ? "그대로 저장" : "그대로 보내기") { soul.confirmSecret() }
                 Button("고치기", role: .cancel) { soul.dismissSecret() }
             } message: {
                 Text(soul.secretCheck?.message ?? "")
@@ -47,13 +49,15 @@ struct SoulOnboardingView: View {
             }
         case .working:
             VStack(spacing: 12) {
-                ProgressView()
-                // 진행 문구는 커넥터 상태 레코드 `soul`의 msg(분석·초안 중). 아바타·워치도 같은 레코드를 본다.
-                if let msg = chat.status.children(of: agentId).first(where: { $0.id == "soul" })?.msg { Text(msg).foregroundStyle(.secondary) }
+                VStack(spacing: 12) {
+                    ProgressView()
+                    // 진행 문구는 커넥터 상태 레코드 `soul`의 msg(분석·초안 중). 아바타·워치도 같은 레코드를 본다.
+                    if let msg = chat.status.children(of: agentId).first(where: { $0.id == "soul" })?.msg { Text(msg).foregroundStyle(.secondary) }
+                }
+                .accessibilityElement(children: .combine) // 진행 표시만 묶는다: 아래 알림의 닫기 버튼은 따로 누를 수 있게
                 notices
             }
             .padding()
-            .accessibilityElement(children: .combine)
         case .asking(let step):
             if let session { SoulAskingView(session: session, step: step, canAct: canAct, agentId: agentId) { notices } }
         case .confirmExisting:
@@ -65,12 +69,18 @@ struct SoulOnboardingView: View {
         }
     }
 
-    /// 커넥터가 알린 오류(soul_changed, soul_refresh_failed, store_failed 등)와 진행 안의 오류(soul_tool_refused, soul_draft_failed).
+    /// 커넥터가 알린 오류(soul_changed, soul_refresh_failed, store_failed 등)와 진행 안의 오류(soul_tool_refused, soul_draft_failed), 큐 대기.
     @ViewBuilder private var notices: some View {
+        if soul.sending {
+            Label("보내는 중... 연결되면 보냅니다.", systemImage: "arrow.up.circle")
+                .foregroundStyle(.secondary)
+                .font(.footnote)
+        }
         if let error = session?.error {
             Label(error.message, systemImage: "exclamationmark.triangle")
                 .foregroundStyle(.red)
                 .font(.footnote)
+                .onChange(of: error.message, initial: true) { _, m in AccessibilityNotification.Announcement(m).post() }
         }
         if let notice = soul.notice, notice.agentId == agentId {
             HStack(alignment: .firstTextBaseline) {
@@ -84,7 +94,8 @@ struct SoulOnboardingView: View {
                 .accessibilityLabel("알림 닫기")
             }
             .font(.footnote)
-            .onAppear { AccessibilityNotification.Announcement(notice.message).post() } // 화면 Text만 바뀌면 VoiceOver가 읽지 않는다
+            // 화면 Text만 바뀌면 VoiceOver가 읽지 않는다. 알림이 바뀔 때마다(같은 자리에 새 알림) 다시 읽는다.
+            .onChange(of: notice.id, initial: true) { AccessibilityNotification.Announcement(notice.message).post() }
         }
     }
 
@@ -100,11 +111,11 @@ struct SoulOnboardingView: View {
             .accessibilityAddTraits(.isHeader)
             Spacer()
             // "나중에 하기"는 늘 있다(ADR-032). 저장 중에는 커넥터가 취소를 받지 않는다.
-            Button { Task { await soul.later(agentId) } } label: {
+            Button { soul.later(agentId) } label: {
                 Text(session?.texts.later ?? "나중에 하기").frame(minHeight: 44)
             }
             .buttonStyle(.bordered)
-            .disabled(soul.sending || session?.phase == "applying")
+            .disabled(session?.phase == "applying")
         }
         .padding(.horizontal)
         .padding(.vertical, 6)
@@ -119,8 +130,11 @@ private struct SoulAskingView<Notices: View>: View {
     let agentId: String
     @ViewBuilder let notices: Notices
     @Environment(ChatStore.self) private var chat
-    @State private var text = ""
     @FocusState private var focused: Bool
+
+    /// 입력 중인 답. 화면이 다시 만들어져도(재연결·큐 대기) 남게 SoulStore 메모리에 둔다.
+    private var text: String { chat.soul.answerText(agentId) }
+    private var textBinding: Binding<String> { Binding(get: { chat.soul.answerText(agentId) }, set: { chat.soul.setAnswerText(agentId, $0) }) }
 
     var body: some View {
         let shown = session.steps.prefix { $0.id != step.id } + [step]
@@ -146,7 +160,7 @@ private struct SoulAskingView<Notices: View>: View {
         }
         .defaultScrollAnchor(.bottom)
         .floatingBar(edge: .bottom) { inputBar }
-        .id(step.id) // 다음 단계로 넘어가면 입력을 비운다(답이 거절되면 그대로 남아 다시 보낼 수 있다)
+        .id(step.id) // 다음 단계면 스크롤·포커스를 새로. 입력 글은 단계별로 SoulStore에 있다
     }
 
     private var tooLong: Bool { text.count > step.maxChars }
@@ -157,7 +171,7 @@ private struct SoulAskingView<Notices: View>: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
                         ForEach(step.suggestions, id: \.self) { s in
-                            Button { text = s } label: { Text(s).frame(minHeight: 44) }
+                            Button { chat.soul.setAnswerText(agentId, s) } label: { Text(s).frame(minHeight: 44) }
                                 .buttonStyle(.bordered)
                                 .accessibilityHint("입력란에 넣습니다.")
                         }
@@ -165,7 +179,7 @@ private struct SoulAskingView<Notices: View>: View {
                 }
             }
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("답", text: $text, axis: .vertical)
+                TextField("답", text: textBinding, axis: .vertical)
                     .lineLimit(1...5)
                     .textFieldStyle(.plain)
                     .focused($focused)
@@ -184,7 +198,7 @@ private struct SoulAskingView<Notices: View>: View {
             }
             HStack {
                 if step.keepable {
-                    Button { Task { await chat.soul.answer(agentId, keep: true) } } label: { Text("그대로 두기").frame(minHeight: 44) }
+                    Button { chat.soul.answer(agentId, keep: true) } label: { Text("그대로 두기").frame(minHeight: 44) }
                         .buttonStyle(.bordered)
                         .disabled(!canAct)
                 }
@@ -205,7 +219,7 @@ private struct SoulAskingView<Notices: View>: View {
 
     private func send() {
         guard canSend else { return }
-        Task { await chat.soul.answer(agentId, text: text) }
+        chat.soul.answer(agentId)
     }
 }
 
@@ -230,11 +244,11 @@ private struct SoulConfirmView<Notices: View>: View {
                     .frame(minHeight: 44)
                 notices
                 VStack(spacing: 8) {
-                    Button { Task { await chat.soul.keepExisting(agentId, displayName: name) } } label: {
+                    Button { chat.soul.keepExisting(agentId, displayName: name) } label: {
                         Text(session.texts.keep).frame(maxWidth: .infinity, minHeight: 44)
                     }
                     .buttonStyle(.borderedProminent)
-                    Button { Task { await chat.soul.reask(agentId) } } label: {
+                    Button { chat.soul.reask(agentId) } label: {
                         Text(session.texts.reask).frame(maxWidth: .infinity, minHeight: 44)
                     }
                     .buttonStyle(.bordered)
@@ -250,6 +264,7 @@ private struct SoulConfirmView<Notices: View>: View {
 }
 
 /// 초안 미리보기·고치기·저장(고정 네이티브 화면). draft가 nil이면 첫 초안 실패(failed): 다시 쓰기 요청만 보인다.
+/// 동의 문구와 "저장"은 아래 막대에 두어 키보드가 올라와도 가리지 않는다.
 private struct SoulReviewView<Notices: View>: View {
     let session: Antee.SoulSession
     let draft: Antee.SoulDraft?
@@ -257,8 +272,11 @@ private struct SoulReviewView<Notices: View>: View {
     let agentId: String
     @ViewBuilder let notices: Notices
     @Environment(ChatStore.self) private var chat
-    @State private var edited = ""
     @State private var instruction = ""
+    @FocusState private var editing: Bool
+
+    /// 고친 전문. 저장 실패(review → applying → review)·재연결로 화면이 다시 만들어져도 남게 SoulStore 메모리에 둔다.
+    private var edited: Binding<String> { Binding(get: { chat.soul.reviewText(agentId) }, set: { chat.soul.setReviewText(agentId, $0) }) }
 
     var body: some View {
         ScrollView {
@@ -271,7 +289,8 @@ private struct SoulReviewView<Notices: View>: View {
                             .font(.footnote)
                     }
                     Text("미리보기").font(.headline).accessibilityAddTraits(.isHeader)
-                    TextEditor(text: $edited)
+                    TextEditor(text: edited)
+                        .focused($editing)
                         .frame(minHeight: 260)
                         .scrollContentBackground(.hidden)
                         .padding(8)
@@ -280,21 +299,39 @@ private struct SoulReviewView<Notices: View>: View {
                 }
                 SoulExistingView(existing: session.existing)
                 revise(left: draft?.revisesLeft)
-                if draft != nil {
-                    Text(session.texts.consent).font(.footnote).foregroundStyle(.secondary)
-                    Button { Task { await chat.soul.save(agentId, content: edited) } } label: {
-                        Text("저장").frame(maxWidth: .infinity, minHeight: 44)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canAct || edited.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) // Return 키 단축키는 두지 않는다: 입력란의 Return이 저장(동의)이 되지 않게
-                }
             }
             .padding()
             .frame(maxWidth: 680)
             .frame(maxWidth: .infinity)
         }
-        // 새 초안이 오면 고친 글을 그 초안으로 바꾼다. 같은 초안이면(다른 필드만 바뀜) 고친 글을 그대로 둔다.
-        .task(id: draft?.content) { edited = draft?.content ?? "" }
+        .scrollDismissesKeyboard(.interactively)
+        .floatingBar(edge: .bottom) { if draft != nil { saveBar } }
+        #if os(iOS)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("완료") { editing = false }
+            }
+        }
+        #endif
+    }
+
+    private var saveBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(session.texts.consent).font(.footnote).foregroundStyle(.secondary)
+            Button {
+                editing = false
+                chat.soul.save(agentId)
+            } label: {
+                Text("저장").frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!canAct || chat.soul.reviewText(agentId).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) // Return 키 단축키는 두지 않는다: 입력란의 Return이 저장(동의)이 되지 않게
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 680)
+        .frame(maxWidth: .infinity)
     }
 
     /// "더 짧게" 같은 다시 쓰기 요청(soul.revise). 첫 초안 실패 뒤 다시 시도도 이것으로 한다.
@@ -304,8 +341,9 @@ private struct SoulReviewView<Notices: View>: View {
                 TextField("다시 쓰기 요청", text: $instruction, prompt: Text("예: 더 짧게"), axis: .vertical)
                     .lineLimit(1...3)
                     .textFieldStyle(.roundedBorder)
+                    .focused($editing)
                     .frame(minHeight: 44)
-                Button { Task { await chat.soul.revise(agentId, instruction: instruction) } } label: {
+                Button { chat.soul.revise(agentId, instruction: instruction) } label: {
                     Text("다시 쓰기").frame(minHeight: 44)
                 }
                 .buttonStyle(.bordered)

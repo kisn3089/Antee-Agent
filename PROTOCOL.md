@@ -581,7 +581,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 
 ## 6C. SOUL 온보딩 (2026-12-22 승인, 커넥터 구현 2026-12-22 — DESIGN.md ADR-032)
 
-결정 근거·요구사항·보안은 DESIGN.md ADR-032. 스키마는 `proto/schema/antee.schema.json`(`soul.*`·`SoulSession`)과 `proto/schema/soul-activity.schema.json`(기록 `content`)이 원천이고, Go·Swift 생성 코드가 함께 있다. 커넥터 구현은 `connector/session/soul.go`(진행·기록), `connector/soul/`(단계 리소스·프롬프트·검증·접근 로그), `connector/agent/persona.go`·`soulfile.go`(계약·파일 쓰기), `connector/adapters/hermes/soul.go`(Hermes 구현). 앱(2026-12-22)은 AgentKit `State/SoulStore.swift`(진행 반영·전송)와 `Shared/SoulOnboardingView.swift`(화면).
+결정 근거·요구사항·보안은 DESIGN.md ADR-032. 스키마는 `proto/schema/antee.schema.json`(`soul.*`·`SoulSession`)과 `proto/schema/soul-activity.schema.json`(기록 `content`)이 원천이고, Go·Swift 생성 코드가 함께 있다. 커넥터 구현은 `connector/session/soul.go`(진행·기록), `connector/soul/`(단계 리소스·프롬프트·검증·접근 로그), `connector/agent/persona.go`·`soulfile.go`(계약·파일 쓰기), `connector/adapters/hermes/soul.go`(Hermes 구현). 앱(2026-12-22)은 AgentKit `State/SoulStore.swift`(진행 반영·전송, 처리 메시지는 `ChatStore`의 Outbox로)와 `Shared/SoulOnboardingView.swift`(화면).
 
 **구현하며 초안에서 바뀐 것 (2026-12-22):**
 - `soul.begin`은 조회(Query)다: 응답 본문(200)에 `soul.session`이 오고 수신함에 남기지 않는다(다시 보내면 같은 진행). `locale`(선택, BCP 47, 예 `ko-KR`)을 받아 단계 문구 언어를 고른다(없거나 모르면 `ko`).

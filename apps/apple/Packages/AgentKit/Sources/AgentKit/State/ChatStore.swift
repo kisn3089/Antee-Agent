@@ -128,6 +128,7 @@ public final class ChatStore {
         self.status = status
         self.threads = ThreadStore(defaults: defaults)
         pendingCount = outbox?.pendingCount ?? 0
+        soul.enqueue = { [weak self] frame in self?.enqueue(frame) ?? false } // soul.* 처리 메시지도 같은 큐로(유실 금지, §6C)
     }
 
     // MARK: - 화면이 읽는 값
@@ -383,6 +384,7 @@ public final class ChatStore {
         case .activitySnapshot(let e) where e.activityType == "antee.soul":
             // 성격 정하기 기록(읽기 전용, §6C). 같은 id의 스냅숏은 교체다.
             guard let a = Self.decode(SoulActivity.self, e.content) else { return }
+            soul.noteSoulThread(thread)
             upsert(ChatItem(id: e.messageId, runId: nil, kind: Self.soulKind(a)), in: thread, agent: agent)
         case .activitySnapshot(let e) where e.activityType == "antee.approval":
             // 승인·되묻기 기록(읽기 전용, §6B). 같은 id의 스냅숏은 교체다. 버튼은 그리지 않는다: 승인은 고정 네이티브 화면에서만.
@@ -532,6 +534,7 @@ public final class ChatStore {
                 fetched[i].kind = .tool(tool)
             case .activity(let a) where a.activityType == "antee.soul":
                 guard let content = Self.decode(SoulActivity.self, a.content) else { continue }
+                soul.noteSoulThread(thread)
                 add(ChatItem(id: a.id, runId: nil, kind: Self.soulKind(content)))
             case .activity(let a) where a.activityType == "antee.approval":
                 guard let content = Self.decode(ApprovalActivity.self, a.content) else { continue }
@@ -718,9 +721,11 @@ public final class ChatStore {
             guard let frame = r.frame else { continue }
             var reason = "커넥터가 거절했습니다."
             if case .rejected(_, let e?)? = r.error { reason = e.message }
+            if case .rejected(_, let e)? = r.error, soul.rejected(frame.id, error: e) { continue }
             if frame.body["type"] == .string("thread.update") { threads.fail(reason) } else { markFailed(frame.id, reason: reason) }
         }
         pendingCount = outbox.pendingCount
+        soul.outboxChanged(pending: outbox.pendingIDs)
         return result.stopped
     }
 
