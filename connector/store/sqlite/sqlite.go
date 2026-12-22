@@ -128,6 +128,7 @@ func openSQLite(path string) (*SQLite, error) {
 		"journal_mode(WAL)",
 		"synchronous(FULL)", // 커밋마다 디스크까지(계약 1)
 		"fullfsync(1)",      // macOS의 fsync는 디스크 캐시를 비우지 않아 F_FULLFSYNC를 쓰게 한다(수신함과 같은 수준)
+		"secure_delete(1)",  // 지운 행(끝난 SOUL 진행의 초안·답 등)의 자리를 0으로 덮는다. WAL에는 체크포인트 전까지 남을 수 있다
 	}}
 	dsn := url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()} // 경로의 ?·#·%·공백을 URL 규칙으로 감싼다
 	db, err := sql.Open("sqlite", dsn.String())

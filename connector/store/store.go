@@ -142,6 +142,7 @@ type SoulProgress struct {
 	Revision  int64 // 1부터, 저장할 때마다 +1
 	// Data는 진행 내용이다. 모양은 쓰는 쪽(session)이 정하고 저장소는 해석하지 않는다(JSON). 초안 전문·답이 들어 있을 수 있어
 	// 구현은 로그·에러 문장에 넣지 않는다. SOUL.md 원문은 쓰는 쪽이 넣지 않는다.
+	// 사용자가 확인한 비밀 모양 답이 들어갈 수 있다: 원격 저장소 구현은 저장 시 암호화가 필요하다. 지운 진행이 남지 않게 한다.
 	Data      json.RawMessage
 	UpdatedAt time.Time
 }

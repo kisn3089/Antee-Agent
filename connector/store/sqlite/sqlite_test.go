@@ -195,7 +195,7 @@ func TestNotADatabase(t *testing.T) {
 
 // 커밋이 디스크까지 내려가는 설정인지(계약 1). 값은 연결에 걸리므로 드라이버가 DSN을 무시하면 여기서 드러난다.
 func TestDurabilityPragmas(t *testing.T) {
-	for pragma, want := range map[string]string{"journal_mode": "wal", "synchronous": "2", "fullfsync": "1", "foreign_keys": "1"} {
+	for pragma, want := range map[string]string{"journal_mode": "wal", "synchronous": "2", "fullfsync": "1", "foreign_keys": "1", "secure_delete": "1"} {
 		if got := sqlite.Pragma(t, open(t, dbPath(t.TempDir())), pragma); got != want {
 			t.Errorf("%s = %s, want %s", pragma, got, want)
 		}

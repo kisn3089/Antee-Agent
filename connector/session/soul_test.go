@@ -680,7 +680,8 @@ func TestSoulResumeApplying(t *testing.T) {
 		stop()
 		sum := sha256.Sum256([]byte(fakeDraft))
 		rewriteProgress(t, dir, func(v *soulSaved, _ *store.SoulProgress) {
-			v.Session.Phase, v.Writing = protocol.SoulPhaseApplying, hex.EncodeToString(sum[:])
+			v.Session.Phase, v.Writing, v.Applier = protocol.SoulPhaseApplying, hex.EncodeToString(sum[:]), "mac-applier"
+			v.Device = "phone-starter" // 시작한 기기와 저장한 기기가 다르다
 		})
 		if written {
 			if err := os.WriteFile(r.path, []byte(fakeDraft), 0o600); err != nil {
@@ -702,6 +703,43 @@ func TestSoulResumeApplying(t *testing.T) {
 		if got := kinds(activities(t, r.history(a.SoulThreadID))); got[len(got)-1] != "result:applied" {
 			t.Errorf("기록 %v", got)
 		}
+		if st, _ := r.m.store.SoulState(context.Background(), "mini"); st.DoneBy != "mac-applier" {
+			t.Errorf("DoneBy %q(soul.apply를 보낸 기기여야 함)", st.DoneBy)
+		}
+		log, _ := os.ReadFile(filepath.Join(r.dir, "access.jsonl"))
+		sum := sha256.Sum256([]byte(fakeDraft))
+		if !strings.Contains(string(log), `"action":"write"`) || !strings.Contains(string(log), hex.EncodeToString(sum[:])) || !strings.Contains(string(log), `"device":"mac-applier"`) {
+			t.Errorf("복구한 쓰기의 접근 로그: %s", log)
+		}
+		for i := 0; r.d.refreshes.Load() == 0; i++ {
+			if i > 300 {
+				t.Fatal("복구 뒤 refresh-prompts를 부르지 않음")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	// 시작할 때 복구를 저장하지 못했으면 다음 soul.begin이 다시 복구하고, 끝난 진행(done)을 돌려준다(새 진행을 만들지 않는다).
+	t.Run("written_begin", func(t *testing.T) {
+		dir := t.TempDir()
+		r, stop := newSoulRig(t, dir, nil)
+		reviewAfterAnswers(r)
+		stop()
+		sum := sha256.Sum256([]byte(fakeDraft))
+		rewriteProgress(t, dir, func(v *soulSaved, _ *store.SoulProgress) {
+			v.Session.Phase, v.Writing, v.Applier = protocol.SoulPhaseApplying, hex.EncodeToString(sum[:]), "mac-applier"
+		})
+		os.WriteFile(r.path, []byte(fakeDraft), 0o600)
+		fs := &failSoulStore{}
+		fs.fail.Store(true)
+		r2, _ := newSoulRigWith(t, dir, nil, func(s store.Store) store.Store { fs.Store = s; return fs })
+		fs.fail.Store(false)
+		got := r2.begin("onboarding")
+		if got.Phase != protocol.SoulPhaseDone {
+			t.Fatalf("끝난 진행 대신 %+v", got)
+		}
+		if _, _, ok := r2.progress(); ok {
+			t.Error("새 진행이 생기거나 진행이 남음")
+		}
 	})
 	t.Run("not_written", func(t *testing.T) {
 		r, s := applying(t, false)
@@ -717,29 +755,72 @@ func TestSoulResumeApplying(t *testing.T) {
 	})
 }
 
-// 꺼진 사이 SOUL.md가 바뀌었으면 soul_changed처럼 새 진행 id로 처음부터 다시 정한다.
-func TestSoulResumeFileChanged(t *testing.T) {
-	dir := t.TempDir()
-	r, stop := newSoulRig(t, dir, nil)
-	s := r.begin("onboarding")
-	stop()
-	other := "# 다른 곳에서 고친 글"
-	if err := os.WriteFile(r.path, []byte(other), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	r2, _ := newSoulRig(t, dir, nil) // 시작할 때 다시 정한다: 분석(가짜는 실패 → 4항목 묻기)
-	select {
-	case c := <-r2.d.calls:
-		if c != "analyze" {
-			t.Fatalf("%s를 부름", c)
+// 꺼진 사이 SOUL.md가 바뀌었거나 분석 도중 꺼졌으면: 시작할 때는 모델을 부르지 않는다(사용자 없이 SOUL.md를 보내지 않음).
+// 다시 정하기 전의 요청은 soul_changed로 거절하고, 다음 soul.begin이 분석을 돌린다. 파일이 바뀌었으면 새 진행 id다.
+func TestSoulResumeNeedsDecide(t *testing.T) {
+	noCall := func(t *testing.T, r *soulRig) {
+		t.Helper()
+		time.Sleep(100 * time.Millisecond)
+		if len(r.d.calls) != 0 {
+			t.Fatalf("시작할 때 모델을 부름: %s", <-r.d.calls)
 		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("다시 분석하지 않음")
+		if log, _ := os.ReadFile(filepath.Join(r.dir, "access.jsonl")); strings.Contains(string(log), `"action":"read"`) {
+			t.Fatalf("시작할 때 SOUL.md를 읽어 보냄: %s", log)
+		}
 	}
-	got := r2.begin("onboarding")
-	if got.SessionID == s.SessionID || !got.Existing.Exists || got.Existing.Chars != int64(len([]rune(other))) {
-		t.Fatalf("%+v", got)
+	analyzed := func(t *testing.T, r *soulRig) {
+		t.Helper()
+		select {
+		case c := <-r.d.calls:
+			if c != "analyze" {
+				t.Fatalf("%s를 부름", c)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatal("soul.begin이 다시 분석하지 않음")
+		}
 	}
+	t.Run("file_changed", func(t *testing.T) {
+		dir := t.TempDir()
+		r, stop := newSoulRig(t, dir, nil)
+		s := r.begin("onboarding")
+		stop()
+		other := "# 다른 곳에서 고친 글"
+		if err := os.WriteFile(r.path, []byte(other), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r2, _ := newSoulRig(t, dir, nil)
+		noCall(t, r2)
+		r2.send("old", protocol.SoulAnswer{Type: protocol.MsgSoulAnswer, SessionID: s.SessionID, StepID: "name", Text: "토리", BaseRevision: s.Revision})
+		if c := r2.failed("old"); c != protocol.CodeSoulChanged {
+			t.Fatalf("다시 정하기 전 답 → %s", c)
+		}
+		noCall(t, r2)
+		got := r2.begin("onboarding")
+		analyzed(t, r2)
+		if got.SessionID == s.SessionID || !got.Existing.Exists || got.Existing.Chars != int64(len([]rune(other))) {
+			t.Fatalf("%+v", got)
+		}
+	})
+	t.Run("analyzing", func(t *testing.T) {
+		dir := t.TempDir()
+		user := "# 토리\n차분한 비서."
+		r, stop := newSoulRig(t, dir, &user)
+		r.d.analyze = allPresent("토리")
+		r.begin("onboarding")
+		s := r.session(phase(protocol.SoulPhaseConfirmExisting))
+		<-r.d.calls
+		stop()
+		rewriteProgress(t, dir, func(v *soulSaved, _ *store.SoulProgress) { v.Session.Phase = protocol.SoulPhaseAnalyzing })
+		os.Remove(filepath.Join(dir, "access.jsonl")) // 첫 실행의 읽기 기록을 지워 재시작 뒤 것만 본다
+		r2, _ := newSoulRig(t, dir, nil)
+		noCall(t, r2)
+		r2.d.analyze = allPresent("토리")
+		r2.begin("onboarding")
+		analyzed(t, r2)
+		if got := r2.session(phase(protocol.SoulPhaseConfirmExisting)); got.SessionID != s.SessionID {
+			t.Errorf("같은 파일인데 진행 id가 바뀜: %+v", got)
+		}
+	})
 }
 
 // 같은 프레임을 다시 받아도(재시작 뒤 오프라인 큐가 다시 보냄) 두 번 적용하지 않고 오류도 내지 않는다.
@@ -857,6 +938,31 @@ func TestSoulStoreFailureNoTransition(t *testing.T) {
 	r.send("a1", a1)
 	if got := r.session(asking("persona")); got.Revision != s.Revision+1 {
 		t.Errorf("rev %d", got.Revision)
+	}
+}
+
+// 초안이 끝난 뒤 진행을 저장하지 못하면 store_failed를 알리고 메모리 진행을 버린다. 저장이 되살아나면 다음 soul.begin이
+// 저장된 drafting을 복구 규칙(failed)으로 되돌려 이어 간다(재시작 전까지 drafting에 멈추지 않는다).
+func TestSoulStoreFailureAfterDraft(t *testing.T) {
+	fs := &failSoulStore{}
+	r, _ := newSoulRigWith(t, t.TempDir(), nil, func(s store.Store) store.Store { fs.Store = s; return fs })
+	r.d.hold = make(chan struct{})
+	s := r.begin("onboarding")
+	for i, text := range []string{"토리", "차분하게", "개발자", "결제 전 확인"} {
+		r.answer("a"+strconv.Itoa(i), s, text)
+		s = r.session(func(n protocol.SoulSession) bool { return n.Revision > s.Revision })
+	}
+	<-r.d.calls
+	fs.fail.Store(true)
+	close(r.d.hold)
+	until(t, r.ch, func(e protocol.Envelope) bool {
+		var b protocol.Error
+		return bodyType(e) == protocol.MsgError && json.Unmarshal(e.Body, &b) == nil && b.Code == protocol.CodeStoreFailed
+	})
+	fs.fail.Store(false)
+	got := r.begin("onboarding")
+	if got.Phase != protocol.SoulPhaseFailed || got.Error == nil || got.Error.Code != protocol.CodeSoulDraftFailed || got.SessionID != s.SessionID {
+		t.Fatalf("저장 실패 뒤 %+v", got)
 	}
 }
 

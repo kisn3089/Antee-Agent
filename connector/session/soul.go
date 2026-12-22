@@ -62,8 +62,12 @@ type soulRun struct {
 	drafts   int                // 이 진행에서 만든 초안 수(기록 id)
 	revises  int                // soul.revise를 받은 수(실패한 첫 초안 재시도 포함, 상한 soul.MaxRevisions)
 	writing  string             // applying 동안 쓰려는 글의 SHA-256. 쓰는 도중 재시작되면 파일과 비교해 이미 썼는지 안다(글 자체는 저장하지 않는다)
+	applier  string             // applying을 시작한 기기(soul.apply를 보낸 기기). 재시작 뒤 done으로 끝낼 때 DoneBy·접근 로그에 쓴다
 	frame    string             // 마지막으로 반영한 앱 프레임의 봉투 id(같은 프레임을 다시 받으면 적용하지 않는다)
 	cancel   context.CancelFunc // 도는 모델 실행(있으면). end가 불러 취소한 진행의 실행을 멈춘다
+	// needsDecide는 다시 정해야 하는 진행이다(재시작 때 analyzing이었거나 꺼진 사이 SOUL.md가 바뀜). 시작할 때는 모델을 부르지 않고
+	// (사용자 없이 SOUL.md를 모델에 보내지 않는다) 다음 soul.begin이 그 기기 이름으로 decide를 돌린다. 저장하지 않는 값이다.
+	needsDecide bool
 }
 
 // soulSaved는 store.SoulProgress.Data의 모양이다(이 패키지만 안다). SOUL.md 원문(existing.content)은 넣지 않는다:
@@ -84,13 +88,14 @@ type soulSaved struct {
 	Drafts  int                `json:"drafts"`
 	Revises int                `json:"revises"`
 	Writing string             `json:"writing,omitempty"`
+	Applier string             `json:"applier,omitempty"`
 	Frame   string             `json:"frame,omitempty"`
 }
 
 // saved는 r을 저장할 모양으로 만든다. JSON으로 옮기므로 되돌리기(restore)에 써도 r과 메모리를 나누지 않는다.
 func (r *soulRun) saved() []byte {
 	v := soulSaved{V: savedV, Session: r.s, Locale: r.loc, Device: r.device, Answers: r.answers, Name: r.name,
-		Drafts: r.drafts, Revises: r.revises, Writing: r.writing, Frame: r.frame}
+		Drafts: r.drafts, Revises: r.revises, Writing: r.writing, Applier: r.applier, Frame: r.frame}
 	v.File.Exists, v.File.IsDefault, v.File.SHA256 = r.file.Exists, r.file.IsDefault, r.file.SHA256
 	v.Session.Existing.Content = "" // 원문은 저장하지 않는다(늘 비어 있지만 한 번 더)
 	b, err := json.Marshal(v)
@@ -111,7 +116,7 @@ func (r *soulRun) restore(b []byte) bool {
 		content = r.file.Content
 	}
 	r.s, r.loc, r.device, r.answers, r.name = v.Session, v.Locale, v.Device, v.Answers, v.Name
-	r.drafts, r.revises, r.writing, r.frame = v.Drafts, v.Revises, v.Writing, v.Frame
+	r.drafts, r.revises, r.writing, r.applier, r.frame = v.Drafts, v.Revises, v.Writing, v.Applier, v.Frame
 	r.file = agent.Soul{Content: content, Exists: v.File.Exists, IsDefault: v.File.IsDefault, SHA256: v.File.SHA256}
 	if r.answers == nil {
 		r.answers = map[string]*string{}
@@ -146,11 +151,11 @@ func NewSoul(m *Manager, agents []protocol.Agent, steps soul.Steps, access *soul
 	return s
 }
 
-// resume은 저장된 진행을 불러 s.runs에 둔다(m.save를 잡고 부른다). 진행이 없으면 nil, nil.
+// resume은 저장된 진행을 불러 s.runs에 둔다(m.save를 잡고 부른다). 진행이 없으면 nil, nil. 모델은 부르지 않는다.
 // 모델 실행·파일 쓰기 도중에 꺼진 진행은 안전한 단계로 되돌린다(PROTOCOL.md §6C "재시작"):
-//   - applying: 파일 SHA가 쓰려던 글과 같으면 이미 썼으므로 done, 아니면 review(쓰지 않음. 다시 저장하면 된다)
-//   - 꺼진 사이 SOUL.md가 바뀜(SHA 다름): soul_changed와 같이 새 진행 id로 처음부터 다시 정한다(답·초안 버림)
-//   - analyzing: 다시 분석한다(같은 파일이라 결과도 같은 단계로 간다)
+//   - applying: 파일 SHA가 쓰려던 글과 같으면 이미 썼으므로 done(접근 로그 write, refresh-prompts. 돌려주는 r은 끝난 진행이고
+//     s.runs에 없다), 아니면 review(쓰지 않음. 다시 저장하면 된다)
+//   - 꺼진 사이 SOUL.md가 바뀜(SHA 다름)·analyzing: needsDecide로 표시만 한다. 다음 soul.begin이 다시 정한다(redecide)
 //   - drafting: 초안이 있으면 review, 없으면 failed에 soul_draft_failed(사용자가 soul.revise로 다시 요청)
 //   - 그 밖(asking·confirmExisting·review·failed): 그대로
 //
@@ -190,24 +195,33 @@ func (s *Soul) resume(ctx context.Context, agentID string) (*soulRun, error) {
 	reverted := false
 	if r.s.Phase == protocol.SoulPhaseApplying {
 		if file.SHA256 == r.writing {
-			chars := int64(utf8.RuneCountInString(file.Content))
+			chars := utf8.RuneCountInString(file.Content)
+			c64 := int64(chars)
 			s.m.log.Info("저장 도중 꺼진 온보딩: SOUL.md는 이미 써졌음", "agent", agentID)
-			err := s.end(ctx, r, r.device, protocol.SoulPhaseDone, file.SHA256, &protocol.SoulActivity{Kind: protocol.SoulKindResult,
-				Outcome: protocol.SoulOutcomeApplied, DisplayName: r.s.DisplayName, Chars: &chars, Sha256Before: r.file.SHA256, Sha256After: file.SHA256})
+			err := s.end(ctx, r, r.applier, protocol.SoulPhaseDone, file.SHA256, &protocol.SoulActivity{Kind: protocol.SoulKindResult,
+				Outcome: protocol.SoulOutcomeApplied, DisplayName: r.s.DisplayName, Chars: &c64, Sha256Before: r.file.SHA256, Sha256After: file.SHA256})
 			if err != nil {
 				delete(s.runs, agentID) // 저장소에는 applying이 남아 다음에 다시 시도한다
+				return nil, err
 			}
-			return nil, err
+			// 쓰기 뒤 접근 로그·refresh-prompts 전에 꺼졌을 수 있다: 로그는 겹쳐도 빠지는 것보다 낫고, refresh는 여러 번 해도 같다.
+			s.logAccess(agentID, r.applier, soul.Access{Action: soul.ActionWrite, SHA256Before: r.file.SHA256, SHA256After: file.SHA256, Chars: chars})
+			s.m.wg.Go(func() {
+				rctx, cancel := context.WithTimeout(s.m.ctx, refreshWait)
+				defer cancel()
+				if err := persona.RefreshSoul(rctx); err != nil {
+					s.m.log.Warn("refresh-prompts 실패: 새 대화부터 반영", "agent", agentID, "err", err)
+				}
+			})
+			return r, nil
 		}
-		r.s.Phase, r.writing, reverted = protocol.SoulPhaseReview, "", true
+		r.s.Phase, r.writing, r.applier, reverted = protocol.SoulPhaseReview, "", "", true
 	}
+	r.needsDecide = file.SHA256 != r.file.SHA256 || r.s.Phase == protocol.SoulPhaseAnalyzing
 	err = s.atomic(r, r.frame, func() error {
 		switch {
-		case file.SHA256 != r.file.SHA256:
-			r.s.SessionID = newSessionID() // soul_changed와 같다: 기록 id가 겹치지 않게
-			return s.decide(ctx, r, file)
-		case r.s.Phase == protocol.SoulPhaseAnalyzing:
-			return s.decide(ctx, r, file)
+		case r.needsDecide:
+			// 모델은 사용자가 있을 때(다음 soul.begin) 부른다. applying에서 되돌린 review는 아래에서 저장한다
 		case r.s.Phase == protocol.SoulPhaseDrafting:
 			r.s.Phase, r.s.Error = protocol.SoulPhaseFailed, &protocol.SoulError{Code: protocol.CodeSoulDraftFailed, Message: "커넥터가 다시 시작되어 초안을 만들지 못했어요. 다시 시도해 주세요."}
 			if r.s.Draft != nil {
@@ -215,8 +229,9 @@ func (s *Soul) resume(ctx context.Context, agentID string) (*soulRun, error) {
 			}
 			r.file = file
 			return s.publish(ctx, r)
+		default:
+			r.file = file
 		}
-		r.file = file
 		if reverted {
 			return s.publish(ctx, r)
 		}
@@ -227,6 +242,27 @@ func (s *Soul) resume(ctx context.Context, agentID string) (*soulRun, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// redecide는 needsDecide인 진행을 지금 파일로 다시 정한다(m.save를 잡고 부른다). device는 요청한 기기다(접근 로그).
+// 파일이 진행을 시작할 때와 다르면 soul_changed처럼 새 진행 id를 쓴다(기록 id가 겹치지 않게).
+func (s *Soul) redecide(ctx context.Context, r *soulRun, device string) error {
+	p, _, _ := capable(s.m.drivers[r.s.AgentID])
+	return s.atomic(r, r.frame, func() error {
+		file, err := p.ReadSoul(ctx)
+		if err != nil {
+			return err
+		}
+		if file.SHA256 != r.file.SHA256 {
+			r.s.SessionID = newSessionID()
+		}
+		r.device = device
+		if err := s.decide(ctx, r, file); err != nil {
+			return err
+		}
+		r.needsDecide = false
+		return nil
+	})
 }
 
 func (s *Soul) Handlers() map[string]server.Handler {
@@ -334,7 +370,12 @@ func (s *Soul) begin(ctx context.Context, device string, f protocol.Envelope) (a
 			return nil, err
 		}
 	}
-	if r != nil {
+	if r != nil && r.needsDecide {
+		if err := s.redecide(sctx, r, device); err != nil {
+			return nil, err
+		}
+	}
+	if r != nil { // resume이 done으로 끝낸 진행이면 끝난 진행을 돌려준다(새로 만들지 않는다)
 		return protocol.SoulSessionUpdate{Type: protocol.MsgSoulSession, Session: wire(r)}, nil
 	}
 	st, err := s.state(sctx, b.AgentID)
@@ -389,9 +430,10 @@ func (s *Soul) decide(ctx context.Context, r *soulRun, file agent.Soul) error {
 	if err := s.publish(ctx, r); err != nil {
 		return err
 	}
+	agentID, device := r.s.AgentID, r.device // 고루틴은 잠금 밖이라 r을 읽지 않는다(restore가 통째로 덮는다)
 	s.spawn(r, r.locale.Status.Analyzing, func(ctx context.Context, o agent.OneShot) (string, error) {
 		ins, in := soul.AnalyzeRun(file.Content)
-		if err := s.logAccess(r, soul.Access{Action: soul.ActionRead, SHA256Before: file.SHA256, Chars: chars}); err != nil {
+		if err := s.logAccess(agentID, device, soul.Access{Action: soul.ActionRead, SHA256Before: file.SHA256, Chars: chars}); err != nil {
 			return "", err // 기록 없이 모델에 보내지 않는다(fail-closed)
 		}
 		return o.Once(ctx, ins, in)
@@ -477,13 +519,14 @@ func (s *Soul) draft(ctx context.Context, r *soulRun, request string) error {
 	if err := s.publish(ctx, r); err != nil {
 		return err
 	}
+	agentID, device, sha, loc := r.s.AgentID, r.device, r.file.SHA256, r.locale // 고루틴은 잠금 밖이라 r을 읽지 않는다
 	s.spawn(r, r.locale.Status.Drafting, func(ctx context.Context, o agent.OneShot) (string, error) {
 		if in.Existing != "" {
-			if err := s.logAccess(r, soul.Access{Action: soul.ActionRead, SHA256Before: r.file.SHA256, Chars: utf8.RuneCountInString(in.Existing)}); err != nil {
+			if err := s.logAccess(agentID, device, soul.Access{Action: soul.ActionRead, SHA256Before: sha, Chars: utf8.RuneCountInString(in.Existing)}); err != nil {
 				return "", err // 기록 없이 모델에 보내지 않는다(fail-closed)
 			}
 		}
-		ins, input := soul.DraftRun(r.locale, in)
+		ins, input := soul.DraftRun(loc, in)
 		return o.Once(ctx, ins, input)
 	}, s.drafted)
 	return nil
@@ -528,8 +571,8 @@ func (s *Soul) drafted(ctx context.Context, r *soulRun, out string, err error) e
 // 진행 동안 상태 레코드 soul(working)을 두고, 끝나면 지운다(done이 error로 바꿀 수 있음).
 func (s *Soul) spawn(r *soulRun, msg string, run func(context.Context, agent.OneShot) (string, error), done func(context.Context, *soulRun, string, error) error) {
 	_, o, _ := capable(s.m.drivers[r.s.AgentID])
-	sid, phase := r.s.SessionID, r.s.Phase
-	if s.m.isHalted() { // 저장 중에 킬 스위치가 켜지고 soul_changed로 다시 분석하는 경우: 모델을 부르지 않는다(실패로 처리)
+	agentID, device, sid, phase := r.s.AgentID, r.device, r.s.SessionID, r.s.Phase // 잠금 밖에서 쓸 값
+	if s.m.isHalted() {                                                            // 저장 중에 킬 스위치가 켜지고 soul_changed로 다시 분석하는 경우: 모델을 부르지 않는다(실패로 처리)
 		run = func(context.Context, agent.OneShot) (string, error) { return "", errors.New("킬 스위치") }
 	}
 	s.setStatus(r.s.AgentID, protocol.StateWorking, msg)
@@ -540,12 +583,12 @@ func (s *Soul) spawn(r *soulRun, msg string, run func(context.Context, agent.One
 		cancel()
 		var refused *agent.RefusedError
 		if errors.As(err, &refused) { // 도구가 이미 돌았을 수 있다: 이름과 남긴 세션을 남겨 사람이 확인할 수 있게
-			s.m.log.Warn("분석·초안 실행에서 도구 호출을 감지해 멈춤", "agent", r.s.AgentID, "tool", refused.Tool, "agentSession", refused.Session)
-			s.logAccess(r, soul.Access{Action: soul.ActionRefused, Tool: refused.Tool, AgentSession: refused.Session})
+			s.m.log.Warn("분석·초안 실행에서 도구 호출을 감지해 멈춤", "agent", agentID, "tool", refused.Tool, "agentSession", refused.Session)
+			s.logAccess(agentID, device, soul.Access{Action: soul.ActionRefused, Tool: refused.Tool, AgentSession: refused.Session})
 		}
 		s.m.save.Lock()
 		defer s.m.save.Unlock()
-		if cur := s.runs[r.s.AgentID]; cur != r || r.s.SessionID != sid || r.s.Phase != phase {
+		if cur := s.runs[agentID]; cur != r || r.s.SessionID != sid || r.s.Phase != phase {
 			return // 그 사이 취소·만료됨. 상태 레코드는 end가 지웠고, 지금 것은 새 진행의 것이라 건드리지 않는다
 		}
 		r.cancel = nil
@@ -556,11 +599,7 @@ func (s *Soul) spawn(r *soulRun, msg string, run func(context.Context, agent.One
 		sctx, scancel := s.m.storeCtx()
 		defer scancel()
 		if derr := s.atomic(r, r.frame, func() error { return done(sctx, r, out, err) }); derr != nil {
-			// 진행은 마지막으로 저장한 단계(analyzing·drafting)에 남는다. 커넥터가 다시 시작하면 resume이 그 단계를 되돌린다.
-			s.m.log.Error("온보딩 진행 저장 실패", "agent", r.s.AgentID, "err", derr)
-			env := protocol.NewEnvelope(protocol.ChAntee, protocol.Error{Type: protocol.MsgError, Code: protocol.CodeStoreFailed, Message: "성격 정하기 진행을 저장하지 못했어요. 취소하거나 커넥터를 다시 시작해 주세요."})
-			env.AgentID = r.s.AgentID
-			s.m.emit(env)
+			s.storeFailed(r, derr) // 저장소의 analyzing·drafting을 다음 soul.begin이 resume으로 되돌린다
 			return
 		}
 		switch {
@@ -616,6 +655,12 @@ func (s *Soul) enter(f protocol.Envelope, v any, sid func() (string, *int64), ha
 	id, base := sid()
 	r := s.find(f, id, base)
 	if r == nil {
+		s.m.save.Unlock()
+		return nil, false
+	}
+	if r.needsDecide && !haltOK { // haltOK = soul.cancel. 그 밖의 요청은 다시 정하기(soul.begin) 전의 낡은 단계에 대한 것이다
+		s.m.fail(f, protocol.CodeSoulChanged, "SOUL.md를 다시 확인해야 해요. 성격 정하기를 다시 열어 주세요", nil)
+		s.emitSession(r)
 		s.m.save.Unlock()
 		return nil, false
 	}
@@ -744,9 +789,10 @@ func (s *Soul) apply(device string, f protocol.Envelope, _ time.Time) error {
 	ctx, scancel := s.m.storeCtx()
 	err := s.atomic(r, f.ID, func() error {
 		// 쓰기 전에 applying과 쓰려는 글의 SHA를 저장한다: 쓰는 도중 꺼지면 resume이 파일과 비교해 썼는지 안다.
-		r.s.Phase, r.s.Error, r.writing = protocol.SoulPhaseApplying, nil, hex.EncodeToString(sum[:])
+		r.s.Phase, r.s.Error, r.writing, r.applier = protocol.SoulPhaseApplying, nil, hex.EncodeToString(sum[:]), device
 		return s.publish(ctx, r)
 	})
+	agentID, existingChars := r.s.AgentID, int(r.s.Existing.Chars) // 잠금 밖에서 쓸 값
 	scancel()
 	s.m.save.Unlock()
 	if err != nil {
@@ -760,9 +806,9 @@ func (s *Soul) apply(device string, f protocol.Envelope, _ time.Time) error {
 	if werr == nil {
 		chars := utf8.RuneCountInString(b.Content)
 		if w.BackupAt != "" {
-			s.logAccess(r, soul.Access{Device: device, Action: soul.ActionBackup, SHA256Before: w.SHA256Before, BackupAt: w.BackupAt, Chars: int(r.s.Existing.Chars)})
+			s.logAccess(agentID, device, soul.Access{Action: soul.ActionBackup, SHA256Before: w.SHA256Before, BackupAt: w.BackupAt, Chars: existingChars})
 		}
-		s.logAccess(r, soul.Access{Device: device, Action: soul.ActionWrite, SHA256Before: w.SHA256Before, SHA256After: w.SHA256After, BackupAt: w.BackupAt, Chars: chars})
+		s.logAccess(agentID, device, soul.Access{Action: soul.ActionWrite, SHA256Before: w.SHA256Before, SHA256After: w.SHA256After, BackupAt: w.BackupAt, Chars: chars})
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(s.m.ctx), refreshWait)
 		refreshErr = p.RefreshSoul(rctx)
 		cancel()
@@ -777,7 +823,7 @@ func (s *Soul) apply(device string, f protocol.Envelope, _ time.Time) error {
 		s.m.fail(f, protocol.CodeSoulChanged, "그 사이 다른 곳에서 SOUL.md가 바뀌었어요. 다시 확인합니다", nil)
 		// 처음부터 다시 정하므로 새 진행 id를 쓴다: 기록 id(<sessionId>.<stepId>.q 등)가 겹쳐 두 번째 질문·초안이 빠지지 않게.
 		err := s.atomic(r, f.ID, func() error {
-			r.s.SessionID, r.writing = newSessionID(), ""
+			r.s.SessionID, r.writing, r.applier = newSessionID(), "", ""
 			file, err := p.ReadSoul(ctx)
 			if err != nil {
 				return err
@@ -787,7 +833,7 @@ func (s *Soul) apply(device string, f protocol.Envelope, _ time.Time) error {
 		if err != nil {
 			s.m.log.Error("바뀐 SOUL.md를 다시 확인하지 못함", "agent", r.s.AgentID, "err", err)
 			if err := s.end(ctx, r, "", protocol.SoulPhaseCancelled, "", nil); err != nil {
-				s.storeFailed(r, err) // 진행은 applying으로 저장돼 있다: 다시 시작하면 resume이 파일과 비교해 되돌린다
+				s.storeFailed(r, err) // 진행은 applying으로 저장돼 있다: 다음 soul.begin의 resume이 파일과 비교해 되돌린다
 			}
 		}
 		return nil
@@ -798,7 +844,7 @@ func (s *Soul) apply(device string, f protocol.Envelope, _ time.Time) error {
 		}
 		s.m.log.Error("SOUL.md 저장 실패", "agent", r.s.AgentID, "err", werr)
 		if err := s.atomic(r, f.ID, func() error {
-			r.s.Phase, r.writing = protocol.SoulPhaseReview, ""
+			r.s.Phase, r.writing, r.applier = protocol.SoulPhaseReview, "", ""
 			return s.publish(ctx, r)
 		}); err != nil {
 			s.storeFailed(r, err)
@@ -813,7 +859,7 @@ func (s *Soul) apply(device string, f protocol.Envelope, _ time.Time) error {
 	result := protocol.SoulActivity{Kind: protocol.SoulKindResult, Outcome: protocol.SoulOutcomeApplied, DisplayName: r.s.DisplayName,
 		Chars: &chars, Sha256Before: w.SHA256Before, Sha256After: w.SHA256After, BackupAt: w.BackupAt}
 	if err := s.end(ctx, r, device, protocol.SoulPhaseDone, w.SHA256After, &result); err != nil {
-		// 파일은 이미 썼다. 저장소에는 applying + 쓴 글의 SHA가 남아 있어 다시 시작하면 resume이 done으로 끝낸다.
+		// 파일은 이미 썼다. 저장소에는 applying + 쓴 글의 SHA가 남아 있어 다음 soul.begin(또는 재시작)의 resume이 done으로 끝낸다.
 		s.storeFailed(r, err)
 	}
 	return nil
@@ -920,12 +966,17 @@ func (s *Soul) end(ctx context.Context, r *soulRun, device, phase, sha string, r
 	return nil
 }
 
-// storeFailed는 저장하지 못한 전이를 앱에 알린다(되돌릴 수 없는 일 뒤라 처리기 에러로 다시 보내게 할 수 없는 경우).
+// storeFailed는 저장하지 못한 전이를 앱에 알린다(분석·초안·파일 쓰기 뒤라 처리기 에러로 다시 보내게 할 수 없는 경우).
+// 메모리의 진행은 버린다: 저장소에 남은 마지막 단계(analyzing·drafting·applying)를 다음 soul.begin이 resume 복구 규칙으로
+// 되돌리게 한다(그대로 두면 그 단계에서 재시작 전까지 멈춘다).
 func (s *Soul) storeFailed(r *soulRun, err error) {
 	s.m.log.Error("온보딩 진행 저장 실패", "agent", r.s.AgentID, "err", err)
-	env := protocol.NewEnvelope(protocol.ChAntee, protocol.Error{Type: protocol.MsgError, Code: protocol.CodeStoreFailed, Message: "성격 정하기 진행을 저장하지 못했습니다"})
+	env := protocol.NewEnvelope(protocol.ChAntee, protocol.Error{Type: protocol.MsgError, Code: protocol.CodeStoreFailed, Message: "성격 정하기 진행을 저장하지 못했어요. 성격 정하기를 다시 열면 이어 갑니다"})
 	env.AgentID = r.s.AgentID
 	s.m.emit(env)
+	if s.runs[r.s.AgentID] == r {
+		delete(s.runs, r.s.AgentID)
+	}
 }
 
 // publish는 진행이 바뀌었음을 저장하고(revision +1, 저장소가 앞 revision을 확인) 모든 기기에 soul.session을 보낸다.
@@ -1028,16 +1079,14 @@ func (s *Soul) clearStatus(agentID string) {
 // errAccessLog는 접근 로그를 쓰지 못했다는 뜻이다. 읽기(모델로 보내기) 전이면 진행하지 않는다.
 var errAccessLog = errors.New("접근 로그를 쓰지 못함")
 
-func (s *Soul) logAccess(r *soulRun, a soul.Access) error {
+// logAccess는 접근 로그 한 줄을 쓴다. agentID·device는 값으로 받는다: 잠금 밖 고루틴에서도 부른다.
+func (s *Soul) logAccess(agentID, device string, a soul.Access) error {
 	if s.access == nil {
 		return nil
 	}
-	a.AgentID = r.s.AgentID
-	if a.Device == "" {
-		a.Device = r.device
-	}
+	a.AgentID, a.Device = agentID, device
 	if err := s.access.Append(a); err != nil {
-		s.m.log.Error("접근 로그를 남기지 못함", "agent", r.s.AgentID, "action", a.Action, "err", err)
+		s.m.log.Error("접근 로그를 남기지 못함", "agent", agentID, "action", a.Action, "err", err)
 		return errAccessLog
 	}
 	return nil

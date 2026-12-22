@@ -595,16 +595,15 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 - 분석·초안 실행이 도구·승인·되묻기를 쓰려 하면 멈추고 `SoulSession.error`에 `soul_tool_refused`("분석/초안 중 도구 호출이 감지되어 중단")를 싣는다. 분석이면 4항목 묻기로 간다. 도구 이름(인자 제외)은 커넥터 로그와 접근 로그(`action: refused`, `tool`, `agentSession`)에 남고, 그 Hermes 세션은 흔적으로 지우지 않는다.
 - 접근 로그를 쓰지 못하면 SOUL.md를 모델에 보내지 않는다(fail-closed, `error.code: store_failed`).
 - 다시 쓰기 상한(10회)은 첫 초안 실패(`failed`) 뒤 재시도에도 센다(상한도 진행과 함께 저장되어 재시작해도 이어진다). 취소하면 도는 분석·초안 실행도 멈춘다. 킬 스위치 중에는 모델을 부르지 않는다.
-- **진행은 커넥터 DB에 저장한다 (2026-12-22 사용자 결정, DESIGN.md ADR-032).** 단계가 바뀔 때마다(revision +1) 먼저 `connector.db`(`store` 계약 `SoulProgress`)에 쓰고 그다음 `soul.session`을 보낸다. 저장하지 못하면 진행은 바뀌지 않는다: 처리기 프레임은 `500 store_failed`(앱이 같은 봉투를 다시 보낸다), 분석·초안이 끝난 뒤의 저장 실패는 `error(store_failed)`만 보내고 진행은 마지막으로 저장한 단계에 남는다. 진행은 `done`·`cancelled` 때만 지우고(초안·답 삭제, 온보딩 대화 기록은 남음) **시간으로 버리지 않는다**(24시간 만료 없음). SOUL.md·다른 `.md` 파일에 중간 저장하지 않는다.
+- **진행은 커넥터 DB에 저장한다 (2026-12-22 사용자 결정, DESIGN.md ADR-032).** 단계가 바뀔 때마다(revision +1) 먼저 `connector.db`(`store` 계약 `SoulProgress`)에 쓰고 그다음 `soul.session`을 보낸다. 저장하지 못하면 진행은 바뀌지 않는다: 처리기 프레임은 `500 store_failed`(앱이 같은 봉투를 다시 보낸다). 분석·초안·파일 쓰기가 끝난 뒤의 저장 실패는 `error(store_failed)`만 보내고, 커넥터는 메모리의 진행을 버린다. 다음 `soul.begin`이 저장된 마지막 단계를 아래 "재시작" 규칙으로 되돌려 이어 간다. 진행은 `done`·`cancelled` 때만 지우고 **시간으로 버리지 않는다**(24시간 만료 없음). 지울 때는 진행 행(초안·답)을 삭제하고 SQLite `secure_delete`로 그 자리를 0으로 덮는다(WAL 파일에는 체크포인트 전까지 남을 수 있음). 온보딩 대화 기록은 남는다. SOUL.md·다른 `.md` 파일에 중간 저장하지 않는다.
   - 저장 내용: `SoulSession`(초안 전문 포함, `existing.content` 제외), 받은 답, 시작 기기, 로캘, 시작할 때 읽은 SOUL.md의 SHA-256·존재 여부, 다시 쓰기 횟수, 저장 중이면 쓰려는 글의 SHA-256, 마지막으로 반영한 봉투 id. **SOUL.md 원문과 `soul.apply`의 전문은 넣지 않는다**(이어 갈 때 파일을 다시 읽는다).
-  - **재시작:** 커넥터가 시작할 때 저장된 진행을 불러 같은 `sessionId`·단계로 이어 간다. 앱은 재연결 스냅샷이나 `soul.begin` 응답으로 받는다(`purpose: edit`로 불러도 진행 중인 것을 돌려준다). 실행 도중이던 단계는 이렇게 되돌린다(되돌린 것도 revision +1로 저장):
-    - `applying`(파일 쓰기 도중): 지금 SOUL.md의 SHA-256이 쓰려던 글과 같으면 이미 썼으므로 `done`(기록 `result(applied)`), 아니면 `review`(파일은 그대로, 다시 저장하면 된다). `refresh-prompts`는 다시 돌리지 않는다(새 대화부터 반영).
-    - 꺼진 사이 SOUL.md가 바뀜(SHA-256이 시작할 때와 다름): `soul_changed`와 같이 답·초안을 버리고 **새 `sessionId`**로 처음부터 다시 정한다.
-    - `analyzing`: 같은 파일로 다시 분석한다.
+  - **재시작:** 커넥터가 시작할 때 저장된 진행을 불러 같은 `sessionId`·단계로 이어 간다. **시작할 때는 모델을 부르지 않는다**(사용자 없이 SOUL.md를 모델에 보내지 않는다). 앱은 재연결 스냅샷이나 `soul.begin` 응답으로 받는다(`purpose: edit`로 불러도 진행 중인 것을 돌려준다). 앱은 재연결 뒤 온보딩 화면을 열고 있으면 `soul.begin`을 다시 부른다(아래 다시 정하기가 이때 돈다). 실행 도중이던 단계는 이렇게 되돌린다(되돌린 것도 revision +1로 저장):
+    - `applying`(파일 쓰기 도중): 지금 SOUL.md의 SHA-256이 쓰려던 글과 같으면 이미 썼으므로 `done`(기록 `result(applied)`, 끝낸 기기 = `soul.apply`를 보낸 기기, 접근 로그 `write`를 남기고 `refresh-prompts`를 다시 부른다. 로그가 한 번 더 남을 수는 있어도 빠지지 않는다), 아니면 `review`(파일은 그대로, 다시 저장하면 된다). 이 복구가 `soul.begin` 안에서 일어나면 응답은 끝난 진행(`phase: done`)이고 새 진행을 만들지 않는다.
+    - 꺼진 사이 SOUL.md가 바뀜(SHA-256이 시작할 때와 다름)·`analyzing`: 시작할 때는 표시만 하고, **다음 `soul.begin`**이 그 기기 이름으로 다시 정한다(분석 또는 확인). 파일이 바뀌었으면 `soul_changed`와 같이 답·초안을 버리고 **새 `sessionId`**, `analyzing`이었고 파일이 같으면 같은 `sessionId`. 그 전에 온 `soul.cancel` 밖의 요청은 `error(soul_changed)`로 거절한다.
     - `drafting`: 앞 초안이 있으면 `review`, 없으면 `failed`, 둘 다 `error(soul_draft_failed)`를 싣는다. 모델을 저절로 다시 부르지 않고 사용자가 `soul.revise`로 다시 요청한다.
     - `asking`·`confirmExisting`·`review`·`failed`: 그대로.
   - **`expired`의 뜻이 바뀌었다:** 시간·재시작으로는 더 쓰지 않는다. 저장된 진행을 이 커넥터가 읽을 수 없을 때(모르는 저장 형식, 어댑터가 SOUL 계약을 잃음)만 `result(expired)`로 닫는다. 이전 커넥터가 남긴 기록에는 예전 뜻의 `expired`가 있을 수 있다.
-  - **멱등:** 같은 봉투가 다시 와도 한 번만 적용한다. 수신함이 (기기, 봉투 id)로 막고, 처리 직후 완료를 적기 전에 꺼진 경우는 진행에 저장된 마지막 봉투 id로 막는다(오류 없이 지금 `soul.session`만 다시 보낸다). 그 밖의 늦은 재전송은 `baseRevision`이 달라 `soul_conflict`(적용 안 함, 최신 `soul.session`을 다시 보냄). 끝난 진행으로 온 재전송은 `unknown_soul_session`이다(`soul.apply`가 두 번 쓰이지 않는다).
+  - **멱등:** 같은 봉투가 다시 와도 한 번만 적용한다. 수신함이 (기기, 봉투 id)로 막고, 처리 직후 완료를 적기 전에 꺼진 경우는 진행에 저장된 마지막 봉투 id로 막는다(오류 없이 지금 `soul.session`만 다시 보낸다). 마지막 봉투 id 하나만 기억하므로 **앱 Outbox가 기기마다 순서대로 하나씩(앞 것의 2xx를 받은 뒤 다음 것을) 보낸다**고 가정한다. 그 밖의 늦은 재전송은 `baseRevision`이 달라 `soul_conflict`(적용 안 함, 최신 `soul.session`을 다시 보냄). 진행을 끝낸 봉투(`soul.apply`·`soul.keep`·`soul.cancel`)가 성공한 뒤 다시 처리되면(완료를 적기 전에 꺼진 경우) `unknown_soul_session`이 올 수 있다. 앱은 이미 끝난 진행(`done`·`cancelled`를 받았거나 `welcome`의 `soul`이 바뀐 진행)에 대한 이 오류는 무시한다. `soul.apply`가 두 번 쓰이지는 않는다.
 - 너무 긴 SOUL.md(`tooLarge`)에서 "일부 고치기"는 그대로 두기가 없다(초안에 기존 글을 넘기지 않으므로).
 - 상태 레코드 id `soul`은 에이전트 루트 요약에 들어간다(§4.4).
 
@@ -675,7 +674,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 | 초안 | `ActivityMessage` `content: {kind: "draft", n, chars}` — **전문 없음** | `<sessionId>.draft.<n>` | `ACTIVITY_SNAPSHOT` |
 | 결과 | `ActivityMessage` `content: {kind: "result", outcome, displayName?, chars?, sha256Before?, sha256After?, backupAt?}`. `outcome`: `applied`·`kept`·`skipped`·`expired` | `<sessionId>.result` (끝날 때 한 번) | `ACTIVITY_SNAPSHOT` |
 
-  - SOUL.md 전문(초안·기존)은 기록에 넣지 않는다. 초안 전문은 `SoulSession`(`review`)과 커넥터 DB의 진행에만 있고 `done`·`cancelled` 때 지운다. 기존 전문은 진행에 저장하지 않고 보낼 때 파일에서 읽는다(`review`·`confirmExisting`).
+  - SOUL.md 전문(초안·기존)은 기록에 넣지 않는다. 초안 전문은 `SoulSession`(`review`)과 커넥터 DB의 진행에만 있고 `done`·`cancelled` 때 진행 행과 함께 지운다(`secure_delete`, 위). 기존 전문은 진행에 저장하지 않고 보낼 때 파일에서 읽는다(`review`·`confirmExisting`).
 
 ## 7. 커넥터 ↔ 브리지
 
