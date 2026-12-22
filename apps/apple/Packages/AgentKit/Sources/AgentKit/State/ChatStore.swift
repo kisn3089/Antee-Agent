@@ -63,8 +63,10 @@ public final class ChatStore {
     public let status: StatusStore
     /// 대화 목록(`thread.list.result`·`thread.upserted`).
     public let threads: ThreadStore
-    /// 마지막 `welcome`의 에이전트 목록(PROTOCOL.md §6).
-    public private(set) var agents: [Antee.Agent] = []
+    /// 에이전트 성격 정하기(SOUL.md 온보딩) 진행·표시 이름(PROTOCOL.md §6C).
+    public let soul: SoulStore
+    /// 마지막 `welcome`의 에이전트 목록(PROTOCOL.md §6). 진행이 끝난 뒤 다시 받은 welcome도 반영된다(SoulStore).
+    public var agents: [Antee.Agent] { soul.agents }
     public private(set) var connection: ConnectionState = .connecting
     /// 아직 커넥터가 받지 않은(2xx 전) 큐 프레임 수. 화면의 "보내는 중 n개".
     public private(set) var pendingCount = 0
@@ -119,8 +121,9 @@ public final class ChatStore {
     /// outbox: nil이면(큐 폴더를 만들지 못함) 보내기는 실패로 보인다. 기본은 `Outbox.defaultContainer()`.
     /// defaults: 대화 읽음 표시를 남기는 곳(ThreadStore). nil이면 메모리에만.
     public init(outbox: Outbox? = try? Outbox(container: Outbox.defaultContainer()), status: StatusStore = StatusStore(), backoff: Backoff = Backoff(),
-                defaults: UserDefaults? = nil) {
+                defaults: UserDefaults? = nil, soul: SoulStore = SoulStore()) {
         self.outbox = outbox
+        self.soul = soul
         self.backoff = backoff
         self.status = status
         self.threads = ThreadStore(defaults: defaults)
@@ -180,7 +183,7 @@ public final class ChatStore {
     /// 커넥터가 다시 시작했으면(welcome `instance`가 바뀜) 그 전의 "실행 전" 메시지는 더 기다리지 않는다: 그 실행 id를 받을 길이 없다.
     /// 같은 커넥터에 다시 붙은 것이면 풀지 않는다(아직 접수 중일 수 있음).
     public func canSend(to agentId: String, in key: String?) -> Bool {
-        guard pendingCount == 0, activeRunId(of: agentId, in: key) == nil else { return false }
+        guard pendingCount == 0, activeRunId(of: agentId, in: key) == nil, !soul.isSoulThread(threadId(for: key)) else { return false }
         if let key, isLocal(resolve(key)) { return acceptsMore(resolve(key)) }
         if let last = items(in: key).last(where: { if case .message(let m) = $0.kind { m.role == .user } else { false } }),
            case .message(let m) = last.kind, m.failure == nil, last.runId == nil, !released.contains(last.id) { return false }
@@ -211,6 +214,7 @@ public final class ChatStore {
     /// 세션이 바뀌면 새 전송으로 다시 부른다: 대화 기록·SSE 순번은 이 객체에 남아 끊긴 지점부터 이어 받는다.
     public func run(transport: any ConnectorTransport) async {
         self.transport = transport
+        soul.transport = transport
         runGeneration += 1
         let generation = runGeneration
         for await event in Connection(transport: transport, backoff: backoff, cursor: cursor).events() {
@@ -245,7 +249,7 @@ public final class ChatStore {
         case Channel.antee:
             switch try? env.decodeBody(Antee.Message.self) {
             case .welcome(let w)?:
-                agents = w.agents
+                soul.apply(welcome: w)
                 if let id = w.instance {
                     if let old = instance, old != id {
                         releaseUnstarted()
@@ -262,8 +266,11 @@ public final class ChatStore {
                 markOrphans()
             case .threadUpserted(let u)?:
                 threads.upsert(u.thread)
+            case .soulSession(let u)?:
+                soul.apply(u)
             case .error(let e)?:
                 guard firstTime(env.id) else { return }
+                if soul.apply(error: e) { return }
                 if let rid = e.requestId, markFailed(rid, reason: e.message) { return }
                 if let thread = env.threadId, let agent = env.agentId ?? transcripts[thread]?.agent {
                     // 실행 도중의 저장 실패(store_failed) 등 대화가 적힌 오류는 그 대화에 남긴다. 다시 보내기는 없다(실행이 한 번 더 시작된다).
@@ -373,6 +380,10 @@ public final class ChatStore {
         case .activitySnapshot(let e) where e.activityType == "antee.tool.summary":
             guard let s = Self.decode(ToolSummary.self, e.content) else { return }
             updateTool(s.toolCallId, in: thread) { $0.summary = s.summary }
+        case .activitySnapshot(let e) where e.activityType == "antee.soul":
+            // 성격 정하기 기록(읽기 전용, §6C). 같은 id의 스냅숏은 교체다.
+            guard let a = Self.decode(SoulActivity.self, e.content) else { return }
+            upsert(ChatItem(id: e.messageId, runId: nil, kind: Self.soulKind(a)), in: thread, agent: agent)
         case .activitySnapshot(let e) where e.activityType == "antee.approval":
             // 승인·되묻기 기록(읽기 전용, §6B). 같은 id의 스냅숏은 교체다. 버튼은 그리지 않는다: 승인은 고정 네이티브 화면에서만.
             guard let a = Self.decode(ApprovalActivity.self, e.content) else { return }
@@ -519,6 +530,9 @@ public final class ChatStore {
                 guard let s = Self.decode(ToolSummary.self, a.content), let i = at[s.toolCallId], case .tool(var tool) = fetched[i].kind else { continue }
                 tool.summary = s.summary
                 fetched[i].kind = .tool(tool)
+            case .activity(let a) where a.activityType == "antee.soul":
+                guard let content = Self.decode(SoulActivity.self, a.content) else { continue }
+                add(ChatItem(id: a.id, runId: nil, kind: Self.soulKind(content)))
             case .activity(let a) where a.activityType == "antee.approval":
                 guard let content = Self.decode(ApprovalActivity.self, a.content) else { continue }
                 add(ChatItem(id: a.id, runId: content.runId, kind: .notice(Self.approvalText(content), isError: false)))
@@ -639,6 +653,7 @@ public final class ChatStore {
         let conversation = key.map(resolve)
         if let conversation, isLocal(conversation), !acceptsMore(conversation) { return nil } // 에코 전 새 채팅(acceptsMore)
         let threadId = threadId(for: conversation)
+        guard !soul.isSoulThread(threadId) else { return nil } // 성격 정하기 대화는 읽기 전용(커넥터도 run.start를 거절한다)
         let frame: Envelope
         do { frame = try Envelope(ch: Channel.antee, body: Antee.RunStart(agentId: agentId, threadId: threadId, input: input), agentId: agentId) } catch { return nil }
         let target = conversation ?? frame.id
@@ -828,6 +843,28 @@ public final class ChatStore {
         default: a.outcome
         }
         return "\(what): \(a.msg) — \(outcome)"
+    }
+
+    /// 성격 정하기 기록 한 줄. 질문은 커넥터 문구 그대로 왼쪽 말풍선으로(§6C "앱은 왼쪽 말풍선으로 그린다"), 나머지는 알림 줄.
+    /// 초안 전문은 기록에 없다(글자 수만).
+    static func soulKind(_ a: SoulActivity) -> ChatItem.Kind {
+        switch a.kind {
+        case "question":
+            return .message(ChatMessage(role: .assistant, text: a.prompt ?? "", isStreaming: false))
+        case "kept": return .notice("이 항목은 그대로 둡니다.", isError: false)
+        case "confirmExisting": return .notice("기존 SOUL.md를 확인했습니다.", isError: false)
+        case "draft": return .notice("초안 \(a.n ?? 0)번째 (\(a.chars ?? 0)자)", isError: false)
+        case "result":
+            let name = a.displayName.map { " 이름: \($0)" } ?? ""
+            switch a.outcome {
+            case "applied": return .notice("SOUL.md를 저장했습니다(\(a.chars ?? 0)자).\(name)", isError: false)
+            case "kept": return .notice("기존 SOUL.md를 그대로 씁니다.\(name)", isError: false)
+            case "skipped": return .notice("나중에 하기로 건너뛰었습니다.", isError: false)
+            case "expired": return .notice("시간이 지나 끝났습니다.", isError: false)
+            default: return .notice("끝내지 못했습니다.", isError: true)
+            }
+        default: return .notice(a.kind, isError: false)
+        }
     }
 
     private static func text(_ content: AGUI.UserMessageContent) -> String {

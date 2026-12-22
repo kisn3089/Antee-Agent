@@ -32,6 +32,7 @@ struct SettingsView: View {
                             .textSelection(.enabled)
                     }
                 }
+                soulSection
                 Section {
                     Button("페어링 해제", role: .destructive) { confirming = true }
                 } footer: {
@@ -72,6 +73,32 @@ struct SettingsView: View {
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 460) // macOS 시트는 내용 크기를 스스로 잡지 못한다
         #endif
+    }
+
+    /// 에이전트 성격(SOUL.md) 다시 정하기. 누르면 시트를 닫고 대화 자리에 성격 정하기 화면이 열린다(soul.begin edit).
+    @ViewBuilder private var soulSection: some View {
+        let soul = client.chat.soul
+        if !client.chat.agents.isEmpty {
+            Section {
+                ForEach(client.chat.agents, id: \.id) { agent in
+                    Button {
+                        dismiss()
+                        Task { await soul.begin(agent.id, purpose: "edit") }
+                    } label: {
+                        LabeledContent("성격 다시 정하기", value: soul.displayName(of: agent.id))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(!soul.canEdit(agent.id) || client.chat.connection != .connected)
+                }
+            } header: {
+                Text("에이전트")
+            } footer: {
+                Text(client.chat.agents.contains { $0.soul == "unsupported" }
+                     ? "이 에이전트는 성격 정하기를 지원하지 않습니다."
+                     : "이름·성격·사용자 정보·규칙을 다시 정해 맥미니 Hermes의 SOUL.md를 바꿉니다. 저장 전에 미리 보고 고칠 수 있습니다.")
+            }
+        }
     }
 
     @ViewBuilder private var status: some View {

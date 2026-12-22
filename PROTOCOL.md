@@ -581,7 +581,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 
 ## 6C. SOUL 온보딩 (2026-12-22 승인, 커넥터 구현 2026-12-22 — DESIGN.md ADR-032)
 
-결정 근거·요구사항·보안은 DESIGN.md ADR-032. 스키마는 `proto/schema/antee.schema.json`(`soul.*`·`SoulSession`)과 `proto/schema/soul-activity.schema.json`(기록 `content`)이 원천이고, Go·Swift 생성 코드가 함께 있다. 커넥터 구현은 `connector/session/soul.go`(진행·기록), `connector/soul/`(단계 리소스·프롬프트·검증·접근 로그), `connector/agent/persona.go`·`soulfile.go`(계약·파일 쓰기), `connector/adapters/hermes/soul.go`(Hermes 구현). 앱은 다음 PR.
+결정 근거·요구사항·보안은 DESIGN.md ADR-032. 스키마는 `proto/schema/antee.schema.json`(`soul.*`·`SoulSession`)과 `proto/schema/soul-activity.schema.json`(기록 `content`)이 원천이고, Go·Swift 생성 코드가 함께 있다. 커넥터 구현은 `connector/session/soul.go`(진행·기록), `connector/soul/`(단계 리소스·프롬프트·검증·접근 로그), `connector/agent/persona.go`·`soulfile.go`(계약·파일 쓰기), `connector/adapters/hermes/soul.go`(Hermes 구현). 앱(2026-12-22)은 AgentKit `State/SoulStore.swift`(진행 반영·전송)와 `Shared/SoulOnboardingView.swift`(화면).
 
 **구현하며 초안에서 바뀐 것 (2026-12-22):**
 - `soul.begin`은 조회(Query)다: 응답 본문(200)에 `soul.session`이 오고 수신함에 남기지 않는다(다시 보내면 같은 진행). `locale`(선택, BCP 47, 예 `ko-KR`)을 받아 단계 문구 언어를 고른다(없거나 모르면 `ko`).
@@ -652,7 +652,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 - 기존 SOUL.md 전문은 `review`·`confirmExisting`에서만 보낸다(`existing.content`). 페어링된 기기에만 가는 스트림이다.
 - **진행 표시:** 분석·초안 중 상태 레코드 `{id: "soul", state: "working", msg}`, 끝나면 `clear`, 실패면 `error`(§4).
 - **오류 코드**(`error`, requestId = 원 프레임 봉투 id): `unknown_agent`, `soul_unsupported`(어댑터에 SOUL 계약 없음), `unknown_soul_session`(없거나 끝남·만료), `soul_conflict`(revision 불일치 → 최신 `soul.session`을 다시 보냄), `soul_secret_like`(답에 비밀 모양, 저장 안 함), `soul_changed`(진행 시작 뒤 파일이 바뀜 → 다시 분석), `soul_invalid`(UTF-8·제어 문자·빈 글), `soul_too_large`(20,000자 초과), `soul_invalid`는 SOUL.md를 읽지 못할 때도(일반 파일 아님·권한·4MiB 초과), `soul_limit`(다시 쓰기 횟수 초과), `soul_draft_failed`(분석 실패는 오류가 아니라 4항목 묻기로 떨어진다), `soul_backup_failed`·`soul_write_failed`(쓰지 않음), `soul_refresh_failed`(저장됨, 새 대화부터 반영), `soul_tool_refused`(`SoulSession.error`에만, 분석·초안 실행이 도구를 쓰려 해 멈춤), `halted`(킬 스위치 중에는 `soul.cancel` 외 모두 거절).
-- **유실 금지:** `soul.answer`·`soul.revise`·`soul.apply`·`soul.keep`·`soul.reask`·`soul.cancel`은 앱 오프라인 큐로 보내고 봉투 `id`로 멱등 처리한다. 같은 `soul.apply`가 다시 와도 한 번만 쓴다.
+- **유실 금지:** `soul.answer`·`soul.revise`·`soul.apply`·`soul.keep`·`soul.reask`·`soul.cancel`은 봉투 `id`로 멱등 처리한다. 같은 `soul.apply`가 다시 와도 한 번만 쓴다. **앱 구현(2026-12-22)은 오프라인 큐(Outbox)에 넣지 않고 바로 보낸다:** 진행이 커넥터 메모리에만 있어 큐에 오래 있던 요청은 `unknown_soul_session`·`soul_conflict`로 어차피 거절되고, 큐는 디스크 파일이라 SOUL.md 전문·비밀 모양 답이 기기에 남기 때문이다. 대신 끊겨 있으면 버튼을 막고, 보내지 못하면 알리며 입력한 글은 화면에 남아 다시 보낼 수 있다.
 - **온보딩 대화 (2026-12-21 사용자 결정: 기록을 남긴다).** Thread 스키마와 커넥터 `store` 계약은 바꾸지 않는다. 상세 근거: DESIGN.md ADR-032 "온보딩 대화".
   - 에이전트마다 대화 하나(`main: false`, 제목 "에이전트 성격 정하기", 보관 가능). 첫 `soul.begin` 때 만들고 `thread.upserted`로 알린다. 이후 고치기도 같은 대화에 이어 붙인다. 어느 대화인지는 `welcome.agents[].soulThreadId`로만 알린다.
   - 읽기 전용: Hermes 세션이 아니다. 이 `threadId`로 온 `run.start`는 `error(invalid_body)`.
