@@ -25,6 +25,8 @@ final class AnteeClient {
     }
 
     func unpair() {
+        // 보내지 못한 봉투(soul.apply 전문·답 포함)를 버린다: 이 커넥터를 버렸으니 다음 페어링 커넥터로 가면 안 된다. 로그아웃은 같은 커넥터로 돌아오니 남긴다.
+        (try? Outbox(container: Outbox.defaultContainer()))?.removeAll()
         resetChat()
         connector.forget()
     }

@@ -256,7 +256,7 @@ struct SidebarView: View {
                     Picker("에이전트", selection: .init(get: { agentId }, set: { onSelectAgent($0) })) {
                         ForEach(chat.agents, id: \.id) { agent in
                             // 고르지 않은 에이전트의 상태(승인 대기 등)도 여기서 보인다.
-                            Text("\(agent.id) · \(AgentStatusView.text(for: agent.id, in: chat.status))").tag(agent.id)
+                            Text("\(chat.soul.displayName(of: agent.id)) · \(AgentStatusView.text(for: agent.id, in: chat.status))").tag(agent.id)
                         }
                     }
                     .pickerStyle(.inline)
@@ -269,19 +269,19 @@ struct SidebarView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("에이전트: \(agentId)")
+                .accessibilityLabel("에이전트: \(chat.soul.displayName(of: agentId))")
                 .accessibilityHint("다른 에이전트를 고릅니다.")
             } else {
                 name(agentId).accessibilityAddTraits(.isHeader)
             }
             AgentStatusView(agentId: agentId)
         }
-        .textCase(nil) // 목록 머리글의 대문자 변환 끄기(에이전트 id는 그대로)
+        .textCase(nil) // 목록 머리글의 대문자 변환 끄기(에이전트 이름은 그대로)
         .padding(.bottom, 12)
     }
 
     private func name(_ agentId: String) -> some View {
-        Text(agentId).font(.title2.bold()).foregroundStyle(.primary)
+        Text(chat.soul.displayName(of: agentId)).font(.title2.bold()).foregroundStyle(.primary) // 성격 정하기에서 정한 이름(없으면 id)
     }
 
     /// 설정·새 채팅. 대화 화면 입력창(높이 44, 아래 여백 8)과 같은 줄에 오도록 높이·여백을 맞춘다(ChatView.inputBar).

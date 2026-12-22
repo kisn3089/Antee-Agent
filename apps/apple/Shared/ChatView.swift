@@ -43,9 +43,9 @@ struct ChatView<Notice: View>: View {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     historyHeader(history, isEmpty: items.isEmpty)
                     ForEach(items) { item in
-                        ChatItemRow(item: item, agentId: agentId, onRetry: retryAction(item))
+                        ChatItemRow(item: item, agentName: chat.soul.displayName(of: agentId), onRetry: retryAction(item))
                     }
-                    if awaiting { TypingIndicator(agentId: agentId) }
+                    if awaiting { TypingIndicator(agentName: chat.soul.displayName(of: agentId)) }
                     // 승인 화면은 다음 단계(P2). 지금은 상태 레코드의 blocked만 알린다.
                     if let blocked = chat.status.blockedChild(of: agentId) {
                         Label(blocked.msg.map { "승인 필요 — 다음 단계: \($0)" } ?? "승인 필요 — 다음 단계", systemImage: "hand.raised")
@@ -124,7 +124,7 @@ struct ChatView<Notice: View>: View {
             layout {
                 AvatarView(state: chat.status.avatar(for: agentId), size: short ? 40 : 60)
                 VStack(spacing: 0) {
-                    Text(agentId).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(chat.soul.displayName(of: agentId)).font(.subheadline.weight(.semibold)).lineLimit(1)
                     Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     AgentStatusView(agentId: agentId)
                 }
@@ -159,37 +159,57 @@ struct ChatView<Notice: View>: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 8)
             }
-            HStack(alignment: .bottom, spacing: 0) {
-                TextField("메시지", text: $draft, axis: .vertical)
-                    .lineLimit(1...5)
-                    .textFieldStyle(.plain)
-                    .focused($composing)
-                    .onSubmit(send)
-                    .padding(.leading, 16)
-                    .padding(.vertical, 8)
-                    // 한 줄일 때 버튼 높이(44) 안에서 세로 가운데. 플랫폼마다 줄 높이가 달라 여백만으로는 맞지 않는다. 여러 줄이면 그대로 늘어난다.
-                    .frame(minHeight: 44)
-                if running {
-                    inputButton("stop.circle.fill", label: "실행 중단") { chat.cancel(agentId: agentId, in: conversation) }
-                        .foregroundStyle(.tint)
-                } else {
-                    // 보낼 수 있을 때만 강조색으로 채운다. 기본 흐림이 없는 IconButtonStyle이라 회색↔강조색을 직접 칠해 부드럽게 바꾼다.
-                    inputButton("arrow.up.circle.fill", label: "보내기", action: send)
-                        .foregroundStyle(canSend ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
-                        .disabled(!canSend)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canSend)
-                }
+            if chat.soul.isSoulThread(chat.threadId(for: conversation)) {
+                editSoulButton
+            } else {
+                composer(running: running, canSend: canSend)
             }
-            // 입력란 여백·빈 곳을 눌러도 포커스가 가게 한다. 버튼은 자기 제스처가 먼저라 그대로 동작한다.
-            .contentShape(RoundedRectangle(cornerRadius: 22))
-            .onTapGesture { composing = true }
-            #if os(macOS)
-            .pointerStyle(.horizontalText) // 캡슐 어디에 올려도 글자 입력 커서(I-beam). 버튼 위는 버튼 커서가 우선
-            #endif
-            .floatingSurface(in: RoundedRectangle(cornerRadius: 22))
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
+    }
+
+    /// "에이전트 성격 정하기" 대화는 읽기 전용이다(커넥터의 질문 기록). 입력창 대신 다시 정하기(soul.begin edit)를 둔다.
+    private var editSoulButton: some View {
+        Button {
+            Task { await chat.soul.begin(agentId, purpose: "edit") }
+        } label: {
+            Label("성격 다시 정하기", systemImage: "person.crop.circle.badge.questionmark")
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(!chat.soul.canEdit(agentId) || chat.connection != .connected)
+    }
+
+    private func composer(running: Bool, canSend: Bool) -> some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            TextField("메시지", text: $draft, axis: .vertical)
+                .lineLimit(1...5)
+                .textFieldStyle(.plain)
+                .focused($composing)
+                .onSubmit(send)
+                .padding(.leading, 16)
+                .padding(.vertical, 8)
+                // 한 줄일 때 버튼 높이(44) 안에서 세로 가운데. 플랫폼마다 줄 높이가 달라 여백만으로는 맞지 않는다. 여러 줄이면 그대로 늘어난다.
+                .frame(minHeight: 44)
+            if running {
+                inputButton("stop.circle.fill", label: "실행 중단") { chat.cancel(agentId: agentId, in: conversation) }
+                    .foregroundStyle(.tint)
+            } else {
+                // 보낼 수 있을 때만 강조색으로 채운다. 기본 흐림이 없는 IconButtonStyle이라 회색↔강조색을 직접 칠해 부드럽게 바꾼다.
+                inputButton("arrow.up.circle.fill", label: "보내기", action: send)
+                    .foregroundStyle(canSend ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    .disabled(!canSend)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canSend)
+            }
+        }
+        // 입력란 여백·빈 곳을 눌러도 포커스가 가게 한다. 버튼은 자기 제스처가 먼저라 그대로 동작한다.
+        .contentShape(RoundedRectangle(cornerRadius: 22))
+        .onTapGesture { composing = true }
+        #if os(macOS)
+        .pointerStyle(.horizontalText) // 캡슐 어디에 올려도 글자 입력 커서(I-beam). 버튼 위는 버튼 커서가 우선
+        #endif
+        .floatingSurface(in: RoundedRectangle(cornerRadius: 22))
     }
 
     private func inputButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
@@ -214,7 +234,8 @@ struct ChatView<Notice: View>: View {
 }
 
 /// 말풍선 하나. 에이전트는 왼쪽 회색, 나는 오른쪽 옅은 강조색. 넓은 창에서도 한 줄이 너무 길어지지 않게 폭을 제한한다.
-private struct Bubble: View {
+/// 성격 정하기 화면(SoulOnboardingView)도 같은 말풍선을 쓴다.
+struct Bubble: View {
     let text: String
     let isUser: Bool
 
@@ -236,7 +257,7 @@ private struct Bubble: View {
 
 /// 답을 기다리는 동안의 점 세 개. "동작 줄이기"가 켜져 있으면 움직이지 않는다.
 private struct TypingIndicator: View {
-    let agentId: String
+    let agentName: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -249,14 +270,15 @@ private struct TypingIndicator: View {
             .padding(.vertical, 10)
             .background(.fill.tertiary, in: Capsule())
             .accessibilityElement()
-            .accessibilityLabel("\(agentId): 답하는 중")
+            .accessibilityLabel("\(agentName): 답하는 중")
     }
 }
 
 /// 대화 항목 하나. 사용자 메시지는 오른쪽, 에이전트 답은 왼쪽 말풍선, 도구는 접힌 작업 로그 줄.
 struct ChatItemRow: View {
     let item: ChatItem
-    let agentId: String
+    /// 표시 이름(SoulStore.displayName). VoiceOver가 누구의 말인지 읽는다.
+    let agentName: String
     /// 실패한 내 메시지 다시 보내기. nil이면 버튼이 없다.
     var onRetry: (() -> Void)? = nil
 
@@ -288,7 +310,7 @@ struct ChatItemRow: View {
             if !text.isEmpty {
                 Bubble(text: text, isUser: false)
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(agentId): \(text)\(m.isStreaming ? ", 답하는 중" : "")")
+                    .accessibilityLabel("\(agentName): \(text)\(m.isStreaming ? ", 답하는 중" : "")")
             }
         case .tool(let t):
             ToolActivityRow(tool: t)

@@ -86,6 +86,17 @@ struct ConnectedView: View {
             // 보고 있는 대화는 갱신돼도 읽은 것으로 둔다(사이드바 읽음 표시, ThreadStore.isUnread).
             .onChange(of: agentId.flatMap { client.chat.threadId(for: conversation(of: $0)) }, initial: true) { _, id in client.chat.threads.viewing = id }
             .environment(client.chat) // 사이드바·대화 화면까지 전달된다
+            // 성격 정하기 화면이 닫힌 뒤 온 알림(저장은 됐으나 반영 실패, 다른 기기·만료로 끝남 등). 화면이 열려 있으면 그 안에 보인다.
+            .alert("에이전트 성격 정하기", isPresented: .init(get: { soulNoticeOutside != nil }, set: { if !$0 { client.chat.soul.dismissNotice() } })) {
+                Button("확인", role: .cancel) { client.chat.soul.dismissNotice() }
+            } message: {
+                Text(soulNoticeOutside?.message ?? "")
+            }
+    }
+
+    private var soulNoticeOutside: SoulNotice? {
+        guard let notice = client.chat.soul.notice, !client.chat.soul.showsOnboarding(notice.agentId) else { return nil }
+        return notice
     }
 
     @ViewBuilder private var frame: some View {
@@ -112,7 +123,7 @@ struct ConnectedView: View {
         } detail: {
             detail(onMenu: nil) // 여닫는 버튼은 시스템 도구 막대에 있다
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
-                .navigationTitle(agentId.map(title) ?? "")
+                .navigationTitle(agentId.map { client.chat.soul.showsOnboarding($0) ? "" : title(of: $0) } ?? "")
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
@@ -131,7 +142,10 @@ struct ConnectedView: View {
     }
 
     @ViewBuilder private func detail(onMenu: (() -> Void)?) -> some View {
-        if let agentId {
+        if let agentId, client.chat.soul.showsOnboarding(agentId) {
+            // 대화 전에 성격 정하기(ADR-032). 띄울지는 커넥터가 정한다(welcome soul: needed, 또는 진행 중인 soul.session).
+            SoulOnboardingView(agentId: agentId, onMenu: onMenu)
+        } else if let agentId {
             // 고른 것(임시 키 포함)이 화면의 정체성이다: 새 채팅의 첫 메시지가 대화로 옮겨 가도 화면을 다시 만들지 않는다.
             let screen = "\(agentId)/\(selection(of: agentId))"
             ChatView(agentId: agentId, conversation: conversation(of: agentId), title: title(of: agentId), sendBlock: sendBlock(of: agentId),
