@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -24,6 +25,7 @@ type SoulFile struct {
 	BackupDir string
 	IsDefault func(content string) bool // nil이면 빈 글만 기본
 	Now       func() time.Time
+	Log       *slog.Logger // rename 뒤 폴더 fsync 실패 경고. nil이면 slog.Default()
 }
 
 func (f SoulFile) Read() (Soul, error) {
@@ -69,7 +71,8 @@ func sum(b []byte) string {
 }
 
 // Write는 Persona 계약 2~4를 따른다.
-// shortcut: SHA 비교와 rename 사이에 다른 프로세스가 쓰면 그 변경을 덮는다(아주 짧은 틈), 파일 잠금을 Hermes와 맞출 수 있으면 막는다.
+// 백업 뒤 rename 직전에 한 번 더 읽어 SHA를 비교한다(백업에 걸린 시간 동안 바뀐 것도 잡는다).
+// shortcut: 마지막 비교와 rename 사이(마이크로초)에 다른 프로세스가 쓰면 그 변경을 덮는다, 파일 잠금을 Hermes와 맞출 수 있으면 막는다.
 func (f SoulFile) Write(content, baseSHA string) (SoulWrite, error) {
 	cur, err := f.Read()
 	if err != nil {
@@ -90,8 +93,24 @@ func (f SoulFile) Write(content, baseSHA string) (SoulWrite, error) {
 			return SoulWrite{}, fmt.Errorf("%w: %v", ErrSoulBackup, err)
 		}
 	}
-	if err := atomicWrite(f.Path, []byte(content), perm); err != nil {
+	recheck := func() error {
+		if now, err := f.Read(); err != nil || now.SHA256 != baseSHA {
+			return ErrSoulChanged
+		}
+		return nil
+	}
+	if err := atomicWrite(f.Path, []byte(content), perm, recheck); errors.Is(err, ErrSoulChanged) {
+		return SoulWrite{}, err
+	} else if err != nil {
 		return SoulWrite{}, fmt.Errorf("%w: %v", ErrSoulWrite, err)
+	}
+	// rename은 끝났다: 폴더 fsync 실패는 새 이름이 디스크에 늦게 내려갈 수 있다는 뜻일 뿐 쓰기 실패가 아니다.
+	if err := syncDir(filepath.Dir(f.Path)); err != nil {
+		log := f.Log
+		if log == nil {
+			log = slog.Default()
+		}
+		log.Warn("SOUL.md 폴더 fsync 실패(쓰기는 끝남)", "err", err)
 	}
 	return w, nil
 }
@@ -131,8 +150,9 @@ func (f SoulFile) backup(content string) (string, error) {
 	return at, syncDir(dir)
 }
 
-// atomicWrite는 같은 폴더의 임시 파일에 쓰고 fsync한 뒤 rename한다. 중간에 실패하면 임시 파일을 지우고 원본은 그대로다.
-func atomicWrite(path string, b []byte, perm fs.FileMode) error {
+// atomicWrite는 같은 폴더의 임시 파일에 쓰고 fsync한 뒤 check가 통과하면 rename한다. 중간에 실패하면 임시 파일을 지우고
+// 원본은 그대로다. 폴더 fsync는 호출자 몫이다.
+func atomicWrite(path string, b []byte, perm fs.FileMode, check func() error) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".antee-*")
 	if err != nil {
@@ -154,14 +174,14 @@ func atomicWrite(path string, b []byte, perm fs.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
+	if err := check(); err != nil {
 		return err
 	}
-	return syncDir(dir)
+	return os.Rename(tmp.Name(), path)
 }
 
-// syncDir은 폴더의 항목 변경(새 이름)을 디스크에 내린다.
-func syncDir(dir string) error {
+// syncDir은 폴더의 항목 변경(새 이름)을 디스크에 내린다. 테스트가 실패를 흉내 내려고 바꾼다.
+var syncDir = func(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
 		return err

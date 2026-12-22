@@ -11,20 +11,23 @@ import (
 type Access struct {
 	At           string `json:"at"`
 	Source       string `json:"source"` // 늘 "soul"
-	Action       string `json:"action"` // read(분석·초안을 위해 모델에 보냄)·backup·write
+	Action       string `json:"action"` // read(분석·초안을 위해 모델에 보냄)·backup·write·refused(한 번짜리 실행이 도구를 써 멈춤)
 	AgentID      string `json:"agentId"`
 	Device       string `json:"device"` // 요청한 기기(전송 계층 신원)
 	SHA256Before string `json:"sha256Before,omitempty"`
 	SHA256After  string `json:"sha256After,omitempty"`
 	Chars        int    `json:"chars"`
 	BackupAt     string `json:"backupAt,omitempty"`
+	Tool         string `json:"tool,omitempty"`         // refused: 멈춘 이유가 된 도구 이름(인자 제외)
+	AgentSession string `json:"agentSession,omitempty"` // refused: 지우지 않고 남긴 에이전트 쪽 세션 id
 }
 
 // 접근 로그 action.
 const (
-	ActionRead   = "read"
-	ActionBackup = "backup"
-	ActionWrite  = "write"
+	ActionRead    = "read"
+	ActionBackup  = "backup"
+	ActionWrite   = "write"
+	ActionRefused = "refused"
 )
 
 // AccessLog는 설정 폴더의 JSON Lines 파일(0600)에 덧붙인다.

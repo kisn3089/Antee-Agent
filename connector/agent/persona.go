@@ -50,7 +50,9 @@ var (
 // 계약:
 //  1. instructions는 그 실행에만 쓰는 시스템 지시, input은 사용자 메시지(데이터)다. 결과는 에이전트의 마지막 답 글이다.
 //  2. 대화 기록(store)·앱 스트림에 아무것도 남기지 않고, 에이전트 쪽 일회용 맥락은 끝나면 지운다(실패해도 시도).
-//  3. 에이전트가 도구·승인·되묻기를 쓰려 하면 실행을 멈추고 ErrOneShotRefused다(사람 개입 없이 끝나야 하는 실행).
+//     예외: 3으로 멈춘 실행의 맥락은 지우지 않는다(이미 돈 도구의 흔적을 사람이 볼 수 있게).
+//  3. 에이전트가 도구·승인·되묻기를 쓰려 하면 실행을 멈추고 *RefusedError(errors.Is(err, ErrOneShotRefused))다.
+//     Tool은 멈춘 이유가 된 도구 이름(인자 제외), Session은 남겨 둔 에이전트 쪽 맥락 id다.
 //  4. ctx가 취소되면 에러로 돌아온다.
 type OneShot interface {
 	Once(ctx context.Context, instructions, input string) (string, error)
@@ -58,3 +60,9 @@ type OneShot interface {
 
 // ErrOneShotRefused는 한 번짜리 실행에서 에이전트가 도구·승인·되묻기를 쓰려 해 멈췄다는 뜻이다.
 var ErrOneShotRefused = errors.New("agent: 한 번짜리 실행에서 도구·승인·되묻기를 쓰려 함")
+
+// RefusedError는 OneShot 계약 3의 에러다. 도구 인자는 싣지 않는다(SOUL.md·답이 들어 있을 수 있다).
+type RefusedError struct{ Tool, Session string }
+
+func (e *RefusedError) Error() string   { return ErrOneShotRefused.Error() + ": " + e.Tool }
+func (e *RefusedError) Is(t error) bool { return t == ErrOneShotRefused }

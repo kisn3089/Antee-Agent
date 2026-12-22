@@ -18,7 +18,7 @@ var (
 // 공백뿐이 아님, max자 이하. 고치지 않고 그대로 저장하므로 고칠 게 있으면 거절한다.
 func CheckText(s string, max int) error {
 	if !utf8.ValidString(s) || strings.TrimSpace(s) == "" ||
-		strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' && r != '\r' }) {
+		strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' && r != '\r' || invisible(r) }) {
 		return ErrInvalid
 	}
 	if utf8.RuneCountInString(s) > max {
@@ -30,8 +30,12 @@ func CheckText(s string, max int) error {
 // ValidName은 표시 이름으로 받을 수 있는가다: 1~40자, 제어·보이지 않는 서식 문자 없음(커넥터가 다시 검증, ADR-032).
 func ValidName(s string) bool {
 	return strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= MaxNameRunes &&
-		!strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) && r != '\u200d' })
+		!strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || invisible(r) })
 }
+
+// invisible은 보이지 않는 서식 문자(Cf: 방향 바꾸기·제로폭 공백 등)다. 이모지 합자에 쓰는 ZWJ만 둔다.
+// 보이지 않는 글자로 사람이 미리보기에서 못 보는 지시를 숨기거나 비밀 검사를 피하지 못하게 한다.
+func invisible(r rune) bool { return unicode.Is(unicode.Cf, r) && r != '\u200d' }
 
 // secretPatterns는 비밀처럼 보이는 글의 모양이다. 찾으면 저장 전에 사용자에게 한 번 더 묻는다(막지는 않음, ADR-032).
 // shortcut: 커넥터 가림 정책(edge redaction 원본, SENSORS.md §9.1)이 아직 없어 여기 표를 둔다, 가림 정책을 만들 때 그 표로 합친다.
@@ -60,6 +64,12 @@ var cardNumber = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
 
 // SecretLike는 글에 키·토큰·카드 번호 모양이 있는가다.
 func SecretLike(s string) bool {
+	s = strings.Map(func(r rune) rune { // 제로폭 문자를 끼워 패턴을 끊는 우회를 막는다
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
 	for _, p := range secretPatterns {
 		if p.MatchString(s) {
 			return true

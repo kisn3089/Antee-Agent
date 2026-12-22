@@ -99,6 +99,9 @@ func Parse(b []byte) (Steps, error) {
 		return nil, fmt.Errorf("기본 로캘 %q가 없음", DefaultLocale)
 	}
 	for name, l := range s {
+		if l == nil {
+			return nil, fmt.Errorf("로캘 %q가 null", name)
+		}
 		if err := l.validate(); err != nil {
 			return nil, fmt.Errorf("로캘 %q: %w", name, err)
 		}

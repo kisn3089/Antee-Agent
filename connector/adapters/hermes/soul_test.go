@@ -1,7 +1,9 @@
 package hermes_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,13 +77,25 @@ func TestOnceRequestAndCleanup(t *testing.T) {
 		srv := hermestest.NewServer(t, "testdata", scenario)
 		d := soulDriver(t, srv.URL)
 		d.SoulModel = "small-model"
-		d.Once(ctx(t), "지시문", "입력")
+		_, err := d.Once(ctx(t), "지시문", "입력")
 		var req hermes.RunRequest
 		if err := json.Unmarshal(<-srv.Runs, &req); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.HasPrefix(req.SessionID, "antee-once-") || req.Instructions != "지시문" || req.Input != "입력" || req.Model != "small-model" {
 			t.Errorf("%s 요청 %+v", scenario, req)
+		}
+		if scenario == "run-basic" { // 도구를 부른 실행: 이름·세션을 알리고 세션은 흔적으로 남긴다
+			var re *agent.RefusedError
+			if !errors.As(err, &re) || re.Tool != "read_file" || re.Session != req.SessionID {
+				t.Errorf("거절 %v", err)
+			}
+			select {
+			case id := <-srv.Deleted:
+				t.Errorf("거절한 세션 %q를 지움", id)
+			case <-time.After(300 * time.Millisecond):
+			}
+			continue
 		}
 		select {
 		case id := <-srv.Deleted:
@@ -181,5 +195,16 @@ func TestRefreshSoul(t *testing.T) {
 		if err := d.RefreshSoul(ctx(t)); err == nil {
 			t.Errorf("%q → 에러 없음", body)
 		}
+	}
+	// 손자 프로세스가 출력 파이프를 쥐고 있어도 ctx가 끝나면 WaitDelay 안에 돌아온다.
+	script("sleep 30 &\nsleep 30")
+	c, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := d.RefreshSoul(c); err == nil {
+		t.Error("취소됐는데 에러 없음")
+	}
+	if el := time.Since(start); el > 10*time.Second {
+		t.Errorf("취소 뒤 %v 동안 막힘", el)
 	}
 }

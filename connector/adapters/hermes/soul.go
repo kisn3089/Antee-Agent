@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"antee/connector/agent"
 )
@@ -98,7 +99,9 @@ func (d *Driver) RefreshSoul(ctx context.Context) error {
 		args = append(args, "-p", d.Profile)
 	}
 	args = append(args, "sessions", "refresh-prompts", "--json")
-	out, err := exec.CommandContext(ctx, d.Bin, args...).Output()
+	cmd := exec.CommandContext(ctx, d.Bin, args...)
+	cmd.WaitDelay = 5 * time.Second // ctx 취소로 죽인 뒤에도 자식이 출력 파이프를 쥐고 있으면 Output이 끝나지 않는다
+	out, err := cmd.Output()
 	if err != nil {
 		return fmt.Errorf("hermes sessions refresh-prompts: %w", err)
 	}
@@ -123,21 +126,33 @@ func parseRefresh(out []byte) error {
 //     _create_agent). 그래서 지시로 막고, 도구·승인·되묻기 이벤트가 오면 실행을 멈추고 실패로 본다. 도구가 시작된 뒤라 읽기 도구는
 //     이미 돌았을 수 있다(승인이 필요한 도구는 멈출 때 거절된다).
 //   - SOUL.md 신원은 늘 함께 실린다(실행마다 빼는 옵션 없음).
-//   - 끝나면 세션을 지운다(DELETE /api/sessions/{id}). Hermes가 실행 중에 세션 제목을 만드는 보조 모델 호출도 한다(soul-*.session.json).
+//   - 끝나면 세션을 지운다(DELETE /api/sessions/{id}). 도구 때문에 멈춘 실행의 세션은 흔적으로 남긴다(RefusedError.Session). Hermes가 실행 중에 세션 제목을 만드는 보조 모델 호출도 한다(soul-*.session.json).
 func (d *Driver) Once(ctx context.Context, instructions, input string) (string, error) {
 	sid := "antee-once-" + strings.ToLower(rand.Text())
 	runID, err := d.c.StartRun(ctx, RunRequest{Input: input, SessionID: sid, Model: d.SoulModel, Instructions: instructions})
 	if err != nil {
 		return "", err
 	}
-	defer d.dropSession(sid)
 	var out string
 	done, refused := false, false
+	var tool string
+	defer func() {
+		if !refused {
+			d.dropSession(sid)
+		}
+	}()
 	err = d.c.Events(ctx, runID, func(e RunEvent) error {
 		switch e.Event {
 		case EventToolStarted, EventApprovalRequest, EventClarifyRequest:
 			if !refused {
-				refused = true
+				var t struct {
+					Tool string `json:"tool"`
+				}
+				e.Decode(&t)
+				tool, refused = t.Tool, true
+				if tool == "" {
+					tool = e.Event // 승인·되묻기 요청
+				}
 				d.stop(runID) // 승인·되묻기도 멈추면 Hermes가 정리한다. 이벤트는 run.cancelled까지 마저 읽는다
 			}
 		case EventRunCompleted:
@@ -155,7 +170,7 @@ func (d *Driver) Once(ctx context.Context, instructions, input string) (string, 
 	})
 	switch {
 	case refused:
-		return "", agent.ErrOneShotRefused
+		return "", &agent.RefusedError{Tool: tool, Session: sid}
 	case ctx.Err() != nil:
 		d.stop(runID)
 		return "", ctx.Err()

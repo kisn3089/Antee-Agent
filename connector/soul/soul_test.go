@@ -47,6 +47,7 @@ func TestLoadOverrideAndReject(t *testing.T) {
 	}
 	bad := []func(map[string]map[string]any){
 		func(m map[string]map[string]any) { delete(m, "ko") },
+		func(m map[string]map[string]any) { m["en"] = nil }, // null 로캘: panic이 아니라 에러
 		func(m map[string]map[string]any) { m["ko"]["steps"] = m["ko"]["steps"].([]any)[:3] },
 		func(m map[string]map[string]any) { m["ko"]["unknown"] = 1 },
 		func(m map[string]map[string]any) { m["ko"]["threadTitle"] = " " },
@@ -150,6 +151,9 @@ func TestCheckText(t *testing.T) {
 		"a\x00b":                soul.ErrInvalid,
 		"a\x1b[31mb":            soul.ErrInvalid,
 		"\xff":                  soul.ErrInvalid,
+		"a\u200bb":              soul.ErrInvalid, // 제로폭 공백(Cf)
+		"a\u202eb":              soul.ErrInvalid, // 방향 바꾸기(Cf)
+		"👩\u200d💻":              nil,             // ZWJ만 허용
 		strings.Repeat("가", 11): soul.ErrTooLarge,
 	} {
 		if got := soul.CheckText(in, 10); got != want && !(want == nil && got == nil) {
@@ -174,6 +178,7 @@ func TestSecretLike(t *testing.T) {
 		"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
 		"-----BEGIN OPENSSH PRIVATE KEY-----",
 		"토큰 Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MEFCQ0RFRkdISUpL",
+		"키는 sk-\u200bproj-abcdefghijklmnopqrstuvwx", // 제로폭 문자로 끊어도 잡는다
 	} {
 		if !soul.SecretLike(s) {
 			t.Errorf("비밀 모양을 놓침: %q", s)
@@ -207,5 +212,48 @@ func TestAccessLog(t *testing.T) {
 	}
 	if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 {
 		t.Errorf("권한 %v", st.Mode().Perm())
+	}
+}
+
+// 글자 수 상한의 원천은 스키마다(JSON Schema maxLength는 코드 포인트 수 = Go 룬 수). Go 상수가 어긋나면 실패한다.
+func TestLimitsMatchSchema(t *testing.T) {
+	b, err := os.ReadFile("../../proto/schema/antee.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Defs map[string]struct {
+			Properties map[string]struct {
+				MaxLength *int `json:"maxLength"`
+				Maximum   *int `json:"maximum"`
+			} `json:"properties"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		def, prop string
+		want      int
+	}{
+		{"SoulApply", "content", soul.MaxContentRunes},
+		{"SoulExisting", "content", soul.MaxContentRunes},
+		{"SoulAnswer", "text", soul.MaxAnswerRunes},
+		{"SoulRevise", "instruction", soul.MaxRevisionRunes},
+		{"Agent", "displayName", soul.MaxNameRunes},
+		{"SoulKeep", "displayName", soul.MaxNameRunes},
+		{"SoulSession", "displayName", soul.MaxNameRunes},
+		{"SoulStep", "maxChars", soul.MaxAnswerRunes},
+	} {
+		p := s.Defs[c.def].Properties[c.prop]
+		got := p.MaxLength
+		if got == nil {
+			got = p.Maximum
+		}
+		if got == nil {
+			t.Errorf("%s.%s 스키마에 상한 없음", c.def, c.prop)
+		} else if *got != c.want {
+			t.Errorf("%s.%s 스키마 상한 %d; Go 상수 %d", c.def, c.prop, *got, c.want)
+		}
 	}
 }

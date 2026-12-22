@@ -544,3 +544,47 @@ func TestSoulRetryLimit(t *testing.T) {
 		})
 	}
 }
+
+// 분석 실행이 도구를 쓰려 해 멈추면: 도구 이름·남긴 세션을 접근 로그에 남기고, 사용자에게 알리며 4항목 묻기로 간다.
+func TestSoulToolRefused(t *testing.T) {
+	user := "# 토리\n차분한 비서."
+	r, _ := newSoulRig(t, t.TempDir(), &user)
+	r.d.analyze = func() (string, error) { return "", &agent.RefusedError{Tool: "read_file", Session: "antee-once-x"} }
+	r.begin("onboarding")
+	s := r.session(func(s protocol.SoulSession) bool { return s.Error != nil })
+	if s.Phase != protocol.SoulPhaseAsking || len(s.Steps) != 4 || s.Error.Code != protocol.CodeSoulToolRefused || !strings.Contains(s.Error.Message, "분석") {
+		t.Fatalf("%+v %+v", s, s.Error)
+	}
+	log, _ := os.ReadFile(filepath.Join(r.dir, "access.jsonl"))
+	if !strings.Contains(string(log), `"action":"refused"`) || !strings.Contains(string(log), `"tool":"read_file"`) || !strings.Contains(string(log), `"agentSession":"antee-once-x"`) {
+		t.Errorf("접근 로그: %s", log)
+	}
+}
+
+// 접근 로그를 쓰지 못하면 SOUL.md를 모델에 보내지 않는다(fail-closed).
+func TestSoulAccessLogFailClosed(t *testing.T) {
+	user := "# 토리\n차분한 비서."
+	r, _ := newSoulRig(t, t.TempDir(), &user)
+	r.d.analyze = allPresent("토리")
+	if err := os.Mkdir(filepath.Join(r.dir, "access.jsonl"), 0o700); err != nil { // 파일 자리에 폴더: 쓰기 실패
+		t.Fatal(err)
+	}
+	r.begin("onboarding")
+	s := r.session(func(s protocol.SoulSession) bool { return s.Error != nil })
+	if s.Error.Code != protocol.CodeStoreFailed || s.Phase != protocol.SoulPhaseAsking {
+		t.Fatalf("%+v %+v", s, s.Error)
+	}
+	if len(r.d.calls) != 0 {
+		t.Errorf("접근 로그 없이 모델을 부름: %s", <-r.d.calls)
+	}
+}
+
+// 재연결 스냅숏의 soul.session도 실시간 봉투처럼 agentId를 싣는다.
+func TestSoulSnapshotAgentID(t *testing.T) {
+	r, _ := newSoulRig(t, t.TempDir(), nil)
+	r.begin("onboarding")
+	_, third := r.stream() // welcome → 상태 → soul.session → 목록
+	if bodyType(third) != protocol.MsgSoulSession || third.AgentID != "mini" {
+		t.Errorf("스냅숏 봉투 %s agentId=%q", third.Body, third.AgentID)
+	}
+}

@@ -151,7 +151,7 @@ func (s *Soul) Snapshot() []any {
 	var out []any
 	for _, a := range s.agents {
 		if r := s.runs[a.ID]; r != nil {
-			out = append(out, protocol.SoulSessionUpdate{Type: protocol.MsgSoulSession, Session: wire(r)})
+			out = append(out, s.sessionEnvelope(r))
 		}
 	}
 	return out
@@ -240,7 +240,9 @@ func (s *Soul) decide(ctx context.Context, r *soulRun, file agent.Soul) error {
 	s.publish(r)
 	s.spawn(r, r.locale.Status.Analyzing, func(ctx context.Context, o agent.OneShot) (string, error) {
 		ins, in := soul.AnalyzeRun(file.Content)
-		s.logAccess(r, soul.Access{Action: soul.ActionRead, SHA256Before: file.SHA256, Chars: chars})
+		if err := s.logAccess(r, soul.Access{Action: soul.ActionRead, SHA256Before: file.SHA256, Chars: chars}); err != nil {
+			return "", err // 기록 없이 모델에 보내지 않는다(fail-closed)
+		}
 		return o.Once(ctx, ins, in)
 	}, s.analyzed)
 	return nil
@@ -327,7 +329,9 @@ func (s *Soul) draft(r *soulRun, request string) {
 	s.publish(r)
 	s.spawn(r, r.locale.Status.Drafting, func(ctx context.Context, o agent.OneShot) (string, error) {
 		if in.Existing != "" {
-			s.logAccess(r, soul.Access{Action: soul.ActionRead, SHA256Before: r.file.SHA256, Chars: utf8.RuneCountInString(in.Existing)})
+			if err := s.logAccess(r, soul.Access{Action: soul.ActionRead, SHA256Before: r.file.SHA256, Chars: utf8.RuneCountInString(in.Existing)}); err != nil {
+				return "", err // 기록 없이 모델에 보내지 않는다(fail-closed)
+			}
 		}
 		ins, input := soul.DraftRun(r.locale, in)
 		return o.Once(ctx, ins, input)
@@ -385,6 +389,11 @@ func (s *Soul) spawn(r *soulRun, msg string, run func(context.Context, agent.One
 	s.m.wg.Go(func() {
 		out, err := run(ctx, o)
 		cancel()
+		var refused *agent.RefusedError
+		if errors.As(err, &refused) { // 도구가 이미 돌았을 수 있다: 이름과 남긴 세션을 남겨 사람이 확인할 수 있게
+			s.m.log.Warn("분석·초안 실행에서 도구 호출을 감지해 멈춤", "agent", r.s.AgentID, "tool", refused.Tool, "agentSession", refused.Session)
+			s.logAccess(r, soul.Access{Action: soul.ActionRefused, Tool: refused.Tool, AgentSession: refused.Session})
+		}
 		s.m.save.Lock()
 		defer s.m.save.Unlock()
 		if cur := s.runs[r.s.AgentID]; cur != r || r.s.SessionID != sid || r.s.Phase != phase {
@@ -397,11 +406,23 @@ func (s *Soul) spawn(r *soulRun, msg string, run func(context.Context, agent.One
 		}
 		sctx, scancel := s.m.storeCtx()
 		defer scancel()
-		if err := done(sctx, r, out, err); err != nil {
-			s.m.log.Error("온보딩 기록 저장 실패", "agent", r.s.AgentID, "err", err)
+		derr := done(sctx, r, out, err)
+		switch {
+		case derr != nil:
+			s.m.log.Error("온보딩 기록 저장 실패", "agent", r.s.AgentID, "err", derr)
 			r.s.Error = &protocol.SoulError{Code: protocol.CodeStoreFailed, Message: "기록을 저장하지 못했어요. 다시 시작해 주세요."}
-			s.publish(r)
+		case refused != nil:
+			what := "초안"
+			if phase == protocol.SoulPhaseAnalyzing {
+				what = "분석"
+			}
+			r.s.Error = &protocol.SoulError{Code: protocol.CodeSoulToolRefused, Message: what + " 중 도구 호출이 감지되어 중단했어요."}
+		case errors.Is(err, errAccessLog):
+			r.s.Error = &protocol.SoulError{Code: protocol.CodeStoreFailed, Message: "기록을 남기지 못해 진행하지 않았어요. 잠시 뒤 다시 시도해 주세요."}
+		default:
+			return
 		}
+		s.publish(r)
 	})
 }
 
@@ -730,10 +751,13 @@ func (s *Soul) publish(r *soulRun) {
 	s.emitSession(r)
 }
 
-func (s *Soul) emitSession(r *soulRun) {
+func (s *Soul) emitSession(r *soulRun) { s.m.emit(s.sessionEnvelope(r)) }
+
+// sessionEnvelope는 soul.session 봉투다. 스트림과 재연결 스냅숏이 같은 모양(agentId 포함)을 쓴다.
+func (s *Soul) sessionEnvelope(r *soulRun) protocol.Envelope {
 	env := protocol.NewEnvelope(protocol.ChAntee, protocol.SoulSessionUpdate{Type: protocol.MsgSoulSession, Session: wire(r)})
 	env.AgentID = r.s.AgentID
-	s.m.emit(env)
+	return env
 }
 
 // expire는 24시간 손대지 않은 진행을 버린다(기록에 result(expired)).
@@ -823,9 +847,12 @@ func (s *Soul) clearStatus(agentID string) {
 	s.m.emit(env)
 }
 
-func (s *Soul) logAccess(r *soulRun, a soul.Access) {
+// errAccessLog는 접근 로그를 쓰지 못했다는 뜻이다. 읽기(모델로 보내기) 전이면 진행하지 않는다.
+var errAccessLog = errors.New("접근 로그를 쓰지 못함")
+
+func (s *Soul) logAccess(r *soulRun, a soul.Access) error {
 	if s.access == nil {
-		return
+		return nil
 	}
 	a.AgentID = r.s.AgentID
 	if a.Device == "" {
@@ -833,7 +860,9 @@ func (s *Soul) logAccess(r *soulRun, a soul.Access) {
 	}
 	if err := s.access.Append(a); err != nil {
 		s.m.log.Error("접근 로그를 남기지 못함", "agent", r.s.AgentID, "action", a.Action, "err", err)
+		return errAccessLog
 	}
+	return nil
 }
 
 // soulThread는 threadID가 그 에이전트의 온보딩 대화인가다. 이 대화로 온 run.start는 거절한다(Hermes 세션이 아니다).

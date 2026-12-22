@@ -66,10 +66,11 @@ type Config struct {
 	Handlers map[string]Handler // ch=antee body.type → 처리기. 없는 type은 저장하지 않고 422
 	Queries  map[string]Query   // ch=antee body.type → 바로 답하는 읽기 요청
 	// Volatile은 본문을 수신함에 남기지 않는 Handlers의 type이다(id만 남겨 중복은 막는다). 처리 상태가 메모리에만 있어
-	// 재시작 뒤 다시 처리할 일이 없고, 본문에 디스크에 두면 안 되는 글(SOUL 답·SOUL.md 전문, ADR-032)이 있는 메시지에 쓴다.
+	// 재시작 뒤 다시 처리할 일이 없는 메시지에 쓴다. soul.*에서 이것으로 디스크에 안 남는 것은 거절한 비밀 모양 글과
+	// SOUL.md 전문(soul.apply)뿐이다. 확인을 거친 답·다시 쓰기 요청은 처리기가 온보딩 대화(store)에 영구 저장한다(ADR-032).
 	Volatile map[string]bool
 	// Snapshot은 재연결 스냅숏에서 상태 레코드 뒤에 보낼 이벤트들(ch=antee body: 진행 중인 soul.session, 마지막에 대화 목록 첫 쪽)을
-	// 만든다. nil이면 상태 레코드까지만 보낸다.
+	// 만든다. 원소가 protocol.Envelope면 그대로(agentId 등을 채운 봉투), 아니면 ch=antee 본문으로 싼다. nil이면 상태 레코드까지만 보낸다.
 	Snapshot func(context.Context) []any
 	Welcome  protocol.Welcome
 	// Agents는 welcome의 agents를 보낼 때마다 다시 만든다(SOUL 온보딩 상태·표시 이름이 바뀐다). nil이면 Welcome.Agents 그대로.
@@ -211,7 +212,11 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request, _ string) {
 			envs := []protocol.Envelope{protocol.NewEnvelope(protocol.ChAntee, s.welcome(r.Context())), snap}
 			if s.Snapshot != nil { // seq를 정한 뒤에 읽는다: 저장이 Publish보다 먼저라 seq까지의 변경은 목록에 모두 들어 있다
 				for _, b := range s.Snapshot(r.Context()) {
-					envs = append(envs, protocol.NewEnvelope(protocol.ChAntee, b))
+					if env, ok := b.(protocol.Envelope); ok { // 봉투 필드(agentId 등)를 채워 준 것
+						envs = append(envs, env)
+					} else {
+						envs = append(envs, protocol.NewEnvelope(protocol.ChAntee, b))
+					}
 				}
 			}
 			// id는 마지막 이벤트에만 붙인다. 중간에 끊기면 앱의 Last-Event-ID가 그대로라 스냅숏을 처음부터 다시 받는다.

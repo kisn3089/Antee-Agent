@@ -197,8 +197,9 @@ func (s OneShotSuite) Check(t *testing.T) {
 	if got, err := s.Answer.Once(ctx, "지시", "입력"); err != nil || got != s.Want {
 		t.Errorf("Once = %q, %v; want %q", got, err, s.Want)
 	}
-	if _, err := s.Refused.Once(ctx, "지시", "입력"); !errors.Is(err, agent.ErrOneShotRefused) {
-		t.Errorf("도구를 쓰는 실행 → %v; want ErrOneShotRefused", err)
+	var re *agent.RefusedError
+	if _, err := s.Refused.Once(ctx, "지시", "입력"); !errors.Is(err, agent.ErrOneShotRefused) || !errors.As(err, &re) || re.Tool == "" || re.Session == "" {
+		t.Errorf("도구를 쓰는 실행 → %v; want *RefusedError(도구 이름·세션)", err)
 	}
 	if _, err := s.Down.Once(ctx, "지시", "입력"); err == nil {
 		t.Error("닿지 못하는 에이전트의 Once가 에러 없음")
