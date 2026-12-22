@@ -65,9 +65,11 @@ type Config struct {
 	Inbox    Inbox
 	Handlers map[string]Handler // ch=antee body.type → 처리기. 없는 type은 저장하지 않고 422
 	Queries  map[string]Query   // ch=antee body.type → 바로 답하는 읽기 요청
-	// Volatile은 본문을 수신함에 남기지 않는 Handlers의 type이다(id만 남겨 중복은 막는다). 처리 상태가 메모리에만 있어
-	// 재시작 뒤 다시 처리할 일이 없는 메시지에 쓴다. soul.*에서 이것으로 디스크에 안 남는 것은 거절한 비밀 모양 글과
-	// SOUL.md 전문(soul.apply)뿐이다. 확인을 거친 답·다시 쓰기 요청은 처리기가 온보딩 대화(store)에 영구 저장한다(ADR-032).
+	// Volatile은 본문을 수신함에 남기지 않는 Handlers의 type이다(id만 남겨 중복은 막는다). 처리기가 거절할 글(비밀 모양)이
+	// 들어올 수 있어 거절 전에 디스크에 쓰면 안 되는 메시지에 쓴다. 지금은 soul.answer·soul.revise·soul.apply뿐이고, 이것으로
+	// 디스크에 안 남는 것은 거절한 비밀 모양 글과 SOUL.md 전문(soul.apply)이다. 확인을 거친 답·다시 쓰기 요청은 처리기가
+	// 온보딩 대화(store)에 영구 저장한다(ADR-032). 처리를 끝내기 전에 꺼졌으면 본문이 없어 시작할 때 처리하지 않고,
+	// 앱이 같은 id로 다시 보낼 때(2xx를 못 받았으니 오프라인 큐가 다시 보낸다) 그 본문으로 처리한다.
 	Volatile map[string]bool
 	// Snapshot은 재연결 스냅숏에서 상태 레코드 뒤에 보낼 이벤트들(ch=antee body: 진행 중인 soul.session, 마지막에 대화 목록 첫 쪽)을
 	// 만든다. 원소가 protocol.Envelope면 그대로(agentId 등을 채운 봉투), 아니면 ch=antee 본문으로 싼다. nil이면 상태 레코드까지만 보낸다.
@@ -123,10 +125,8 @@ func newServer(c Config, beat time.Duration) (http.Handler, error) {
 	for _, p := range c.Inbox.Pending() {
 		ty, _ := messageType(p.Frame)
 		h := c.Handlers[ty]
-		if c.Volatile[ty] { // 본문 없이 저장했고 처리할 진행도 사라졌다
-			if err := c.Inbox.Done(p.Device, p.Frame.ID); err != nil {
-				c.Log.Warn("수신함 완료 기록 실패", "id", p.Frame.ID, "err", err)
-			}
+		if c.Volatile[ty] { // 본문 없이 저장했다: 실패한 것으로 두어 앱이 다시 보낸 본문으로 처리한다
+			s.failed[frameKey{p.Device, p.Frame.ID}] = true
 			continue
 		}
 		if h == nil {

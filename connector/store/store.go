@@ -15,6 +15,10 @@
 //  7. Messages 한 쪽의 Body 합은 MaxPageBytes를 넘지 않는다. 한 줄이 그보다 커도 최소 한 줄은 준다(쪽을 넘길 수 있게).
 //  8. 실행의 Input(시작한 앱 입력의 키)은 비어 있지 않으면 실행마다 유일하다. 같은 Input의 다른 실행은 저장하지 않고 에러도 아니다.
 //  9. SOUL 온보딩 상태(SoulState)는 에이전트마다 하나다. SaveSoulState는 통째로 바꾼다(없으면 만든다). 저장한 적 없으면 ErrNotFound.
+//  10. SOUL 온보딩 진행(SoulProgress)은 에이전트마다 많아야 하나다. SaveSoulProgress는 저장된 진행의 Revision이 p.Revision-1일 때만
+//     (진행이 없으면 p.Revision이 1일 때만) 통째로 바꾸고, 아니면 아무것도 바꾸지 않고 ErrConflict다. 비교와 쓰기는 원자적이다
+//     (두 기기의 답이 같은 revision을 두 번 쓰지 않는다). EndSoulProgress는 진행을 지우고 SoulState를 함께(원자적으로) 저장한다.
+//     진행이 없어도 에러가 아니다. 진행이 없으면 SoulProgress는 ErrNotFound.
 package store
 
 import (
@@ -33,6 +37,7 @@ var (
 	ErrNotFound   = errors.New("store: 없음")
 	ErrBadCursor  = errors.New("store: 잘못된 커서")
 	ErrMainThread = errors.New("store: 기본 채팅은 보관할 수 없음")
+	ErrConflict   = errors.New("store: 그 사이 바뀜") // 계약 10: 기대한 revision이 아님
 )
 
 // Cursor는 다음 쪽의 시작 위치다. 구현만 뜻을 안다. 빈 값이면 처음(또는 마지막 쪽)이다.
@@ -124,10 +129,21 @@ type SoulState struct {
 	Status      string // protocol.SoulNeeded·SoulDone·SoulSkipped
 	DisplayName string
 	ThreadID    string // "에이전트 성격 정하기" 대화. 첫 soul.begin 전에는 빔
-	Session     string // 진행 중인 온보딩 id. 커넥터가 다시 시작할 때 이 진행의 기록을 expired로 닫는다. 비면 없음
 	SHA256      string // 마지막으로 저장(또는 이대로 쓰기)한 SOUL.md의 SHA-256
 	DoneAt      time.Time
 	DoneBy      string // 끝낸 기기
+}
+
+// SoulProgress는 진행 중인 SOUL 온보딩 하나다(계약 10). 커넥터가 재시작하거나 오래 지나도 이것으로 그 단계부터 이어 간다.
+// 진행이 끝나면(done·cancelled) EndSoulProgress로 지운다(초안·답이 진행 저장소에서 사라지고, 온보딩 대화 기록은 남는다).
+type SoulProgress struct {
+	AgentID   string
+	SessionID string
+	Revision  int64 // 1부터, 저장할 때마다 +1
+	// Data는 진행 내용이다. 모양은 쓰는 쪽(session)이 정하고 저장소는 해석하지 않는다(JSON). 초안 전문·답이 들어 있을 수 있어
+	// 구현은 로그·에러 문장에 넣지 않는다. SOUL.md 원문은 쓰는 쪽이 넣지 않는다.
+	Data      json.RawMessage
+	UpdatedAt time.Time
 }
 
 type Store interface {
@@ -154,5 +170,9 @@ type Store interface {
 
 	SoulState(ctx context.Context, agentID string) (SoulState, error)
 	SaveSoulState(ctx context.Context, st SoulState) error
+
+	SoulProgress(ctx context.Context, agentID string) (SoulProgress, error)
+	SaveSoulProgress(ctx context.Context, p SoulProgress) error
+	EndSoulProgress(ctx context.Context, st SoulState) error
 	Close() error
 }

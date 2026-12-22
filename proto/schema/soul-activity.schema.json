@@ -11,7 +11,7 @@
     "prompt": { "type": "string", "description": "question일 때 질문 문구" },
     "n": { "type": "integer", "minimum": 1, "description": "draft일 때 이 진행에서 몇 번째 초안인지" },
     "chars": { "type": "integer", "minimum": 0, "description": "draft·result(applied)일 때 글자 수" },
-    "outcome": { "enum": ["applied", "kept", "skipped", "expired"], "description": "result일 때. applied=저장함, kept=이대로 쓰기, skipped=나중에 하기, expired=24시간 손대지 않았거나 커넥터가 다시 시작해 진행이 사라짐" },
+    "outcome": { "enum": ["applied", "kept", "skipped", "expired"], "description": "result일 때. applied=저장함, kept=이대로 쓰기, skipped=나중에 하기, expired=저장된 진행을 커넥터가 읽을 수 없어 닫음(드묾. 이전 커넥터 기록에서는 24시간 방치·재시작으로 사라진 진행)" },
     "displayName": { "type": "string", "minLength": 1, "maxLength": 40, "description": "result(applied·kept)일 때 정한 표시 이름" },
     "sha256Before": { "type": "string", "description": "result(applied)일 때 저장 전 파일의 SHA-256(없던 파일이면 빈 문자열)" },
     "sha256After": { "type": "string", "description": "result(applied)일 때 저장한 파일의 SHA-256" },

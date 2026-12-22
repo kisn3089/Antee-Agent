@@ -2,18 +2,22 @@ package session
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"antee/connector/agent"
 	"antee/connector/protocol"
+	"antee/connector/store"
 )
 
 // soulFake는 SOUL 계약(Persona + OneShot)을 갖춘 가짜 에이전트다. 파일은 실제 agent.SoulFile로 임시 폴더에 쓴다.
@@ -22,8 +26,9 @@ type soulFake struct {
 	file        agent.SoulFile
 	analyze     func() (string, error) // 분석 실행의 답
 	draft       func(input string) (string, error)
-	calls       chan string // "analyze" | "draft"
-	beforeWrite func()      // 읽은 뒤·쓰기 전에 끼어드는 다른 편집(soul_changed)
+	calls       chan string   // "analyze" | "draft"
+	beforeWrite func()        // 읽은 뒤·쓰기 전에 끼어드는 다른 편집(soul_changed)
+	hold        chan struct{} // 있으면 초안 실행이 이것이 닫히거나 실행이 취소될 때까지 멈춘다(drafting 중 재시작)
 	refreshErr  error
 	refreshes   atomic.Int32
 }
@@ -36,12 +41,19 @@ func (d *soulFake) WriteSoul(_ context.Context, content, base string) (agent.Sou
 	return d.file.Write(content, base)
 }
 func (d *soulFake) RefreshSoul(context.Context) error { d.refreshes.Add(1); return d.refreshErr }
-func (d *soulFake) Once(_ context.Context, instructions, input string) (string, error) {
+func (d *soulFake) Once(ctx context.Context, instructions, input string) (string, error) {
 	if strings.HasPrefix(instructions, "You check") {
 		d.calls <- "analyze"
 		return d.analyze()
 	}
 	d.calls <- "draft"
+	if d.hold != nil {
+		select {
+		case <-d.hold:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
 	return d.draft(input)
 }
 
@@ -64,6 +76,12 @@ type soulRig struct {
 // newSoulRig는 SOUL.md(content가 nil이면 없음)를 둔 커넥터를 띄우고 스트림 하나를 연다.
 func newSoulRig(t *testing.T, dir string, content *string) (*soulRig, func()) {
 	t.Helper()
+	return newSoulRigWith(t, dir, content, nil)
+}
+
+// newSoulRigWith는 저장소를 wrap으로 감싼 newSoulRig다. content가 nil이면 이미 있는 SOUL.md를 건드리지 않는다(재시작).
+func newSoulRigWith(t *testing.T, dir string, content *string, wrap func(store.Store) store.Store) (*soulRig, func()) {
+	t.Helper()
 	path := filepath.Join(dir, "hermes", "SOUL.md")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
@@ -77,7 +95,7 @@ func newSoulRig(t *testing.T, dir string, content *string) (*soulRig, func()) {
 		file:    agent.SoulFile{Path: path, BackupDir: filepath.Join(dir, "backup", "soul"), IsDefault: func(s string) bool { return strings.TrimSpace(s) == "" }, Now: time.Now},
 		analyze: func() (string, error) { return "", errors.New("분석을 부르면 안 됨") },
 		draft:   func(string) (string, error) { return fakeDraft, nil }}
-	r, stop := newRig(t, dir, d, nil)
+	r, stop := newRig(t, dir, d, wrap)
 	ch, _ := r.stream()
 	return &soulRig{rig: r, d: d, dir: dir, path: path, ch: ch}, stop
 }
@@ -492,27 +510,383 @@ func TestSoulApplyFailures(t *testing.T) {
 	})
 }
 
-// 진행은 메모리에만 있다: 재시작하면 남은 진행을 expired로 닫고 다음 연결에서 다시 needed로 묻는다.
-func TestSoulExpiresOnRestart(t *testing.T) {
+// progress는 저장된 진행과 그 Data다(없으면 ok=false).
+func (r *soulRig) progress() (p store.SoulProgress, v soulSaved, ok bool) {
+	r.t.Helper()
+	p, err := r.m.store.SoulProgress(context.Background(), "mini")
+	if errors.Is(err, store.ErrNotFound) {
+		return p, v, false
+	}
+	if err != nil || json.Unmarshal(p.Data, &v) != nil {
+		r.t.Fatalf("진행 %v %s", err, p.Data)
+	}
+	return p, v, true
+}
+
+// rewriteProgress는 커넥터가 꺼진 동안 저장된 진행을 고친다(꺼진 시점 흉내).
+func rewriteProgress(t *testing.T, dir string, f func(*soulSaved, *store.SoulProgress)) {
+	t.Helper()
+	db := openStore(t, dir)
+	defer db.Close()
+	p, err := db.SoulProgress(context.Background(), "mini")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v soulSaved
+	if err := json.Unmarshal(p.Data, &v); err != nil {
+		t.Fatal(err)
+	}
+	f(&v, &p)
+	p.Revision++
+	if p.Data, err = json.Marshal(v); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveSoulProgress(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// reviewAfterAnswers는 기본 SOUL.md(없음)에서 4항목에 답해 review까지 간다.
+func reviewAfterAnswers(r *soulRig) protocol.SoulSession {
+	r.t.Helper()
+	s := r.begin("onboarding")
+	for i, text := range []string{"토리", "차분하게", "개발자", "결제 전 확인"} {
+		r.answer("a"+strconv.Itoa(i), s, text)
+		s = r.session(func(n protocol.SoulSession) bool {
+			return n.Revision > s.Revision && n.Phase != protocol.SoulPhaseDrafting
+		})
+	}
+	if s.Phase != protocol.SoulPhaseReview {
+		r.t.Fatalf("review가 아님: %+v", s)
+	}
+	return s
+}
+
+// 진행은 단계마다 저장된다(revision이 앱에 보낸 것과 같고, 답이 들어 있다). 재시작 뒤 같은 단계·같은 진행 id로 이어 가고,
+// 끝내면(done) 진행이 지워진다. 시간으로 버리지 않는다(이틀 지난 진행도 이어 간다).
+func TestSoulResumeAsking(t *testing.T) {
+	dir := t.TempDir()
+	r, stop := newSoulRig(t, dir, nil)
+	s := r.begin("onboarding")
+	if p, v, ok := r.progress(); !ok || p.Revision != s.Revision || v.Session.Phase != protocol.SoulPhaseAsking || p.SessionID != s.SessionID {
+		t.Fatalf("시작 뒤 진행 %+v %+v", p, v.Session)
+	}
+	r.answer("a1", s, "토리")
+	s = r.session(asking("persona"))
+	p, v, _ := r.progress()
+	if p.Revision != s.Revision || v.Answers["name"] == nil || *v.Answers["name"] != "토리" || v.Session.Current != "persona" {
+		t.Fatalf("답 뒤 진행 rev %d(앱 %d) %+v", p.Revision, s.Revision, v)
+	}
+	stop()
+	rewriteProgress(t, dir, func(_ *soulSaved, p *store.SoulProgress) { p.UpdatedAt = time.Now().Add(-48 * time.Hour) })
+	r2, _ := newSoulRig(t, dir, nil)
+	got := r2.begin("edit") // 설정의 "다시 정하기"도 저장된 진행을 이어 간다
+	if got.SessionID != s.SessionID || got.Phase != protocol.SoulPhaseAsking || got.Current != "persona" || got.Steps[0].Answer != "토리" ||
+		got.Revision != s.Revision+1 || got.Purpose != protocol.SoulPurposeOnboarding || got.Texts.Keep == "" {
+		t.Fatalf("재시작 뒤 %+v", got)
+	}
+	if a := r2.agentInfo("mini"); a.Soul != protocol.SoulNeeded {
+		t.Errorf("상태 %+v", a)
+	}
+	for i, text := range []string{"차분하게", "개발자", "결제 전 확인"} {
+		r2.answer("b"+strconv.Itoa(i), got, text)
+		got = r2.session(func(n protocol.SoulSession) bool {
+			return n.Revision > got.Revision && n.Phase != protocol.SoulPhaseDrafting
+		})
+	}
+	if got.Phase != protocol.SoulPhaseReview || !strings.Contains(<-r2.d.calls, "draft") {
+		t.Fatalf("%+v", got)
+	}
+	r2.send("ap", protocol.SoulApply{Type: protocol.MsgSoulApply, SessionID: got.SessionID, Content: got.Draft.Content, BaseRevision: got.Revision})
+	r2.session(phase(protocol.SoulPhaseDone))
+	if _, _, ok := r2.progress(); ok {
+		t.Error("done 뒤 진행이 남음(초안·답)")
+	}
+	kinds := kinds(activities(t, r2.history(r2.agentInfo("mini").SoulThreadID)))
+	if strings.Join(kinds, ",") != "question:name,question:persona,question:user,question:rules,draft,result:applied" {
+		t.Errorf("기록 %v(질문이 겹치거나 빠짐)", kinds)
+	}
+}
+
+// review에서 재시작하면 초안과 기존 전문을 그대로 보이고 저장할 수 있다. 저장된 진행에 SOUL.md 원문은 없다.
+func TestSoulResumeReview(t *testing.T) {
+	dir := t.TempDir()
+	user := "# 토리\n차분한 비서. 사용자는 개발자. 결제 전 확인. 원문표시"
+	r, stop := newSoulRig(t, dir, &user)
+	r.d.analyze = allPresent("토리")
+	r.begin("onboarding")
+	s := r.session(phase(protocol.SoulPhaseConfirmExisting))
+	r.send("re", protocol.SoulReask{Type: protocol.MsgSoulReask, SessionID: s.SessionID, BaseRevision: s.Revision})
+	s = r.session(asking("name"))
+	for _, step := range []string{"name", "persona", "user", "rules"} {
+		r.send("kp"+step, protocol.SoulAnswer{Type: protocol.MsgSoulAnswer, SessionID: s.SessionID, StepID: step, Keep: ptr(true), BaseRevision: s.Revision})
+		s = r.session(func(n protocol.SoulSession) bool {
+			return n.Revision > s.Revision && n.Phase != protocol.SoulPhaseDrafting
+		})
+	}
+	if s.Phase != protocol.SoulPhaseReview {
+		t.Fatalf("%+v", s)
+	}
+	p, _, _ := r.progress()
+	if strings.Contains(string(p.Data), "원문표시") {
+		t.Errorf("진행에 SOUL.md 원문: %s", p.Data)
+	}
+	stop()
+	r2, _ := newSoulRig(t, dir, nil)
+	got := r2.begin("onboarding")
+	if got.Phase != protocol.SoulPhaseReview || got.Draft == nil || got.Draft.Content != fakeDraft || got.Existing.Content != user || got.Revision != s.Revision {
+		t.Fatalf("재시작 뒤 %+v", got)
+	}
+	r2.send("ap", protocol.SoulApply{Type: protocol.MsgSoulApply, SessionID: got.SessionID, Content: got.Draft.Content, BaseRevision: got.Revision})
+	r2.session(phase(protocol.SoulPhaseDone))
+	if b, _ := os.ReadFile(r2.path); string(b) != fakeDraft {
+		t.Errorf("SOUL.md %q", b)
+	}
+}
+
+// 초안 실행 도중 재시작: 첫 초안이면 failed(soul.revise로 다시 요청), 모델을 저절로 부르지 않는다.
+func TestSoulResumeDrafting(t *testing.T) {
+	dir := t.TempDir()
+	r, stop := newSoulRig(t, dir, nil)
+	r.d.hold = make(chan struct{})
+	s := r.begin("onboarding")
+	for i, text := range []string{"토리", "차분하게", "개발자", "결제 전 확인"} {
+		r.answer("a"+strconv.Itoa(i), s, text)
+		s = r.session(func(n protocol.SoulSession) bool { return n.Revision > s.Revision })
+	}
+	if s.Phase != protocol.SoulPhaseDrafting {
+		t.Fatalf("%+v", s)
+	}
+	<-r.d.calls
+	stop()
+	r2, _ := newSoulRig(t, dir, nil)
+	got := r2.begin("onboarding")
+	if got.Phase != protocol.SoulPhaseFailed || got.Error == nil || got.Error.Code != protocol.CodeSoulDraftFailed || len(r2.d.calls) != 0 {
+		t.Fatalf("재시작 뒤 %+v %+v", got, got.Error)
+	}
+	r2.send("rv", protocol.SoulRevise{Type: protocol.MsgSoulRevise, SessionID: got.SessionID, Instruction: "다시", BaseRevision: got.Revision})
+	got = r2.session(phase(protocol.SoulPhaseReview))
+	if got.Draft == nil || got.Draft.RevisesLeft != 9 {
+		t.Errorf("초안 %+v", got.Draft)
+	}
+}
+
+// 저장(applying) 도중 재시작: 파일이 이미 쓰였으면 done, 아니면 review로 돌아가 다시 저장할 수 있다.
+func TestSoulResumeApplying(t *testing.T) {
+	applying := func(t *testing.T, written bool) (*soulRig, protocol.SoulSession) {
+		dir := t.TempDir()
+		r, stop := newSoulRig(t, dir, nil)
+		s := reviewAfterAnswers(r)
+		stop()
+		sum := sha256.Sum256([]byte(fakeDraft))
+		rewriteProgress(t, dir, func(v *soulSaved, _ *store.SoulProgress) {
+			v.Session.Phase, v.Writing = protocol.SoulPhaseApplying, hex.EncodeToString(sum[:])
+		})
+		if written {
+			if err := os.WriteFile(r.path, []byte(fakeDraft), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r2, _ := newSoulRigWith(t, dir, nil, nil)
+		return r2, s
+	}
+	t.Run("written", func(t *testing.T) {
+		r, _ := applying(t, true)
+		a := r.agentInfo("mini")
+		if a.Soul != protocol.SoulDone || a.DisplayName != "토리" {
+			t.Fatalf("상태 %+v", a)
+		}
+		if _, _, ok := r.progress(); ok {
+			t.Error("진행이 남음")
+		}
+		if got := kinds(activities(t, r.history(a.SoulThreadID))); got[len(got)-1] != "result:applied" {
+			t.Errorf("기록 %v", got)
+		}
+	})
+	t.Run("not_written", func(t *testing.T) {
+		r, s := applying(t, false)
+		got := r.begin("onboarding")
+		if got.Phase != protocol.SoulPhaseReview || got.SessionID != s.SessionID || got.Draft == nil {
+			t.Fatalf("%+v", got)
+		}
+		if _, v, _ := r.progress(); v.Writing != "" || v.Session.Phase != protocol.SoulPhaseReview {
+			t.Errorf("되돌린 진행이 저장되지 않음: %+v", v)
+		}
+		r.send("ap", protocol.SoulApply{Type: protocol.MsgSoulApply, SessionID: got.SessionID, Content: got.Draft.Content, BaseRevision: got.Revision})
+		r.session(phase(protocol.SoulPhaseDone))
+	})
+}
+
+// 꺼진 사이 SOUL.md가 바뀌었으면 soul_changed처럼 새 진행 id로 처음부터 다시 정한다.
+func TestSoulResumeFileChanged(t *testing.T) {
 	dir := t.TempDir()
 	r, stop := newSoulRig(t, dir, nil)
 	s := r.begin("onboarding")
 	stop()
+	other := "# 다른 곳에서 고친 글"
+	if err := os.WriteFile(r.path, []byte(other), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r2, _ := newSoulRig(t, dir, nil) // 시작할 때 다시 정한다: 분석(가짜는 실패 → 4항목 묻기)
+	select {
+	case c := <-r2.d.calls:
+		if c != "analyze" {
+			t.Fatalf("%s를 부름", c)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("다시 분석하지 않음")
+	}
+	got := r2.begin("onboarding")
+	if got.SessionID == s.SessionID || !got.Existing.Exists || got.Existing.Chars != int64(len([]rune(other))) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// 같은 프레임을 다시 받아도(재시작 뒤 오프라인 큐가 다시 보냄) 두 번 적용하지 않고 오류도 내지 않는다.
+// 처리하고 완료를 적기 전에 꺼진 경우를 수신함의 완료 줄을 지워 흉내 낸다.
+func TestSoulRetransmitHarmless(t *testing.T) {
+	dir := t.TempDir()
+	r, stop := newSoulRig(t, dir, nil)
+	s := r.begin("onboarding")
+	a1 := protocol.SoulAnswer{Type: protocol.MsgSoulAnswer, SessionID: s.SessionID, StepID: "name", Text: "토리", BaseRevision: s.Revision}
+	r.send("a1", a1)
+	s = r.session(asking("persona"))
+	r.send("a1", a1) // 같은 실행 안의 재전송: 수신함이 막는다
+	stop()
+	path := filepath.Join(dir, "inbox.jsonl")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, l := range strings.SplitAfter(string(b), "\n") {
+		if !strings.Contains(l, `"done":"a1"`) {
+			kept = append(kept, l)
+		}
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(kept, "")), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	r2, _ := newSoulRig(t, dir, nil)
-	a := r2.agentInfo("mini")
-	if a.Soul != protocol.SoulNeeded {
-		t.Fatalf("재시작 뒤: %+v", a)
+	r2.send("a1", a1)
+	var got protocol.SoulSession
+	for _, env := range until(t, r2.ch, func(e protocol.Envelope) bool { return bodyType(e) == protocol.MsgSoulSession }) {
+		if errorFor("a1")(env) {
+			t.Errorf("재전송에 오류(이미 반영한 프레임으로 알아보지 못함): %s", env.Body)
+		}
+		json.Unmarshal(env.Body, &struct{ Session *protocol.SoulSession }{&got})
 	}
-	got := kinds(activities(t, r2.history(a.SoulThreadID)))
-	if strings.Join(got, ",") != "question:name,result:expired" {
-		t.Errorf("기록 %v", got)
+	if got.Current != "persona" || got.Revision != s.Revision {
+		t.Fatalf("재전송이 다시 적용됨: %+v", got)
 	}
-	if s2 := r2.begin("onboarding"); s2.SessionID == s.SessionID {
-		t.Error("지난 진행을 이어 감")
+	r2.answer("a2", got, "차분하게")
+	r2.session(asking("user"))
+	n := 0
+	for _, raw := range r2.history(r2.agentInfo("mini").SoulThreadID) {
+		if strings.Contains(raw, "토리") {
+			n++
+		}
 	}
-	st, _ := r2.m.store.SoulState(context.Background(), "mini")
-	if st.ThreadID != a.SoulThreadID {
-		t.Errorf("온보딩 대화가 바뀜: %s → %s", a.SoulThreadID, st.ThreadID)
+	if n != 1 {
+		t.Errorf("답 기록 %d개", n)
+	}
+}
+
+// 두 기기가 같은 revision으로 함께 답하면 하나만 반영되고 다른 하나는 soul_conflict다.
+func TestSoulTwoDevicesConflict(t *testing.T) {
+	r, _ := newSoulRig(t, t.TempDir(), nil)
+	s := r.begin("onboarding")
+	var wg sync.WaitGroup
+	for _, id := range []string{"phone", "mac"} {
+		wg.Go(func() {
+			r.send(id, protocol.SoulAnswer{Type: protocol.MsgSoulAnswer, SessionID: s.SessionID, StepID: "name", Text: id, BaseRevision: s.Revision})
+		})
+	}
+	wg.Wait()
+	envs := until(t, r.ch, func(e protocol.Envelope) bool { return errorFor("phone")(e) || errorFor("mac")(e) })
+	if c := code(t, envs[len(envs)-1]); c != protocol.CodeSoulConflict {
+		t.Fatalf("→ %s", c)
+	}
+	p, v, _ := r.progress()
+	if p.Revision != s.Revision+1 || v.Session.Current != "persona" {
+		t.Errorf("진행 rev %d %+v", p.Revision, v.Session)
+	}
+}
+
+// failSoulStore는 fail이 켜져 있으면 진행 저장·끝내기를 실패시킨다.
+type failSoulStore struct {
+	store.Store
+	fail atomic.Bool
+}
+
+func (f *failSoulStore) SaveSoulProgress(ctx context.Context, p store.SoulProgress) error {
+	if f.fail.Load() {
+		return errors.New("디스크 가득")
+	}
+	return f.Store.SaveSoulProgress(ctx, p)
+}
+
+func (f *failSoulStore) EndSoulProgress(ctx context.Context, st store.SoulState) error {
+	if f.fail.Load() {
+		return errors.New("디스크 가득")
+	}
+	return f.Store.EndSoulProgress(ctx, st)
+}
+
+// 진행을 저장하지 못하면 500이고 진행은 그대로다(전이 없음). 저장이 되살아나면 같은 프레임을 다시 보내 이어 간다.
+// 취소도 저장하지 못하면 진행이 남는다.
+func TestSoulStoreFailureNoTransition(t *testing.T) {
+	fs := &failSoulStore{}
+	r, _ := newSoulRigWith(t, t.TempDir(), nil, func(s store.Store) store.Store { fs.Store = s; return fs })
+	s := r.begin("onboarding")
+	fs.fail.Store(true)
+	a1 := protocol.SoulAnswer{Type: protocol.MsgSoulAnswer, SessionID: s.SessionID, StepID: "name", Text: "토리", BaseRevision: s.Revision}
+	if c, _ := r.post("a1", a1); c != 500 {
+		t.Fatalf("저장 실패 → %d", c)
+	}
+	if got := r.begin("onboarding"); got.Revision != s.Revision || got.Current != "name" || got.Steps[0].Answer != "" || got.DisplayName != "" {
+		t.Fatalf("저장 실패인데 진행이 바뀜: %+v", got)
+	}
+	if c, _ := r.post("c", protocol.SoulCancel{Type: protocol.MsgSoulCancel, SessionID: s.SessionID}); c != 500 {
+		t.Fatalf("취소 저장 실패 → %d", c)
+	}
+	if got := r.begin("onboarding"); got.SessionID != s.SessionID || got.Phase != protocol.SoulPhaseAsking {
+		t.Fatalf("취소 저장 실패인데 진행이 끝남: %+v", got)
+	}
+	fs.fail.Store(false)
+	r.send("a1", a1)
+	if got := r.session(asking("persona")); got.Revision != s.Revision+1 {
+		t.Errorf("rev %d", got.Revision)
+	}
+}
+
+// 취소하면 진행(답)이 지워지고 기록은 남는다. 거절한 비밀 모양 답은 진행·수신함·기록 어디에도 없다.
+func TestSoulCancelDeletesProgress(t *testing.T) {
+	dir := t.TempDir()
+	r, _ := newSoulRig(t, dir, nil)
+	s := r.begin("onboarding")
+	r.answer("n", s, "토리")
+	s = r.session(asking("persona"))
+	r.answer("sec", s, "내 키는 sk-proj-AbCdEfGhIjKlMnOpQrStUvWx0123456789")
+	if c := r.failed("sec"); c != protocol.CodeSoulSecretLike {
+		t.Fatalf("→ %s", c)
+	}
+	if p, _, _ := r.progress(); strings.Contains(string(p.Data), "sk-proj") {
+		t.Error("거절한 비밀 모양 답이 진행에 저장됨")
+	}
+	r.send("c", protocol.SoulCancel{Type: protocol.MsgSoulCancel, SessionID: s.SessionID})
+	r.session(phase(protocol.SoulPhaseCancelled))
+	if _, _, ok := r.progress(); ok {
+		t.Error("취소 뒤 진행이 남음")
+	}
+	raws := r.history(r.agentInfo("mini").SoulThreadID)
+	if strings.Join(kinds(activities(t, raws)), ",") != "question:name,question:persona,result:skipped" {
+		t.Errorf("기록 %v", kinds(activities(t, raws)))
+	}
+	for _, f := range []string{filepath.Join(dir, "inbox.jsonl"), filepath.Join(dir, "home", "connector.db"), filepath.Join(dir, "home", "connector.db-wal")} {
+		if b, _ := os.ReadFile(f); strings.Contains(string(b), "sk-proj") {
+			t.Errorf("%s에 거절한 비밀 모양 답", filepath.Base(f))
+		}
 	}
 }
 

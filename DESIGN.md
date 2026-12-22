@@ -1097,6 +1097,13 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
       SaveRun(ctx context.Context, r Run) error                                   // Run.ID로 멱등
       Run(ctx context.Context, id string) (Run, error)
       RunByInput(ctx context.Context, input string) (Run, error)                  // 같은 run.start로 실행이 두 번 시작되지 않게(PROTOCOL.md §6B)
+
+      // SOUL 온보딩(ADR-032). 진행은 에이전트마다 하나, 내용은 저장소가 해석하지 않는 JSON
+      SoulState(ctx context.Context, agentID string) (SoulState, error)
+      SaveSoulState(ctx context.Context, st SoulState) error
+      SoulProgress(ctx context.Context, agentID string) (SoulProgress, error)
+      SaveSoulProgress(ctx context.Context, p SoulProgress) error                // 저장된 revision이 p.Revision-1일 때만(원자적), 아니면 ErrConflict
+      EndSoulProgress(ctx context.Context, st SoulState) error                   // 진행 삭제 + 상태 저장을 한 트랜잭션으로
       Close() error
   }
   ```
@@ -1190,7 +1197,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - 열린 질문: §14-27·30.
 
 ### ADR-032 첫 페어링 뒤 SOUL.md 온보딩: 커넥터가 질문을 정하고, Hermes는 분석·초안만, 저장은 커넥터가
-- 상태: **승인**(2026-12-22, 사용자). 2026-12-21 사용자 결정(기존 설치도 한 번 묻기, 온보딩 기록을 "온보딩" 대화로 남기기, "나중에 하기" 두기, 손대지 않은 Hermes 기본 문구 버리기, 아래 "사용자 결정")과 2026-12-22 승인(성공 기준·USER.md·범위 밖 목록의 기본값, §14-32·38·39) 반영. 구현은 별도 PR이며 **첫 단계는 §14-33 분석·초안 실행 캡처**다. 2026-12-22 캡처와 PR 1(proto + 커넥터)을 구현했다. 구현하며 바뀐 메시지 세부는 `PROTOCOL.md` §6C "구현하며 초안에서 바뀐 것".
+- 상태: **승인**(2026-12-22, 사용자). 2026-12-21 사용자 결정(기존 설치도 한 번 묻기, 온보딩 기록을 "온보딩" 대화로 남기기, "나중에 하기" 두기, 손대지 않은 Hermes 기본 문구 버리기, 아래 "사용자 결정")과 2026-12-22 승인(성공 기준·USER.md·범위 밖 목록의 기본값, §14-32·38·39) 반영. 구현은 별도 PR이며 **첫 단계는 §14-33 분석·초안 실행 캡처**다. 2026-12-22 캡처와 PR 1(proto + 커넥터)을 구현했다. 2026-12-22 사용자 결정으로 진행을 커넥터 DB에 영구 저장하도록 바꿨다(아래). 구현하며 바뀐 메시지 세부는 `PROTOCOL.md` §6C "구현하며 초안에서 바뀐 것".
 - 사용자 요구(2026-12-21 확정, 그대로 기록):
   - 목적: 에이전트의 이름·성격 등을 정해 Hermes의 SOUL.md로 넣는다.
   - 대상·시점: 아이폰/맥북 클라이언트가 서버와 **첫 페어링 직후, 대화 전에** 온보딩. 서버 맥에서는 대화하지 않는다(서버 맥은 온보딩 대상 아님). 이후 설정에서 수정 가능.
@@ -1201,6 +1208,13 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
   - 제약(AGENTS.md): 사용자의 Hermes 설정 파일은 동의 + 백업 후에만 고친다. 앱에 비즈니스 로직 금지(판단은 커넥터/에이전트). 프로토콜은 `proto/` 먼저, AG-UI/상태 레코드/A2UI로 표현 못하는 것만 `ch: antee` 확장. 승인 UI는 생성형 UI 금지. 실제 외부 동작은 캡처 기반.
   - 범위 밖(2026-12-22 승인, §14-39): 아바타 외형 변경, 여러 에이전트 동시 온보딩, 서버 맥 온보딩, 모드 전환(단일 계정 ↔ 두 계정) 때 SOUL.md 옮기기, 백업에서 되돌리기 화면, 기본 성격으로 되돌리기(빈 SOUL.md), 온보딩 기록 삭제, Hermes `USER.md` 변경.
   - 성공 기준: 요구에 없어 제안한 아래 "성공 기준" 8개를 2026-12-22 승인(§14-32).
+- **사용자 결정(2026-12-22): 온보딩 진행을 커넥터 DB에 영구 저장한다.** 처음 구현(PR #46)은 진행을 커넥터 메모리에만 두고 24시간 손대지 않거나 커넥터가 재시작하면 버렸다. 이를 바꾼다:
+  - 진행(단계, 받은 답, 초안, revision 등)을 **단계마다 커넥터 DB(`store` 계약 `SoulProgress`, `connector.db` 표 `soul_progress`)에 저장**해 커넥터 재시작·오랜 시간 뒤에도 그 단계부터 이어 간다. 저장하지 못하면 그 전이는 없던 일이다(`store_failed`, 진행 그대로).
+  - `.md` 파일이나 SOUL.md에 중간 저장하지 않는다. SOUL.md는 미리보기 "저장" 동의 때만 바뀐다.
+  - 24시간 손대지 않으면 버리는 만료는 **없앤다.** 진행은 끝날 때(`done`·`cancelled`)만 지운다.
+  - 설정의 "성격 다시 정하기"는 저장된 진행이 있으면 그것을 이어 간다(`soul.begin`은 purpose와 관계없이 진행 중인 것을 돌려준다).
+  - 진행이 DB에 남으므로 앱은 `soul.*`를 다른 메시지처럼 오프라인 큐(Outbox)에 넣어 재전송한다. AGENTS.md "유실 금지" 하드 룰에 예외를 만들지 않는다.
+  - 구현 세부(이 결정을 따르며 정한 것): 진행 내용에 SOUL.md 원문은 넣지 않고(이어 갈 때 파일을 다시 읽는다) 초안 전문은 넣는다(review를 이어 가려면 필요, `connector.db` 0600, 로그 미기록, 끝나면 삭제). 재시작 때 실행 도중이던 단계는 되돌린다: `applying`은 파일 SHA가 쓰려던 글과 같으면 `done`, 아니면 `review` / `analyzing`은 다시 분석 / `drafting`은 초안이 있으면 `review`, 없으면 `failed`(사용자가 다시 요청) / 꺼진 사이 SOUL.md가 바뀌었으면 `soul_changed`처럼 새 진행으로 처음부터. 상세: `PROTOCOL.md` §6C.
 - **사용자 결정(2026-12-21, 처음 제안의 열린 질문 §14-34~37에 대한 답):**
   - 기존 설치: 기능 전에 페어링을 마친 설치도 **다음 연결 때 온보딩을 한 번 띄운다.** 지금 맥미니 SOUL.md는 손대지 않은 기본값이므로 4항목을 모두 묻는다.
   - 온보딩 기록: **남긴다.** "온보딩" 대화(Thread)를 하나 만들어 질문과 답을 보존한다(처음 권장안 "남기지 않음"을 바꿈. 아래 "온보딩 대화").
@@ -1246,7 +1260,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
     - **동의:** 미리보기 화면의 "저장"이 ADR-017의 동의다. 화면에 "맥미니 Hermes의 SOUL.md를 이 내용으로 바꿉니다. 지금 파일은 백업합니다. Telegram 등 같은 Hermes를 쓰는 다른 채널에도 적용됩니다."를 고정 문구로 보인다. 이것은 에이전트가 요청한 위험 작업이 아니라 사용자가 시작한 설정 변경이므로 `blocked(kind=permission)` 승인 흐름을 쓰지 않는다. 대신 **고정 네이티브 화면**이고 생성형 UI로 만들지 않는다(GENERATIVE-UI.md §1-4).
     - "이대로 쓰기"(`soul.keep`)는 파일을 쓰지 않고 상태만 `done`으로 바꾼다(이름 후보가 있으면 그 이름을 표시 이름으로, 사용자가 화면에서 바꿀 수 있음).
   - **표시 이름은 커넥터가 구조화해 보관한다.** 앱이 SOUL.md를 해석해 이름을 뽑지 않는다. 이름 단계의 답(또는 분석의 이름 후보)을 커넥터가 `displayName`으로 저장하고 `welcome.agents[].displayName`·`soul.session`으로 내려준다. 앱·아바타 이름표·알림 제목이 이것을 쓴다. 1~40자, 제어 문자 거부(커넥터가 다시 검증).
-  - **온보딩 진행은 하나.** 에이전트마다 진행 중인 `SoulSession`은 많아야 하나이고, 모든 기기가 같은 진행을 스트림(`soul.session`, 전체 교체)으로 본다. 답은 `baseRevision`으로 충돌을 막는다(PERMISSIONS.md §3.6과 같은 방식). 진행은 24시간 동안 손대지 않으면 버린다(답 포함 삭제).
+  - **온보딩 진행은 하나.** 에이전트마다 진행 중인 `SoulSession`은 많아야 하나이고, 모든 기기가 같은 진행을 스트림(`soul.session`, 전체 교체)으로 본다. 답은 `baseRevision`으로 충돌을 막는다(PERMISSIONS.md §3.6과 같은 방식). 진행은 커넥터 DB에 단계마다 저장되고 시간으로 버리지 않는다(2026-12-22 사용자 결정, 위). revision 확인과 저장은 저장소가 한 번에(조건부 쓰기) 한다.
   - **온보딩 대화 (사용자 결정 2026-12-21: 기록을 남긴다).** 질문과 답은 "온보딩" 대화 하나에 보존한다. **커넥터 `store` 계약과 Thread 스키마를 바꾸지 않는다**(ADR-030·031의 대화·메시지·활동 기록을 그대로 쓴다).
     - **대화 하나, 에이전트마다:** 첫 `soul.begin` 때 커넥터가 `store`에 평범한 대화를 하나 만든다(`main: false` = 사이드 채팅, 제목 "에이전트 성격 정하기", `titleSource: auto`, 기본 채팅처럼 첫 메시지로 제목을 바꾸지 않음). 이후 설정에서 고치기·건너뛴 뒤 다시 시작도 **같은 대화에 이어 붙인다**(고칠 때마다 대화가 늘지 않게). 그 `threadId`는 커넥터의 온보딩 상태에 적고 `welcome.agents[].soulThreadId`로 알린다. Thread에 새 필드를 넣지 않고 앱은 이 값으로만 온보딩 대화를 알아본다(제목·순서로 추측하지 않음).
     - **사이드바에 사이드 채팅으로 보인다.** 다른 사이드 채팅처럼 최근 활동 순이고 **보관할 수 있다**(숨기기만, 기록은 그대로. 보관 중에 다시 고치면 기록은 이어 붙고 보관 상태는 그대로). 제목은 사용자가 바꿀 수 있다(`thread.update`).
@@ -1256,10 +1270,10 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
       - 답: `UserMessage`, id = `soul.answer` 봉투 id(`run.start`의 사용자 메시지와 같은 규칙), 내용은 답 원문. "그대로 두기"는 `content: {kind: "kept", stepId}` 활동으로 남긴다. 다시 쓰기 요청(`soul.revise`)도 `UserMessage`.
       - 4항목이 다 있어 확인만 묻는 경우: `kind: "confirmExisting"` 활동(기존 전문 없음).
       - 초안·미리보기: 초안을 만들 때마다 `kind: "draft"` 활동 `{n, chars}`만 남긴다. **초안 전문은 기록에 넣지 않는다.**
-      - 결과: `kind: "result"` 활동 `{outcome: "applied"|"kept"|"skipped"|"expired"|"failed", displayName?, chars?, sha256Before?, sha256After?, backupAt?}`. `pending`→결과처럼 같은 id(`<sessionId>.result`)의 내용을 바꾼다(승인 기록과 같은 방식).
+      - 결과: `kind: "result"` 활동 `{outcome: "applied"|"kept"|"skipped"|"expired"|"failed", displayName?, chars?, sha256Before?, sha256After?, backupAt?}`. `pending`→결과처럼 같은 id(`<sessionId>.result`)의 내용을 바꾼다(승인 기록과 같은 방식). (구현에서 바뀜: 결과는 끝날 때 한 번만 쓰고, `expired`는 저장된 진행을 읽지 못해 닫을 때만 쓴다. `PROTOCOL.md` §6C)
       - 실시간으로는 §6B 에코와 같이 사용자 답은 `TEXT_MESSAGE_START/CONTENT/END {role: "user"}`, 활동은 `ACTIVITY_SNAPSHOT`으로 모든 기기에 보낸다(봉투 `threadId` = 온보딩 대화). 그래서 다른 기기의 사이드바·대화에도 바로 보인다.
     - **SOUL.md 전문을 기록에 남기지 않는 이유와 비밀 경고:** 전문은 Hermes 파일과 백업에 이미 있고, 기록에 또 두면 비밀이 섞였을 때 지울 곳이 늘어난다(대화 삭제 기능 없음, ADR-031). 그래서 기록에는 사용자가 직접 친 답과 요약만 남긴다. 대신 **답이 기록에 들어가기 전에 비밀 모양을 검사한다:** 커넥터가 `soul.answer`·`soul.revise`의 글에서 키·토큰·카드 번호 모양을 찾으면 저장하지 않고 `error(soul_secret_like)`로 돌려준다. 사용자가 확인하고 같은 글을 `confirmSecret: true`로 다시 보낼 때만 저장한다(비밀이 기록에 들어가는 것은 늘 사용자의 명시적 선택). 저장 전 초안 전문의 비밀 경고(`warnings: ["secret_like"]`)는 그대로 둔다.
-    - **진행 상태는 여전히 따로:** 다음 질문·초안 전문·revision 같은 진행 중 값은 `SoulSession`(커넥터 메모리 + 온보딩 상태)에 있고 `done`·`skipped`·24시간 만료 때 지운다. 기록은 남는다. Hermes 쪽 일회용 분석·초안 세션도 지운다. 기본 채팅(ADR-031)은 온보딩 뒤 비어 있는 채로 시작한다.
+    - **진행 상태는 여전히 따로:** 다음 질문·초안 전문·revision 같은 진행 중 값은 `SoulSession`(커넥터 DB의 진행 `soul_progress`, 2026-12-22 사용자 결정)에 있고 `done`·`skipped`(취소) 때 지운다. 기록은 남는다. Hermes 쪽 일회용 분석·초안 세션도 지운다. 기본 채팅(ADR-031)은 온보딩 뒤 비어 있는 채로 시작한다.
   - **상태 레코드:** 분석·초안 실행 동안 `{id: "soul", state: "working", msg: "성격을 정리하는 중"}`, 끝나면 `clear`, 실패면 `error`. 아바타·워치는 이 레코드만 본다(AGENTS.md). `blocked`는 쓰지 않는다(사용자 입력 대기는 온보딩 화면 자체가 보여 준다).
   - **보안:**
     - **페어링된 기기만:** 모든 `soul.*`는 다른 프레임과 같은 인가(허용 사용자 + 페어링 노드, PROTOCOL.md §2)를 거친다. 새 경로를 열지 않는다.
