@@ -129,6 +129,7 @@ public final class ChatStore {
         self.threads = ThreadStore(defaults: defaults)
         pendingCount = outbox?.pendingCount ?? 0
         soul.enqueue = { [weak self] frame in self?.enqueue(frame) ?? false } // soul.* 처리 메시지도 같은 큐로(유실 금지, §6C)
+        soul.restore(outbox?.pendingFrames() ?? []) // 앱이 다시 켜지기 전에 넣은 soul.*: 다 보낼 때까지 다음 요청을 막는다
     }
 
     // MARK: - 화면이 읽는 값
@@ -272,6 +273,7 @@ public final class ChatStore {
             case .error(let e)?:
                 guard firstTime(env.id) else { return }
                 if soul.apply(error: e) { return }
+                if env.threadId == nil, env.runId == nil, soul.apply(unmatched: e, agentId: env.agentId) { return } // 진행 저장 실패(§6C)
                 if let rid = e.requestId, markFailed(rid, reason: e.message) { return }
                 if let thread = env.threadId, let agent = env.agentId ?? transcripts[thread]?.agent {
                     // 실행 도중의 저장 실패(store_failed) 등 대화가 적힌 오류는 그 대화에 남긴다. 다시 보내기는 없다(실행이 한 번 더 시작된다).

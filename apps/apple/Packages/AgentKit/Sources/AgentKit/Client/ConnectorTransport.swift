@@ -32,7 +32,7 @@ public struct StreamItem: Sendable, Equatable {
 public enum ConnectorError: Error, Sendable, Equatable {
     /// 403: 페어링하지 않았거나 해제된 기기, 또는 틀리거나 만료된 페어링 토큰. 다시 보내도 같다. 재연결을 멈춘다.
     case forbidden
-    /// 이 프레임(요청) 자체의 4xx: 400 invalid_frame·invalid_body, 413 too_large, 422 unsupported(PROTOCOL.md §2).
+    /// 이 프레임(요청) 자체의 4xx: 400 invalid_frame·invalid_body, 409(halted 등 조회 거절), 413 too_large, 422 unsupported(PROTOCOL.md §2).
     /// 다시 보내도 같다. 큐는 이 프레임만 지우고 사용자에게 알린다. 커넥터가 준 `error` 봉투가 있으면 담는다.
     case rejected(status: Int, error: Antee.Error?)
     /// 프레임과 무관하게 모든 요청이 같은 답을 받는 그 밖의 4xx(421 wrong_host, 404 등): 주소·버전이 맞지 않는다.
@@ -49,7 +49,7 @@ public enum ConnectorError: Error, Sendable, Equatable {
         switch status {
         case 200..<300: return
         case 403: throw .forbidden
-        case 400, 413, 422:
+        case 400, 409, 413, 422: // 409: 킬 스위치 중 거절(soul.begin halted) 등. 본문의 커넥터 문구를 보인다(큐는 409를 지우지 않는다, Outbox.flush)
             let env = try? JSONDecoder().decode(Envelope.self, from: body)
             var error: Antee.Error?
             if case .error(let e)? = try? env?.decodeBody(Antee.Message.self) { error = e }

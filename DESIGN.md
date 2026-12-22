@@ -1301,6 +1301,8 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
   - 분석·초안에 모델 호출 2~(2+다시 쓰기 횟수)번이 든다. 고치지 않은 기본값이면 분석을 건너뛴다.
   - Hermes 기본 문구("Be direct…")는 새 SOUL.md로 바뀌며 사라진다(사용자 결정, 백업에만 남음).
   - 온보딩 답은 대화 기록에 남고 삭제 기능이 없다(보관은 숨기기만). 비밀 모양 검사가 첫 방어선이다.
+  - (앱 구현, 2026-12-22) soul.*가 앱 오프라인 큐(Outbox)를 거치므로 보내기 전까지 `soul.apply` 전문·비밀 모양 답이 기기의 큐 파일에 남는다. 2xx·4xx를 받으면 바로 지우고, 쓰다 남은 `.tmp`는 1분 뒤 지우며, 페어링 해제 때 큐를 비운다(로그아웃은 남김). 삭제는 덮어쓰기가 아니다(APFS·데이터 보호에 맡김).
+  - (앱 구현) 큐는 순서대로 하나씩 보내므로, 오래 걸리는 `soul.apply`(커넥터 쓰기 최대 30초 + refresh-prompts 최대 30초, 앱 대기 120초)가 큐 앞에 있으면 그동안 뒤의 메시지(대화 지시·중단 등)도 기다린다. 커넥터 저장 실패(500)인 soul.*는 남겨 두고 뒤 프레임을 먼저 보낸다.
 - 구현 PR 나누기(제안):
   1. **proto + 커넥터:** `proto/schema/antee.schema.json`에 `soul.*`·`SoulSession`, `Agent`에 `displayName`·`soul`·`soulThreadId` 추가 → Go·Swift 생성 코드 함께 갱신. 커넥터 `soul` 패키지(상태 저장, 온보딩 대화 기록(기존 `store` 계약), `run.start` 거절, 단계 리소스·i18n, 진행·revision, 검증·백업·원자적 쓰기·refresh, 접근 로그, 상태 레코드), Hermes `Persona` 구현, 계약 테스트. 그 전에 §14-33 캡처를 `connector/adapters/hermes/testdata/`에 저장.
   2. **앱:** AgentKit `SoulStore`(순수 로직, `soul.session` 반영·테스트), `Shared/` 온보딩 채팅 화면(범용 단계 렌더러: `SoulSession.steps`의 질문·답을 말풍선으로 그림. 사이드바의 온보딩 대화는 커넥터가 남긴 같은 질문·답 기록을 대화 화면이 읽기 전용으로 그림, "나중에 하기") + 고정 미리보기·저장 화면 + "이대로 쓰기" 화면, 설정의 "에이전트 성격 고치기", `displayName` 표시. iOS·macOS 클라이언트가 같은 화면을 쓴다(ADR-028).

@@ -20,7 +20,7 @@ public struct URLSessionTransport: ConnectorTransport {
     }
 
     public func send(_ frame: Envelope) async throws -> Envelope? {
-        let data = try await post("v1/frames", body: JSONEncoder().encode(frame))
+        let data = try await post("v1/frames", body: JSONEncoder().encode(frame), timeout: Self.timeout(for: frame) ?? postTimeout)
         // 204는 본문이 없다. 2xx면 이미 저장된 것이라, 본문을 못 읽어도 실패로 돌리지 않는다(큐에서 지워야 함).
         return data.isEmpty ? nil : try? JSONDecoder().decode(Envelope.self, from: data)
     }
@@ -41,12 +41,21 @@ public struct URLSessionTransport: ConnectorTransport {
         return AsyncThrowingStream { try await reader.next() }
     }
 
-    private func post(_ path: String, body: Data) async throws -> Data {
+    /// `soul.apply`의 응답 대기(초). 커넥터가 응답 전에 SOUL.md 쓰기(최대 30초)와 refresh-prompts(최대 30초)를 기다려(PROTOCOL.md §6C)
+    /// 기본 60초보다 길 수 있다. 끊겨도 큐가 같은 봉투를 다시 보내고 커넥터가 처리 중인 같은 봉투를 기다려 한 번만 처리한다.
+    static let applyTimeout: TimeInterval = 120
+
+    /// 프레임 종류별 응답 대기. nil이면 이 전송의 기본값. 다른 프레임은 오래 기다리지 않는다(끊긴 연결을 빨리 알아챈다).
+    static func timeout(for frame: Envelope) -> TimeInterval? {
+        frame.body["type"] == .string("soul.apply") ? applyTimeout : nil
+    }
+
+    private func post(_ path: String, body: Data, timeout: TimeInterval? = nil) async throws -> Data {
         var req = URLRequest(url: baseURL.appending(path: path))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = body
-        if let postTimeout { req.timeoutInterval = postTimeout }
+        if let t = timeout ?? postTimeout { req.timeoutInterval = t }
         let (data, response) = try await call { try await session.data(for: req) }
         try Self.check(response, body: data)
         return data

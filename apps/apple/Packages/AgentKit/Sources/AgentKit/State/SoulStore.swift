@@ -54,9 +54,14 @@ public final class SoulStore {
     public private(set) var sessions: [String: Antee.SoulSession] = [:]
     public private(set) var notice: SoulNotice?
     public private(set) var secretCheck: SoulSecretCheck?
-    /// 큐에 넣었지만 커넥터가 아직 받지 않은(2xx 전) soul.* 봉투 id. 비어 있지 않으면 "보내는 중"이고 다음 요청을 막는다.
-    private var queued: Set<String> = []
+    /// 큐에 넣었지만 커넥터가 아직 받지 않은(2xx 전) soul.* 봉투 id → type. 비어 있지 않으면 "보내는 중"이고 다음 요청을 막는다.
+    /// 앱이 다시 켜지면 디스크 큐에 남은 것으로 채운다(`restore`): 남은 요청 뒤에 새 요청이 쌓여 옛 글이 저장되지 않게.
+    private(set) var queued: [String: String] = [:]
     public var sending: Bool { !queued.isEmpty }
+    /// 진행을 끝내는 요청(저장·이대로 쓰기)이 큐에 있다. 이때는 "나중에 하기"를 막는다(저장 뒤에 취소가 쌓여 저장이 먼저 되지 않게).
+    public var finishing: Bool { queued.values.contains { $0 == "soul.apply" || $0 == "soul.keep" } }
+    /// 큐에 남은 저장(`soul.apply`)의 글: sessionId → 전문. 미리보기는 이 글을 보인다(사용자가 본 글 = 저장될 글).
+    private var queuedApplies: [String: (frameId: String, content: String)] = [:]
 
     /// 이번 welcome 뒤에 진행이 끝난 에이전트. 다음 welcome 전에는 needed여도 다시 열지 않는다(끝난 직후 begin이 새 진행을 만들지 않게).
     private var ended: Set<String> = []
@@ -165,6 +170,7 @@ public final class SoulStore {
     /// 미리보기 편집기에 보일 글: 이 초안을 고친 글이 있으면 그것, 없으면 초안.
     public func reviewText(_ agentId: String) -> String {
         guard let s = sessions[agentId], let draft = s.draft?.content else { return "" }
+        if let q = queuedApplies[s.sessionId] { return q.content } // 저장 대기 중: 큐에 있는 글이 저장된다
         return editedTexts[s.sessionId]?.text ?? draft // 새 초안이 오면 apply(_:)가 고친 글을 지운다
     }
 
@@ -237,6 +243,7 @@ public final class SoulStore {
         shownHere.remove(sessionId)
         answerTexts = answerTexts.filter { !$0.key.hasPrefix("\(sessionId).") }
         editedTexts[sessionId] = nil
+        queuedApplies[sessionId] = nil
         requests = requests.filter { $0.value.sessionId != sessionId } // 다시 보낼 본문(SOUL.md 전문 포함)을 메모리에서도 지운다
         if let p = pendingSecret, sessionIdOf(p.resend) == sessionId {
             pendingSecret = nil
@@ -277,12 +284,48 @@ public final class SoulStore {
 
     /// 큐가 비워진 뒤 남은 봉투 id. 커넥터가 받은(2xx) soul.* 는 "보내는 중"에서 뺀다.
     func outboxChanged(pending: Set<String>) {
-        queued.formIntersection(pending)
+        queued = queued.filter { pending.contains($0.key) }
+        queuedApplies = queuedApplies.filter { pending.contains($0.value.frameId) }
+    }
+
+    /// 앱이 다시 켜졌을 때 디스크 큐에 남은 soul.* 봉투를 되살린다: "보내는 중"으로 막고, 오류가 오면 받을 수 있게 요청으로 기억한다.
+    func restore(_ frames: [Envelope]) {
+        for frame in frames {
+            guard case .string(let type)? = frame.body["type"], type.hasPrefix("soul."), let agentId = frame.agentId,
+                  let message = try? frame.decodeBody(Antee.Message.self) else { continue }
+            let resend: Resend?
+            let sessionId: String
+            switch message {
+            case .soulAnswer(let b): (sessionId, resend) = (b.sessionId, .answer(b))
+            case .soulRevise(let b): (sessionId, resend) = (b.sessionId, .revise(b))
+            case .soulApply(let b):
+                (sessionId, resend) = (b.sessionId, .apply(b))
+                queuedApplies[b.sessionId] = (frame.id, b.content)
+            case .soulKeep(let b): (sessionId, resend) = (b.sessionId, nil)
+            case .soulReask(let b): (sessionId, resend) = (b.sessionId, nil)
+            case .soulCancel(let b):
+                (sessionId, resend) = (b.sessionId, nil)
+                cancelledHere.insert(b.sessionId)
+                leaving.insert(agentId)
+            default: continue
+            }
+            queued[frame.id] = type
+            requests[frame.id] = Request(agentId: agentId, sessionId: sessionId, resend: resend)
+        }
+    }
+
+    /// 이 기기 요청에 묶이지 않은 `error`(다른 기기의 요청, requestId 없는 커넥터 알림). 처리했으면 true.
+    /// `store_failed`: 커넥터가 진행 저장에 실패해 메모리의 진행을 버렸다(PROTOCOL.md §6C). 받아 둔 진행을 지워 `soul.begin`으로 저장된 단계를 다시 받게 하고 알린다.
+    func apply(unmatched e: Antee.Error, agentId: String?) -> Bool {
+        guard e.code == "store_failed", let agentId, sessions[agentId] != nil else { return false }
+        sessions[agentId] = nil // finish가 아니다: 진행은 커넥터 DB에 남아 있고 화면이 begin으로 다시 받는다
+        notice = SoulNotice(id: UUID().uuidString, agentId: agentId, code: e.code, message: e.message)
+        return true
     }
 
     /// 커넥터가 4xx로 거절해 큐에서 지운 봉투. 이 저장소가 보낸 것이면 스트림 오류와 같이 처리하고 true.
     func rejected(_ frameId: String, error: Antee.Error?) -> Bool {
-        queued.remove(frameId)
+        queued[frameId] = nil
         guard requests[frameId] != nil else { return false }
         _ = apply(error: Antee.Error(code: error?.code ?? "rejected", message: error?.message ?? "커넥터가 거절했어요.", requestId: frameId))
         return true
@@ -363,6 +406,7 @@ public final class SoulStore {
     /// "나중에 하기". 진행이 있으면 `soul.cancel`을 큐에 넣고(onboarding이면 커넥터가 skipped로) 화면을 닫는다.
     /// 진행이 없으면(시작 실패) 이 화면만 닫는다: 커넥터 상태는 그대로라 다음 연결 때 다시 묻는다.
     public func later(_ agentId: String) {
+        guard !finishing else { return } // 저장·이대로 쓰기가 큐에 있으면 그것이 먼저 처리된다: 취소를 뒤에 쌓지 않는다
         guard let s = sessions[agentId] else {
             ended.insert(agentId)
             begun.remove(agentId)
@@ -414,10 +458,12 @@ public final class SoulStore {
     private func send(_ agentId: String, _ body: some Encodable, sessionId: String, resend: Resend? = nil, force: Bool = false) -> Bool {
         guard force || !sending, let enqueue, let frame = try? Envelope(ch: Channel.antee, body: body, agentId: agentId) else { return false }
         requests[frame.id] = Request(agentId: agentId, sessionId: sessionId, resend: resend)
-        queued.insert(frame.id)
+        queued[frame.id] = frame.body["type"].flatMap { if case .string(let t) = $0 { t } else { nil } } ?? ""
+        if case .apply(let b)? = resend { queuedApplies[sessionId] = (frame.id, b.content) }
         guard enqueue(frame) else {
             requests[frame.id] = nil
-            queued.remove(frame.id)
+            queued[frame.id] = nil
+            queuedApplies[sessionId] = nil
             notice = SoulNotice(id: frame.id, agentId: agentId, code: "send_failed", message: "보내지 못했어요: 기기에 저장하지 못했어요.")
             return false
         }

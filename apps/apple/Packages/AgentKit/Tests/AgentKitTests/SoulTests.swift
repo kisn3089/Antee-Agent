@@ -64,8 +64,8 @@ private func soulFrames(_ fake: FakeConnector) -> [Envelope] {
     let chat: ChatStore
     private var stream: Task<Void, Never>?
 
-    init() async throws {
-        outbox = try Outbox(container: FileManager.default.temporaryDirectory.appending(path: "soul-test-\(UUID().uuidString)"))
+    init(outbox existing: Outbox? = nil) async throws {
+        outbox = try existing ?? Outbox(container: FileManager.default.temporaryDirectory.appending(path: "soul-test-\(UUID().uuidString)"))
         chat = ChatStore(outbox: outbox, backoff: Backoff(base: .seconds(60)))
         let chat = chat, fake = fake
         stream = Task { await chat.run(transport: InMemoryTransport(connector: fake)) }
@@ -446,6 +446,88 @@ private func soulFrames(_ fake: FakeConnector) -> [Envelope] {
         #expect(rig.soul.sessions["hermes"] == nil && !rig.soul.showsOnboarding("hermes"))
         try await Task.sleep(for: .milliseconds(50))
         #expect(rig.fake.frames.count == count)
+    }
+
+    /// 앱이 다시 켜졌을 때 디스크 큐에 남은 soul.apply(A1): "보내는 중"으로 막아 새 저장(A2)이 쌓이지 않고, 미리보기는 큐의 글을 보인다.
+    /// 남은 요청의 오류(비밀 확인)도 받는다.
+    @Test func restoresQueuedSoulFramesAfterRelaunch() async throws {
+        let outbox = try Outbox(container: FileManager.default.temporaryDirectory.appending(path: "soul-test-\(UUID().uuidString)"))
+        let a1 = try Envelope(ch: Channel.antee, body: Antee.SoulApply(sessionId: "s1", content: "A1 글", baseRevision: 5), agentId: "hermes")
+        try outbox.enqueue(a1)
+        let fake = FakeConnector()
+        fake.replyFrames(.networkError) // 스트림이 붙자마자 도는 비우기는 실패
+        let chat = ChatStore(outbox: outbox, backoff: Backoff(base: .seconds(60)))
+        #expect(chat.soul.sending && chat.soul.finishing)
+        let stream = Task { await chat.run(transport: InMemoryTransport(connector: fake)) }
+        defer { stream.cancel() }
+        chat.apply(.frame(welcome(soul: "needed")))
+        chat.apply(sessionFrame(session("review", rev: 5, draft: "초안")))
+        #expect(chat.soul.reviewText("hermes") == "A1 글") // 본 글 = 저장될 글
+        chat.soul.setReviewText("hermes", "A2 글")
+        #expect(!chat.soul.save("hermes")) // 남은 저장 뒤에 새 저장을 쌓지 않는다
+        await eventually { fake.frames.count >= 1 }
+        await chat.flush()
+        await eventually { !chat.soul.sending }
+        #expect(fake.frames.filter { $0.body["type"] == .string("soul.apply") }.allSatisfy { $0.id == a1.id })
+        chat.apply(errorFrame("soul_secret_like", requestId: a1.id))
+        #expect(chat.soul.secretCheck?.isSave == true) // 되살린 요청의 오류도 받는다
+    }
+
+    /// 저장·이대로 쓰기가 큐에 있으면 "나중에 하기"를 받지 않는다(저장이 먼저 되므로). 답이 큐에 있을 때는 그 뒤에 취소를 넣어 순서대로 보낸다.
+    @Test func laterWhileQueued() async throws {
+        let rig = try await Rig()
+        rig.fake.replyFrames(.networkError)
+        rig.chat.apply(.frame(welcome(soul: "needed")))
+        rig.chat.apply(sessionFrame(session("review", rev: 5, draft: "초안")))
+        #expect(rig.soul.save("hermes"))
+        #expect(rig.soul.finishing)
+        rig.soul.later("hermes")
+        #expect(rig.soul.showsOnboarding("hermes") && rig.outbox.pendingCount == 1)
+        await rig.drained()
+        #expect(!soulFrames(rig.fake).contains { $0.body["type"] == .string("soul.cancel") })
+
+        rig.fake.replyFrames(.networkError)
+        rig.chat.apply(sessionFrame(session("asking", rev: 6, current: "user")))
+        rig.soul.setAnswerText("hermes", "답")
+        #expect(rig.soul.answer("hermes") && !rig.soul.finishing)
+        rig.soul.later("hermes") // 보내는 중이어도 넣는다(force)
+        #expect(rig.outbox.pendingCount == 2 && !rig.soul.showsOnboarding("hermes"))
+        await rig.drained()
+        #expect(soulFrames(rig.fake).suffix(2).map { $0.body["type"] } == [.string("soul.answer"), .string("soul.cancel")])
+    }
+
+    /// requestId 없는 store_failed(커넥터가 진행 저장에 실패해 메모리의 진행을 버림)와 다른 기기 요청의 store_failed:
+    /// 받아 둔 진행을 지워 begin으로 다시 받게 하고 알린다. 대화 목록 오류로 가지 않는다.
+    @Test func storeFailedWithoutRequestResets() {
+        for rid in [nil, "other-device"] as [String?] {
+            let chat = ChatStore(outbox: nil)
+            chat.apply(.frame(welcome(soul: "needed")))
+            chat.apply(sessionFrame(session("drafting", rev: 4)))
+            let r = rid.map { #","requestId":"\#($0)""# } ?? ""
+            chat.apply(.frame(env(antee(#"{"type":"error","code":"store_failed","message":"다시 열면 이어 갑니다"\#(r)}"#))))
+            #expect(chat.soul.sessions["hermes"] == nil && chat.soul.needsBegin("hermes"))
+            #expect(chat.soul.notice?.code == "store_failed" && chat.soul.notice?.message == "다시 열면 이어 갑니다")
+            #expect(chat.threads.failure == nil)
+        }
+    }
+
+    /// begin이 409(킬 스위치)로 거절되면 본문의 커넥터 문구를 보인다.
+    @Test func beginHaltedShowsConnectorMessage() async {
+        let fake = FakeConnector()
+        fake.replyFrames(.status(409, Data(antee(#"{"type":"error","code":"halted","message":"정지 중이에요"}"#).utf8)))
+        let chat = ChatStore(outbox: nil)
+        chat.soul.transport = InMemoryTransport(connector: fake)
+        chat.apply(.frame(welcome(soul: "needed")))
+        await chat.soul.begin("hermes", purpose: "onboarding")
+        #expect(chat.soul.screen(of: "hermes") == .unavailable("정지 중이에요"))
+    }
+
+    /// 응답 대기 120초는 soul.apply에만. 다른 프레임은 전송 기본값.
+    @Test func applyOnlyGetsLongTimeout() throws {
+        let apply = try Envelope(ch: Channel.antee, body: Antee.SoulApply(sessionId: "s", content: "c", baseRevision: 1))
+        let keep = try Envelope(ch: Channel.antee, body: Antee.SoulKeep(sessionId: "s", baseRevision: 1))
+        #expect(URLSessionTransport.timeout(for: apply) == 120)
+        #expect(URLSessionTransport.timeout(for: keep) == nil)
     }
 
     /// 성격 정하기 대화(soulThreadId)는 읽기 전용: 보내기 불가, 큐에도 넣지 않는다. 기록은 질문 말풍선·알림 줄로 보인다.

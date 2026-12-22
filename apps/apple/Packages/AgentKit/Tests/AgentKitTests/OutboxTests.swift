@@ -71,6 +71,60 @@ private func files(_ box: Outbox) throws -> [String] {
         #expect(c.frames.suffix(3) == [start1, title, start2])
     }
 
+    /// soul.*도 진행을 커넥터 DB에 저장하는 프레임이다: 500이면 남겨 두고 뒤의 저장이 필요 없는 프레임은 먼저 보낸다. 뒤 soul.*는 앞지르지 않는다.
+    @Test func soulStoreFailureIsHeld() async throws {
+        let box = try Outbox(container: tempContainer())
+        let keep = try Envelope(ch: Channel.antee, body: Antee.SoulKeep(sessionId: "s", baseRevision: 1), agentId: "a")
+        let halt = try Envelope(ch: Channel.antee, body: Antee.AgentHalt())
+        let cancel = try Envelope(ch: Channel.antee, body: Antee.SoulCancel(sessionId: "s"), agentId: "a")
+        for f in [keep, halt, cancel] { try box.enqueue(f) }
+        let c = FakeConnector()
+        c.replyFrames(.status(500, errorData("store_failed")))
+        let r = await box.flush(via: InMemoryTransport(connector: c))
+        #expect(c.frames == [keep, halt])
+        #expect(r.sent == 1 && r.stopped == .unavailable(status: 500))
+        #expect(box.pendingIDs == [keep.id, cancel.id])
+        _ = await box.flush(via: InMemoryTransport(connector: c))
+        #expect(c.frames.suffix(2) == [keep, cancel])
+    }
+
+    /// 409(킬 스위치 중 거절)는 프레임 탓이 아니라 지우지 않고 멈춘다.
+    @Test func conflictKeeps() async throws {
+        let box = try Outbox(container: tempContainer())
+        let f = try respond("a")
+        try box.enqueue(f)
+        let c = FakeConnector()
+        c.replyFrames(.status(409, errorData("halted")))
+        let r = await box.flush(via: InMemoryTransport(connector: c))
+        #expect(r.sent == 0 && r.rejected.isEmpty && box.pendingIDs == [f.id])
+        if case .rejected(409, let e?)? = r.stopped { #expect(e.code == "halted") } else { Issue.record("409가 멈춤 이유가 아님: \(String(describing: r.stopped))") }
+    }
+
+    /// 페어링 해제: 큐를 통째로(쓰다 남은 .tmp 포함) 비운다. 남은 봉투를 읽는 pendingFrames는 보낼 순서대로.
+    @Test func removeAllAndPendingFrames() throws {
+        let box = try Outbox(container: tempContainer())
+        let a = try respond("a"), b = try respond("b")
+        try box.enqueue(a)
+        try box.enqueue(b)
+        #expect(box.pendingFrames() == [a, b])
+        FileManager.default.createFile(atPath: box.directory.appending(path: ".x.tmp").path, contents: Data("전문".utf8))
+        box.removeAll()
+        #expect(try files(box).isEmpty)
+    }
+
+    /// 쓰다가 죽어 남은 .tmp: 1분 넘은 것만 다음에 열 때 지운다(지금 쓰는 중인 것은 둔다).
+    @Test func staleTempsAreRemovedOnOpen() throws {
+        let container = try tempContainer()
+        let box = try Outbox(container: container)
+        let fm = FileManager.default
+        let old = box.directory.appending(path: ".old.tmp"), fresh = box.directory.appending(path: ".fresh.tmp")
+        fm.createFile(atPath: old.path, contents: Data("a".utf8))
+        fm.createFile(atPath: fresh.path, contents: Data("b".utf8))
+        try fm.setAttributes([.modificationDate: Date.now.addingTimeInterval(-120)], ofItemAtPath: old.path)
+        _ = try Outbox(container: container)
+        #expect(try files(box) == [".fresh.tmp"])
+    }
+
     @Test func rejected4xxIsDeletedAndReported() async throws {
         let box = try Outbox(container: tempContainer())
         let bad = try respond("bad"), good = try respond("good")

@@ -115,7 +115,7 @@ struct SoulOnboardingView: View {
                 Text(session?.texts.later ?? "나중에 하기").frame(minHeight: 44)
             }
             .buttonStyle(.bordered)
-            .disabled(session?.phase == "applying")
+            .disabled(soul.finishing || session?.phase == "applying") // 저장·이대로 쓰기가 큐에 있으면 그것이 먼저 처리된다
         }
         .padding(.horizontal)
         .padding(.vertical, 6)
@@ -291,6 +291,7 @@ private struct SoulReviewView<Notices: View>: View {
                     Text("미리보기").font(.headline).accessibilityAddTraits(.isHeader)
                     TextEditor(text: edited)
                         .focused($editing)
+                        .disabled(!canAct) // 저장 대기 중에는 큐에 있는 글을 보여 주고 고치지 못하게(본 글 = 저장될 글)
                         .frame(minHeight: 260)
                         .scrollContentBackground(.hidden)
                         .padding(8)
