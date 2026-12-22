@@ -180,6 +180,12 @@ struct ChatView<Notice: View>: View {
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canSend)
                 }
             }
+            // 입력란 여백·빈 곳을 눌러도 포커스가 가게 한다. 버튼은 자기 제스처가 먼저라 그대로 동작한다.
+            .contentShape(RoundedRectangle(cornerRadius: 22))
+            .onTapGesture { composing = true }
+            #if os(macOS)
+            .pointerStyle(.horizontalText) // 캡슐 어디에 올려도 글자 입력 커서(I-beam). 버튼 위는 버튼 커서가 우선
+            #endif
             .floatingSurface(in: RoundedRectangle(cornerRadius: 22))
         }
         .padding(.horizontal)
