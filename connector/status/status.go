@@ -87,8 +87,14 @@ const RunPrefix = "run/"
 // HaltID는 킬 스위치가 켜져 있는 동안의 error 레코드 id다. 루트 요약에 실행별 레코드와 함께 들어간다(PROTOCOL.md §6 킬 스위치).
 const HaltID = "halt"
 
+// SoulID는 SOUL 온보딩의 분석·초안 실행 동안의 레코드 id다(working, 실패면 error, 끝나면 clear. PROTOCOL.md §6C).
+// 아바타가 "성격을 정리하는 중"을 보이도록 루트 요약에 들어간다.
+const SoulID = "soul"
+
 // Summarized는 루트 레코드 요약(Summarize)에 넣을 자식 레코드 id인가다.
-func Summarized(id string) bool { return strings.HasPrefix(id, RunPrefix) || id == HaltID }
+func Summarized(id string) bool {
+	return strings.HasPrefix(id, RunPrefix) || id == HaltID || id == SoulID
+}
 
 // rank는 루트 요약의 우선순위다. 클수록 사람이 먼저 봐야 한다(모르는 state는 0).
 var rank = map[string]int{protocol.StateIdle: 1, protocol.StateDone: 2, protocol.StateWorking: 3, protocol.StateError: 4, protocol.StateBlocked: 5}

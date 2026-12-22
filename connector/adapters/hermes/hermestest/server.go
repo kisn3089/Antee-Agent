@@ -33,6 +33,9 @@ type Server struct {
 	stopped       chan struct{}
 	// Requests는 approval·clarify로 받은 본문 원본이다(테스트가 보낸 값 확인용).
 	Requests chan []byte
+	// Runs는 POST /v1/runs 본문, Deleted는 DELETE /api/sessions/{id}의 id다(넘치면 버린다).
+	Runs    chan []byte
+	Deleted chan string
 
 	// Duplicate는 이미 답한 request_id에 다시 답할 때의 응답이다. ""면 [소스] 409 approval_not_pending,
 	// "stale_generation"이면 409 stale_generation, "already_resolved"면 200 {"status":"already_resolved"}.
@@ -66,6 +69,7 @@ func NewServer(t testing.TB, dir, scenario string) *Server {
 	s := &Server{
 		RunID: created.RunID, dir: dir, scenario: scenario,
 		answered: make(chan string, 16), stopped: make(chan struct{}, 1), Requests: make(chan []byte, 16),
+		Runs: make(chan []byte, 16), Deleted: make(chan string, 16),
 		done: map[string]bool{},
 	}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
@@ -105,7 +109,24 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost && r.URL.Path == "/v1/runs" {
+		raw, _ := io.ReadAll(r.Body)
+		select {
+		case s.Runs <- raw:
+		default:
+		}
 		s.file(w, s.scenario+".create.json", http.StatusAccepted)
+		return
+	}
+	if id, ok := strings.CutPrefix(r.URL.Path, "/api/sessions/"); ok && r.Method == http.MethodDelete {
+		select {
+		case s.Deleted <- id:
+		default:
+		}
+		if _, err := os.Stat(filepath.Join(s.dir, s.scenario+".delete.json")); err != nil {
+			s.file(w, "soul-delete-unknown.json", http.StatusNotFound)
+			return
+		}
+		s.file(w, s.scenario+".delete.json", http.StatusOK)
 		return
 	}
 	rest, ok := strings.CutPrefix(r.URL.Path, "/v1/runs/"+s.RunID)

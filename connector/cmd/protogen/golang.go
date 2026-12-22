@@ -175,6 +175,9 @@ func enumValues(f *file, def, prop string) ([]string, error) {
 	if ps == nil {
 		return nil, fmt.Errorf("%s %s: 속성 %s 없음", f.rel, def, prop)
 	}
+	if it := ps.sub("items"); ps.m["enum"] == nil && it != nil { // 배열이면 원소의 enum
+		ps = it
+	}
 	e, ok := ps.m["enum"].([]any)
 	if !ok {
 		return nil, fmt.Errorf("%s %s.%s: enum 아님", f.rel, def, prop)

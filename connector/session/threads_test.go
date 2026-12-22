@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"antee/connector/agent/agenttest"
 	"antee/connector/protocol"
 	"antee/connector/server"
+	"antee/connector/soul"
 	"antee/connector/store"
 	"antee/connector/store/sqlite"
 	"antee/connector/summary"
@@ -34,6 +36,7 @@ type rig struct {
 	t        *testing.T
 	url      string
 	m        *Manager
+	soul     *Soul
 	shutdown context.CancelFunc // 커넥터 수명 ctx 취소(SIGTERM)만. HTTP 서버는 그대로 둔다
 }
 
@@ -62,9 +65,16 @@ func newRig(t *testing.T, dir string, d agent.Driver, wrap func(store.Store) sto
 	ctx, cancel := context.WithCancel(context.Background())
 	hub := server.NewHub(8 << 20)
 	m := New(ctx, hub, st, map[string]agent.Driver{"mini": d, "other": otherDriver()}, log, filepath.Join(dir, "halted.json"))
+	sl := NewSoul(m, []protocol.Agent{{ID: "mini", Kind: "hermes"}, {ID: "other", Kind: "hermes"}}, soul.Default(),
+		&soul.AccessLog{Path: filepath.Join(dir, "access.jsonl")})
+	handlers, queries := m.Handlers(), m.Queries()
+	maps.Copy(handlers, sl.Handlers())
+	maps.Copy(queries, sl.Queries())
 	h, err := server.New(server.Config{
 		Identify: func(r *http.Request) (string, error) { return "node-secret-id", nil },
-		Hub:      hub, Inbox: in, Handlers: m.Handlers(), Queries: m.Queries(), Snapshot: m.Snapshot, Log: log,
+		Hub:      hub, Inbox: in, Handlers: handlers, Queries: queries, Log: log,
+		Snapshot: func(ctx context.Context) []any { return append(sl.Snapshot(), m.Snapshot(ctx)) },
+		Agents:   sl.Agents, Volatile: sl.Volatile(),
 		Welcome: protocol.Welcome{ConnectorVersion: "test", AGUI: protocol.AGUIVersion, Status: protocol.StatusVersion},
 	})
 	if err != nil {
@@ -86,7 +96,7 @@ func newRig(t *testing.T, dir string, d agent.Driver, wrap func(store.Store) sto
 		in.Close()
 	}
 	t.Cleanup(stop)
-	return &rig{t, srv.URL, m, cancel}, stop
+	return &rig{t, srv.URL, m, sl, cancel}, stop
 }
 
 // post는 프레임을 보내고 응답 코드와 응답 본문(body)을 돌려준다.

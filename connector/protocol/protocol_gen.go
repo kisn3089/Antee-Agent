@@ -204,6 +204,21 @@ type ApprovalActivity struct {
 	AnsweredAt  string  `json:"answeredAt,omitempty"`
 }
 
+// SoulActivity는 proto/schema/soul-activity.schema.json에서 생성했다.
+type SoulActivity struct {
+	Kind         string `json:"kind"`
+	SessionID    string `json:"sessionId"`
+	StepID       string `json:"stepId,omitempty"`
+	Prompt       string `json:"prompt,omitempty"`
+	N            *int64 `json:"n,omitempty"`
+	Chars        *int64 `json:"chars,omitempty"`
+	Outcome      string `json:"outcome,omitempty"`
+	DisplayName  string `json:"displayName,omitempty"`
+	Sha256Before string `json:"sha256Before,omitempty"`
+	Sha256After  string `json:"sha256After,omitempty"`
+	BackupAt     string `json:"backupAt,omitempty"`
+}
+
 // StatusBody는 proto/schema/status.schema.json에서 생성했다.
 type StatusBody struct {
 	Op      string         `json:"op"`
@@ -248,8 +263,11 @@ type Welcome struct {
 
 // Agent는 proto/schema/antee.schema.json#/$defs/Agent에서 생성했다.
 type Agent struct {
-	ID   string `json:"id"`
-	Kind string `json:"kind"`
+	ID           string `json:"id"`
+	Kind         string `json:"kind"`
+	DisplayName  string `json:"displayName,omitempty"`
+	Soul         string `json:"soul,omitempty"`
+	SoulThreadID string `json:"soulThreadId,omitempty"`
 }
 
 // Error는 proto/schema/antee.schema.json#/$defs/Error에서 생성했다.
@@ -359,6 +377,132 @@ type ThreadUpserted struct {
 	Thread Thread `json:"thread"`
 }
 
+// SoulBegin는 proto/schema/antee.schema.json#/$defs/SoulBegin에서 생성했다.
+type SoulBegin struct {
+	Type    string `json:"type"`
+	AgentID string `json:"agentId"`
+	Purpose string `json:"purpose"`
+	Locale  string `json:"locale,omitempty"`
+}
+
+// SoulSessionUpdate는 proto/schema/antee.schema.json#/$defs/SoulSessionUpdate에서 생성했다.
+type SoulSessionUpdate struct {
+	Type    string      `json:"type"`
+	Session SoulSession `json:"session"`
+}
+
+// SoulAnswer는 proto/schema/antee.schema.json#/$defs/SoulAnswer에서 생성했다.
+type SoulAnswer struct {
+	Type          string `json:"type"`
+	SessionID     string `json:"sessionId"`
+	StepID        string `json:"stepId"`
+	Text          string `json:"text,omitempty"`
+	Keep          *bool  `json:"keep,omitempty"`
+	ConfirmSecret *bool  `json:"confirmSecret,omitempty"`
+	BaseRevision  int64  `json:"baseRevision"`
+}
+
+// SoulRevise는 proto/schema/antee.schema.json#/$defs/SoulRevise에서 생성했다.
+type SoulRevise struct {
+	Type          string `json:"type"`
+	SessionID     string `json:"sessionId"`
+	Instruction   string `json:"instruction"`
+	ConfirmSecret *bool  `json:"confirmSecret,omitempty"`
+	BaseRevision  int64  `json:"baseRevision"`
+}
+
+// SoulApply는 proto/schema/antee.schema.json#/$defs/SoulApply에서 생성했다.
+type SoulApply struct {
+	Type          string `json:"type"`
+	SessionID     string `json:"sessionId"`
+	Content       string `json:"content"`
+	ConfirmSecret *bool  `json:"confirmSecret,omitempty"`
+	BaseRevision  int64  `json:"baseRevision"`
+}
+
+// SoulKeep는 proto/schema/antee.schema.json#/$defs/SoulKeep에서 생성했다.
+type SoulKeep struct {
+	Type         string `json:"type"`
+	SessionID    string `json:"sessionId"`
+	DisplayName  string `json:"displayName,omitempty"`
+	BaseRevision int64  `json:"baseRevision"`
+}
+
+// SoulReask는 proto/schema/antee.schema.json#/$defs/SoulReask에서 생성했다.
+type SoulReask struct {
+	Type         string `json:"type"`
+	SessionID    string `json:"sessionId"`
+	BaseRevision int64  `json:"baseRevision"`
+}
+
+// SoulCancel는 proto/schema/antee.schema.json#/$defs/SoulCancel에서 생성했다.
+type SoulCancel struct {
+	Type      string `json:"type"`
+	SessionID string `json:"sessionId"`
+}
+
+// SoulSession는 proto/schema/antee.schema.json#/$defs/SoulSession에서 생성했다.
+type SoulSession struct {
+	SessionID   string       `json:"sessionId"`
+	AgentID     string       `json:"agentId"`
+	Purpose     string       `json:"purpose"`
+	Phase       string       `json:"phase"`
+	Revision    int64        `json:"revision"`
+	Existing    SoulExisting `json:"existing"`
+	Covered     []string     `json:"covered"`
+	Steps       []SoulStep   `json:"steps"`
+	Current     string       `json:"current,omitempty"`
+	DisplayName string       `json:"displayName,omitempty"`
+	Draft       *SoulDraft   `json:"draft,omitempty"`
+	Texts       SoulTexts    `json:"texts"`
+	Error       *SoulError   `json:"error,omitempty"`
+}
+
+// SoulExisting는 proto/schema/antee.schema.json#/$defs/SoulExisting에서 생성했다.
+type SoulExisting struct {
+	Exists    bool   `json:"exists"`
+	IsDefault bool   `json:"isDefault"`
+	Chars     int64  `json:"chars"`
+	TooLarge  bool   `json:"tooLarge"`
+	Content   string `json:"content,omitempty"`
+}
+
+// SoulStep는 proto/schema/antee.schema.json#/$defs/SoulStep에서 생성했다.
+type SoulStep struct {
+	ID          string   `json:"id"`
+	Prompt      string   `json:"prompt"`
+	Hint        string   `json:"hint,omitempty"`
+	Suggestions []string `json:"suggestions"`
+	MaxChars    int      `json:"maxChars"`
+	Keepable    bool     `json:"keepable"`
+	Answer      string   `json:"answer,omitempty"`
+	Kept        *bool    `json:"kept,omitempty"`
+}
+
+// SoulDraft는 proto/schema/antee.schema.json#/$defs/SoulDraft에서 생성했다.
+type SoulDraft struct {
+	Content     string   `json:"content"`
+	Warnings    []string `json:"warnings"`
+	RevisesLeft int64    `json:"revisesLeft"`
+}
+
+// SoulTexts는 proto/schema/antee.schema.json#/$defs/SoulTexts에서 생성했다.
+type SoulTexts struct {
+	ConfirmExisting string `json:"confirmExisting"`
+	Keep            string `json:"keep"`
+	Reask           string `json:"reask"`
+	Later           string `json:"later"`
+	Consent         string `json:"consent"`
+	SecretWarning   string `json:"secretWarning"`
+	TooLarge        string `json:"tooLarge"`
+}
+
+// SoulError는 proto/schema/antee.schema.json#/$defs/SoulError에서 생성했다.
+type SoulError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
 // PairRequest는 proto/schema/pair.schema.json에서 생성했다.
 type PairRequest struct {
 	Token string `json:"token"`
@@ -422,6 +566,14 @@ const (
 	MsgThreadMessagesResult = "thread.messages.result"
 	MsgThreadUpdate         = "thread.update"
 	MsgThreadUpserted       = "thread.upserted"
+	MsgSoulBegin            = "soul.begin"
+	MsgSoulSession          = "soul.session"
+	MsgSoulAnswer           = "soul.answer"
+	MsgSoulRevise           = "soul.revise"
+	MsgSoulApply            = "soul.apply"
+	MsgSoulKeep             = "soul.keep"
+	MsgSoulReask            = "soul.reask"
+	MsgSoulCancel           = "soul.cancel"
 )
 
 // 로컬 소켓 응답 state 값(PROTOCOL.md §2 "로컬 소켓") (proto/schema/local.schema.json).
@@ -445,6 +597,64 @@ const (
 	ApprovalAnswered  = "answered"
 	ApprovalExpired   = "expired"
 	ApprovalCancelled = "cancelled"
+)
+
+// 에이전트의 SOUL 온보딩 상태(§6C) (proto/schema/antee.schema.json).
+const (
+	SoulNeeded      = "needed"
+	SoulDone        = "done"
+	SoulSkipped     = "skipped"
+	SoulUnsupported = "unsupported"
+)
+
+// SOUL 온보딩 진행 단계(§6C) (proto/schema/antee.schema.json).
+const (
+	SoulPhaseAnalyzing       = "analyzing"
+	SoulPhaseAsking          = "asking"
+	SoulPhaseConfirmExisting = "confirmExisting"
+	SoulPhaseDrafting        = "drafting"
+	SoulPhaseReview          = "review"
+	SoulPhaseApplying        = "applying"
+	SoulPhaseDone            = "done"
+	SoulPhaseCancelled       = "cancelled"
+	SoulPhaseFailed          = "failed"
+)
+
+// soul.begin의 purpose(§6C) (proto/schema/antee.schema.json).
+const (
+	SoulPurposeOnboarding = "onboarding"
+	SoulPurposeEdit       = "edit"
+)
+
+// SOUL 초안 경고(§6C) (proto/schema/antee.schema.json).
+const (
+	SoulWarningSecretLike = "secret_like"
+	SoulWarningTooLarge   = "too_large"
+)
+
+// SOUL 온보딩이 묻는 항목(§6C) (proto/schema/antee.schema.json).
+const (
+	SoulItemName    = "name"
+	SoulItemPersona = "persona"
+	SoulItemUser    = "user"
+	SoulItemRules   = "rules"
+)
+
+// SOUL 온보딩 기록 종류(§6C) (proto/schema/soul-activity.schema.json).
+const (
+	SoulKindQuestion        = "question"
+	SoulKindKept            = "kept"
+	SoulKindConfirmExisting = "confirmExisting"
+	SoulKindDraft           = "draft"
+	SoulKindResult          = "result"
+)
+
+// SOUL 온보딩 기록 result의 outcome(§6C) (proto/schema/soul-activity.schema.json).
+const (
+	SoulOutcomeApplied = "applied"
+	SoulOutcomeKept    = "kept"
+	SoulOutcomeSkipped = "skipped"
+	SoulOutcomeExpired = "expired"
 )
 
 // approval.respond의 decision 값. always(영구 허용)는 없다: Hermes는 경로가 아니라 규칙 패턴 전체를 영구 허용한다(§6) (proto/schema/antee.schema.json).

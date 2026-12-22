@@ -54,6 +54,8 @@ func TestLoadConfig(t *testing.T) {
 		"저장소 경로":        {`{"storage":{"sqlite_path":"data/connector.db"},` + ok[1:], ""},
 		"저장소 ~ 경로":      {`{"storage":{"sqlite_path":"~/connector.db"},` + ok[1:], "sqlite_path"},
 		"상대 hermes_bin": {agentBinJSON("x", "bin/hermes"), "hermes_bin"},
+		"SOUL 프로필·모델":   {`{"agents":[{"id":"a","kind":"hermes","base_url":"x","api_key_file":"k","hermes_profile":"work","soul_model":"gpt-6-luna"}]}`, ""},
+		"프로필 경로 탈출":     {`{"agents":[{"id":"a","kind":"hermes","base_url":"x","api_key_file":"k","hermes_profile":"../x"}]}`, "hermes_profile"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()

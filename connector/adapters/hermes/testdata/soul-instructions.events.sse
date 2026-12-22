@@ -1,0 +1,16 @@
+: open
+
+id: 0
+data: {"event": "message.delta", "run_id": "run_d3e3f2ae51474d9b99ffbdf1b085fff8", "timestamp": 1797905014.366967, "delta": "IN", "seq": 0}
+
+id: 1
+data: {"event": "message.delta", "run_id": "run_d3e3f2ae51474d9b99ffbdf1b085fff8", "timestamp": 1797905014.4012768, "delta": "STRUCTIONS", "seq": 1}
+
+id: 2
+data: {"event": "message.delta", "run_id": "run_d3e3f2ae51474d9b99ffbdf1b085fff8", "timestamp": 1797905014.401885, "delta": "_OK", "seq": 2}
+
+id: 3
+data: {"event": "run.completed", "run_id": "run_d3e3f2ae51474d9b99ffbdf1b085fff8", "timestamp": 1797905015.5215511, "output": "INSTRUCTIONS_OK", "usage": {"input_tokens": 4255, "output_tokens": 7, "total_tokens": 4262}, "runtime": {"provider": "", "model": "", "route_source": "raw_request", "requested": {"provider": "", "model": "gpt-6-luna"}}, "completed": true, "partial": false, "interrupted": false, "seq": 3}
+
+: stream closed
+

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -27,6 +28,7 @@ import (
 	"antee/connector/protocol"
 	"antee/connector/server"
 	"antee/connector/session"
+	"antee/connector/soul"
 	"antee/connector/store/sqlite"
 	"antee/connector/summary"
 )
@@ -196,6 +198,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 
+	hHome, err := hermesHome()
+	if err != nil {
+		return err
+	}
+	steps, err := soul.Load(home) // 설정 폴더의 soul-steps.json이 있으면 그것(질문 문구 바꾸기), 없으면 내장
+	if err != nil {
+		return err
+	}
 	hub := server.NewHub(hubBytes)
 	drivers := map[string]agent.Driver{}
 	var hds []*hermes.Driver
@@ -203,6 +213,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 	for _, a := range cfg.Agents {
 		hd := hermes.NewDriver(a.ID, clients[a.ID], table, time.Now)
 		hd.Bin = bins[a.ID]
+		hd.Profile, hd.SoulModel = a.HermesProfile, a.SoulModel
+		path, err := hermes.SoulPath(hHome, a.HermesProfile)
+		if err != nil {
+			return err
+		}
+		hd.Soul = agent.SoulFile{Path: path, BackupDir: filepath.Join(home, "backup", "soul"), IsDefault: hermes.IsDefaultSoul, Now: time.Now}
 		drivers[a.ID], hds = hd, append(hds, hd)
 		agents = append(agents, protocol.Agent{ID: a.ID, Kind: a.Kind})
 	}
@@ -212,6 +228,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	defer mgr.Wait()
 	defer cancelRun()
+	souls := session.NewSoul(mgr, agents, steps, &soul.AccessLog{Path: filepath.Join(home, "access.jsonl")})
+	handlers, queries := mgr.Handlers(), mgr.Queries()
+	maps.Copy(handlers, souls.Handlers())
+	maps.Copy(queries, souls.Queries())
 	files, err := os.OpenRoot(sharedFolder)
 	if err != nil {
 		log.Warn("공유 작업 폴더를 열지 못해 파일 전송을 끔", "dir", sharedFolder, "err", err)
@@ -220,8 +240,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 		defer files.Close()
 	}
 	h, err := server.New(server.Config{
-		Identify: gate.Identify, Hub: hub, Inbox: inbox, Handlers: mgr.Handlers(), Queries: mgr.Queries(), Snapshot: mgr.Snapshot, Files: files, MaxFile: maxFile, Log: log,
-		Welcome: protocol.Welcome{ConnectorVersion: version, AGUI: protocol.AGUIVersion, Status: protocol.StatusVersion, Agents: agents},
+		Identify: gate.Identify, Hub: hub, Inbox: inbox, Handlers: handlers, Queries: queries, Files: files, MaxFile: maxFile, Log: log,
+		Snapshot: func(ctx context.Context) []any { return append(souls.Snapshot(), mgr.Snapshot(ctx)) },
+		Agents:   souls.Agents, Volatile: souls.Volatile(),
+		Welcome: protocol.Welcome{ConnectorVersion: version, AGUI: protocol.AGUIVersion, Status: protocol.StatusVersion},
 		Pair:    gate, Hosts: []string{host},
 	})
 	if err != nil {

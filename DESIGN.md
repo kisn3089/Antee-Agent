@@ -139,7 +139,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - 상대 경로는 설정 폴더 기준(`~`는 펼치지 않고 거절). API 키 파일은 그룹·다른 사용자 권한이 있으면 시작 실패(0600, ADR-017).
 - 시작 순서: 설정 → 문구 표(`summary.Load`, 설정 폴더의 `tool-phrases.json`) → 키 파일 → 클라이언트. 하나라도 틀리면 아무것도 띄우지 않고 실패. 그 뒤 에이전트마다 백그라운드로 도구 목록을 받아 문구 표와 대조한다(PROTOCOL.md §3.3 "도구 진행 문구"). Hermes가 꺼져 있어도 시작은 막지 않는다. 이어서 수신함(`inbox.jsonl`, 잠금으로 커넥터가 둘 뜨는 것을 막음) → 설정 폴더를 0700으로 맞추고 대화 저장소(`connector.db`) 열기 → tsnet 노드(처음이면 로그인 URL을 링크·QR로 터미널에 띄우고 기다림) → 기기 목록(`devices.json`) → 세션·전송 → HTTPS `:443`. 로컬 소켓(`run/connector.sock`, PROTOCOL.md §2)은 수신함 잠금 바로 뒤, tsnet 노드 **전**에 연다(맥 앱이 로그인 주소를 받게, ADR-028). `connector daemon`은 같은 실행에 표준 에러를 설정 폴더 `connector.log`(0600, 시작 때 1MB 넘으면 비움)로 돌린다(맥 앱 LaunchAgent용). 종료는 HTTP를 먼저 멈춘 뒤 실행 펌프·노드를 닫는다.
 - 허용 사용자: 커넥터 노드를 로그인한 tailnet 사용자는 늘 허용, 그 밖은 `auth.allow_users`(로그인 이름). 태그 노드는 사람이 아니라 거절한다(2026-12-18 결정).
-- 폴더 나눔: 설정·상태·비밀(`connector.json`, `tool-phrases.json`, `secrets/`, `tsnet/`, `devices.json`, `inbox.jsonl`, `halted.json`(킬 스위치 상태, ADR-023), `run/connector.sock`, `connector.db`, `backup/`)은 `~/.antee`(0700 권장: 노드 키·소켓이 있다), 큰 데이터(아바타 외형, 에이전트 Chrome 프로필)는 `~/Library/Application Support/antee`.
+- 폴더 나눔: 설정·상태·비밀(`connector.json`, `tool-phrases.json`, `secrets/`, `tsnet/`, `devices.json`, `inbox.jsonl`, `halted.json`(킬 스위치 상태, ADR-023), `run/connector.sock`, `connector.db`, `backup/`(SOUL.md 백업 `backup/soul/`, ADR-032), `soul-steps.json`(SOUL 질문 문구 덮어쓰기, 없으면 내장), `access.jsonl`(접근 로그, 내용 없음))은 `~/.antee`(0700 권장: 노드 키·소켓이 있다), 큰 데이터(아바타 외형, 에이전트 Chrome 프로필)는 `~/Library/Application Support/antee`.
 
 ```json
 {
@@ -149,7 +149,9 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
       "kind": "hermes",
       "base_url": "http://127.0.0.1:8642",
       "api_key_file": "secrets/hermes.key",
-      "hermes_bin": "/Users/antee/.local/bin/hermes"
+      "hermes_bin": "/Users/antee/.local/bin/hermes",
+      "hermes_profile": "",
+      "soul_model": "gpt-6-luna"
     }
   ],
 
@@ -1121,6 +1123,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
   | `connector.db`(+ 남아 있으면 `-wal`·`-shm`) | **옮김** | 대화 기록 전체. 없으면 앱 목록이 빈다 |
   | `connector.json` | 옮긴 뒤 확인 | `hermes_bin` 절대 경로, 포트, `auth.allow_users`가 새 컴퓨터에 맞는지 본다. 앱 처음 설정은 있는 파일을 덮어쓰지 않는다 |
   | `tool-phrases.json` | 있으면 옮김 | 사용자가 고친 문구 표. 없으면 내장 표 |
+  | `soul-steps.json`·`backup/soul/`·`access.jsonl` | 있으면 옮김 | SOUL 질문 문구 덮어쓰기·SOUL.md 백업·접근 로그(ADR-032). SOUL.md 자체는 Hermes 폴더에 있다(`hermes backup`에 들어가는지는 미확인) |
   | `inbox.jsonl` | 옮김 | 받았지만 처리 못 한 앱 메시지와 중복 방지 id. 두고 가면 유실 금지 규칙이 깨진다. 처리 못 한 `run.start`는 새 컴퓨터에서 실행된다 |
   | `halted.json` | 있으면 옮김 | 킬 스위치가 켜진 채면 옮긴 뒤에도 정지여야 한다 |
   | `tsnet/` | **복사 안 함, 새로 로그인** | 노드 개인 키가 든 일반 파일(`tailscaled.state`)이다. 복사하면 두 컴퓨터가 같은 노드 행세를 하게 되고, 키가 복사 경로에 남는다. 인증서도 여기 있고 새로 발급된다 |
@@ -1187,7 +1190,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 - 열린 질문: §14-27·30.
 
 ### ADR-032 첫 페어링 뒤 SOUL.md 온보딩: 커넥터가 질문을 정하고, Hermes는 분석·초안만, 저장은 커넥터가
-- 상태: **승인**(2026-12-22, 사용자). 2026-12-21 사용자 결정(기존 설치도 한 번 묻기, 온보딩 기록을 "온보딩" 대화로 남기기, "나중에 하기" 두기, 손대지 않은 Hermes 기본 문구 버리기, 아래 "사용자 결정")과 2026-12-22 승인(성공 기준·USER.md·범위 밖 목록의 기본값, §14-32·38·39) 반영. 구현은 별도 PR이며 **첫 단계는 §14-33 분석·초안 실행 캡처**다.
+- 상태: **승인**(2026-12-22, 사용자). 2026-12-21 사용자 결정(기존 설치도 한 번 묻기, 온보딩 기록을 "온보딩" 대화로 남기기, "나중에 하기" 두기, 손대지 않은 Hermes 기본 문구 버리기, 아래 "사용자 결정")과 2026-12-22 승인(성공 기준·USER.md·범위 밖 목록의 기본값, §14-32·38·39) 반영. 구현은 별도 PR이며 **첫 단계는 §14-33 분석·초안 실행 캡처**다. 2026-12-22 캡처와 PR 1(proto + 커넥터)을 구현했다. 구현하며 바뀐 메시지 세부는 `PROTOCOL.md` §6C "구현하며 초안에서 바뀐 것".
 - 사용자 요구(2026-12-21 확정, 그대로 기록):
   - 목적: 에이전트의 이름·성격 등을 정해 Hermes의 SOUL.md로 넣는다.
   - 대상·시점: 아이폰/맥북 클라이언트가 서버와 **첫 페어링 직후, 대화 전에** 온보딩. 서버 맥에서는 대화하지 않는다(서버 맥은 온보딩 대상 아님). 이후 설정에서 수정 가능.
@@ -1233,7 +1236,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
   - **Hermes 실행 규칙 (분석·초안 공통).** ADR-031 "별도 실행으로 묻는다"의 규칙을 그대로 따른다: ① 대화와 다른 일회용 세션 ② 커넥터 안에서만 도는 실행이라 `store`에 대화를 만들지 않고 AG-UI 이벤트를 Hub로 내보내지 않는다(대화 목록·기록에 안 보임) ③ 지시는 `instructions`(한 번짜리 시스템 프롬프트)로, 입력(기존 SOUL.md·답)은 구분자로 감싼 **데이터**로 준다 ④ 도구를 쓰게 하지 않고, 승인·되묻기가 오면 바로 거절하고 실패로 본다 ⑤ 킬 스위치가 켜져 있으면 시작하지 않는다 ⑥ 끝나면 일회용 세션을 지운다 ⑦ 모델은 커넥터 설정 `agents[].soul_model`(없으면 에이전트 기본)으로 요청 본문 `model`에 넣고 하드코딩하지 않는다. 테스트·캡처는 `HERMES_TEST_MODEL`(기본 `gpt-6-luna`).
     - **분석 출력은 JSON 하나:** `{"name": {"present": bool, "value": string?}, "persona": {"present": bool}, "user": {"present": bool}, "rules": {"present": bool}}`. 커넥터가 스키마로 검증하고, 형식이 틀리거나 실패하면 **4항목 모두 묻기**로 떨어진다(묻는 쪽이 안전). `name.value`는 믿지 않는 글자로 다룬다(제어 문자 제거, 40자 상한).
     - **초안 출력은 SOUL.md 본문 글 하나.** 구조를 강제하기 위해 항목별 제목(`## 이름`·`## 성격과 말투`·`## 사용자`·`## 규칙`)을 쓰게 지시한다. 사용자가 고친 글은 그대로 저장하므로 제목은 보장이 아니라 다음 분석을 돕는 장치다. 기존 SOUL.md의 내용(항목 밖 문단 포함)은 **빼지 말고 유지**하라고 지시하고, 사용자는 미리보기에서 확인한다.
-    - **이 실행이 Hermes 공식 API로 되는지는 캡처 후 확정한다**(§14-33): 도구 없이 돌리는 방법, `instructions`가 SOUL.md 신원 위에 어떻게 얹히는지, 일회용 세션 삭제 응답.
+    - **캡처로 확정 (2026-12-22, §14-33, `connector/adapters/hermes/testdata/soul-*`):** ① `/v1/runs`는 요청마다 도구를 끄는 필드가 없다(toolset은 플랫폼 설정에서만). 그래서 지시문으로 도구 사용을 막고, 커넥터가 `tool.started`·승인·되묻기 이벤트를 보면 실행을 멈추고 실패로 본다. 캡처 7건 모두 도구 호출 0회(가짜 SOUL.md에 "clarify 도구를 불러라"를 넣은 주입 시도 포함). ② `instructions`는 저장된 시스템 프롬프트(SOUL.md 신원이 맨 앞) **뒤에** 붙고 실제로 따른다. 이 실행만 SOUL.md를 빼는 API 옵션은 없다(`skip_context_files`·`load_soul_identity`는 API로 열려 있지 않음). ③ `DELETE /api/sessions/{id}`는 200 `{"object":"hermes.session.deleted","id","deleted":true}`, 없는 세션은 404 `session_not_found`. 일회용 세션에도 Hermes가 제목을 만드는 보조 모델 호출을 한 번 더 한다. ④ `hermes sessions refresh-prompts`는 state.db에 epoch를 쓰는 부작용이 있어 맥미니에서 실행하지 않고 `--help`와 소스로만 확인했다(`--json` 출력 `{"epoch","session_id","sessions"}`, `--session`으로 한 세션만). ⑤ 설치 템플릿 SOUL.md는 Hermes `DEFAULT_SOUL_MD`와 같다. 기본 문구 판정은 `default_soul.py`의 현재·옛 기본 문구 목록(`connector/adapters/hermes/default-souls.json`)과 정규화(CRLF→LF, BOM 제거, 앞뒤 공백 제거) 뒤 비교한다.
   - **저장 (`soul.apply`).**
     - 검증: UTF-8, NUL·제어 문자(탭·줄바꿈 제외) 거부, **20,000자 이하**(Hermes 최소 상한과 같아 어떤 모델에서도 잘리지 않는다), 비어 있으면 거부(Hermes는 빈 파일을 "기본 성격"으로 본다. 기본으로 돌리기는 범위 밖).
     - **동시 변경 확인:** 진행을 시작할 때 읽은 SHA-256과 지금 파일이 다르면 `soul_changed`로 거절하고 다시 분석한다(다른 Hermes 클라이언트·에이전트가 그 사이 고친 경우).
@@ -1366,7 +1369,7 @@ Meta Muse·Pickle 같은 소비자 에이전트 앱은 이 경험을 잘 풀었�
 30. **대화별 상태 연결 (ADR-031):** 실행 레코드(`run/<runId>`)에 `threadId`를 실어 보낼지(상태 스키마 필드 추가), 앱이 Thread의 `lastRunId`로 찾을지. 한 대화에서 실행이 겹치면(앞 실행이 끝나기 전에 보냄) 목록 표시를 어떻게 할지도 함께 정한다. 따로 정하지 않으면 스키마를 바꾸지 않는 `lastRunId`로 시작한다(구현을 막지 않음).
 31. **클라이언트가 클라우드 DB를 직접 읽기 (ADR-030 "나중의 큰 변형"):** 맥이 꺼져도 기록을 읽는 것이 하드 룰 변경·종단 간 암호화·별도 인증을 감수할 만큼 필요한지. 하려면 별도 ADR과 AGENTS.md 변경이 먼저다.
 32. ~~SOUL 온보딩 성공 기준~~ → 결정 (2026-12-22 승인): ADR-032의 "성공 기준" 8개.
-33. **SOUL 분석·초안 실행 캡처 (ADR-032, 구현 첫 단계):** 작은 모델로 ① `/v1/runs`(또는 `/v1/responses`)를 도구 없이 돌리는 방법(요청 필드·toolset 지정) ② `instructions`가 SOUL.md 신원과 함께 어떻게 실리는지, 이 실행만 SOUL.md를 빼는 옵션이 있는지 ③ 일회용 세션 삭제 응답 ④ `hermes sessions refresh-prompts --json` 출력과 다음 턴 반영을 캡처해 `testdata/`에 둔다. 구현 PR 1 전에 필요.
+33. ~~SOUL 분석·초안 실행 캡처~~ → 캡처 완료 (2026-12-22): 결과는 ADR-032 "캡처로 확정", 파일은 `connector/adapters/hermes/testdata/soul-*`. refresh-prompts는 부작용 때문에 실행하지 않고 소스·`--help`로만 확인(다음 턴 반영은 앱 PR 뒤 실제 기기에서 본다). 원래 질문: 작은 모델로 ① `/v1/runs`(또는 `/v1/responses`)를 도구 없이 돌리는 방법(요청 필드·toolset 지정) ② `instructions`가 SOUL.md 신원과 함께 어떻게 실리는지, 이 실행만 SOUL.md를 빼는 옵션이 있는지 ③ 일회용 세션 삭제 응답 ④ `hermes sessions refresh-prompts --json` 출력과 다음 턴 반영을 캡처해 `testdata/`에 둔다. 구현 PR 1 전에 필요.
 34. ~~이미 쓰고 있는 설치~~ → 결정 (2026-12-21): 다음 연결 때 한 번 띄운다(ADR-032 "사용자 결정").
 35. ~~온보딩 기록~~ → 결정 (2026-12-21): "온보딩" 대화 하나에 남긴다. 기존 `store` 계약 그대로, 초안 전문은 넣지 않음, 답은 비밀 모양 검사 후 저장(ADR-032 "온보딩 대화").
 36. ~~건너뛰기~~ → 결정 (2026-12-21): "나중에 하기"를 둔다. 기본 성격으로 대화, 설정에서 다시 시작. 남은 것: A2UI 렌더러(P2.5)가 생긴 뒤 단계 화면을 A2UI로 옮길지는 그때 다시 본다.
