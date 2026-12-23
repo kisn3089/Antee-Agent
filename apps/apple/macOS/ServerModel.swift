@@ -24,10 +24,28 @@ final class ServerModel {
     @ObservationIgnored let setup = ServerSetup()
     /// 앱 번들 Contents/Library/LaunchAgents/com.antee.connector.plist. 등록하면 launchd가 앱 창과 무관하게 띄운다.
     @ObservationIgnored private let agent = SMAppService.agent(plistName: "com.antee.connector.plist")
+    @ObservationIgnored private let stamp = ConnectorStamp()
+    @ObservationIgnored private let binary = Bundle.main.url(forAuxiliaryExecutable: "connector")
 
     init() {
         check = setup.check()
         service = agent.status
+        Task { await restartIfUpdated() }
+    }
+
+    /// 앱을 새로 설치해 번들 커넥터가 바뀌었으면 LaunchAgent를 해제·재등록해 새 바이너리로 다시 띄운다(다시 register만 하면 옛 프로세스가 남는다).
+    private func restartIfUpdated() async {
+        let current = binary.flatMap(ConnectorStamp.of)
+        guard stamp.needsRestart(enabled: agent.status == .enabled, current: current) else { return }
+        do {
+            try await agent.unregister() // async 판: 해제가 끝난 뒤 돌아온다(동기 판은 끝나기 전에 돌아와 register와 겹칠 수 있다)
+            try agent.register()
+            stamp.save(current)
+            message = nil
+        } catch {
+            message = "새 버전 커넥터로 다시 시작하지 못했습니다. 서버를 껐다 켜 보세요."
+        }
+        refresh()
     }
 
     var isOn: Bool { service == .enabled || service == .requiresApproval }
@@ -60,6 +78,7 @@ final class ServerModel {
         do {
             if on {
                 try agent.register()
+                stamp.save(binary.flatMap(ConnectorStamp.of))
             } else {
                 try agent.unregister()
                 state = nil

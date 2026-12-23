@@ -78,7 +78,7 @@ public struct Outbox: Sendable {
             try? fm.removeItem(at: tmp)
             throw error
         }
-        // shortcut: 쓰다가 프로세스가 죽으면 .tmp가 남는다. 수가 적고 비우기가 무시하므로 지우지 않는다. 쌓이는 게 보이면 오래된 .tmp 청소를 넣는다.
+        // 쓰다가 프로세스가 죽어 남은 .tmp는 비우기가 무시하고, 다음 init이 1분 넘은 것을 지운다(removeStaleTemps).
     }
 
     /// 큐를 이름순으로 보낸다. 2xx와 프레임 4xx(`.rejected`: 400·413·422)는 지우고,
