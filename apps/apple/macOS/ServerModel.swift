@@ -20,6 +20,8 @@ final class ServerModel {
     private(set) var message: String?
     /// 커넥터가 응답하지 않을 때 보이는 connector.log 끝부분(시작 실패 이유).
     private(set) var logTail = ""
+    /// 새 버전 커넥터로 다시 띄우는 중(해제를 기다리는 몇 초). 그동안 토글·폴링이 끼어들지 않게 막는다.
+    private(set) var restarting = false
 
     @ObservationIgnored let setup = ServerSetup()
     /// 앱 번들 Contents/Library/LaunchAgents/com.antee.connector.plist. 등록하면 launchd가 앱 창과 무관하게 띄운다.
@@ -37,15 +39,21 @@ final class ServerModel {
     private func restartIfUpdated() async {
         let current = binary.flatMap(ConnectorStamp.of)
         guard stamp.needsRestart(enabled: agent.status == .enabled, current: current) else { return }
+        restarting = true
+        defer { restarting = false; refresh() }
         do {
             try await agent.unregister() // async 판: 해제가 끝난 뒤 돌아온다(동기 판은 끝나기 전에 돌아와 register와 겹칠 수 있다)
+        } catch {
+            message = "새 버전 커넥터로 다시 시작하지 못했습니다. 서버를 껐다 켜 보세요."
+            return
+        }
+        do {
             try agent.register()
             stamp.save(current)
             message = nil
         } catch {
-            message = "새 버전 커넥터로 다시 시작하지 못했습니다. 서버를 껐다 켜 보세요."
+            message = "새 버전 커넥터를 켜지 못해 서버가 꺼졌습니다. 서버 켜기를 다시 눌러 주세요." // 해제는 됐으니 토글은 꺼짐으로 보인다
         }
-        refresh()
     }
 
     var isOn: Bool { service == .enabled || service == .requiresApproval }
@@ -53,7 +61,7 @@ final class ServerModel {
     /// 화면이 뜰 때와 "다시 확인"·설정·토글 뒤에만 부른다(.env를 읽으므로 2초 폴링에는 넣지 않는다).
     func refresh() {
         check = setup.check()
-        service = agent.status
+        if !restarting { service = agent.status } // 재시작 중에는 잠깐 해제된 상태를 보이지 않는다
     }
 
     /// 사용자가 동의 버튼을 누른 뒤에만 부른다. 실패 문구에 경로·키를 넣지 않는다.
@@ -74,6 +82,10 @@ final class ServerModel {
     /// 성공하면 true. 결과는 register/unregister가 던졌는지로만 본다: 직후 `agent.status`는 늦게 반영될 수 있어 성공을 실패로 볼 수 있다.
     @discardableResult
     func setOn(_ on: Bool) -> Bool {
+        guard !restarting else {
+            message = "새 버전 커넥터로 다시 시작하는 중입니다. 잠시 뒤 다시 시도하세요."
+            return false
+        }
         defer { refresh() }
         do {
             if on {
@@ -100,7 +112,7 @@ final class ServerModel {
     func poll() async {
         refresh()
         while !Task.isCancelled {
-            service = agent.status
+            if !restarting { service = agent.status }
             if service == .enabled {
                 do {
                     state = ServerState(try await LocalConnector.ask("state", socketPath: setup.socketPath))

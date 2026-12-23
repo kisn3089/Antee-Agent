@@ -15,7 +15,7 @@ struct ServerView: View {
                     // 처음 설정(동의 버튼·Hermes 준비 안내)을 토글 바로 위에 둔다: 설정이 끝나야 토글이 켜진다.
                     if model.check != .configured { setupSection }
                     Toggle("이 맥에서 서버 켜기", isOn: .init(get: { model.isOn }, set: { model.setOn($0) }))
-                        .disabled(model.check != .configured && !model.isOn)
+                        .disabled((model.check != .configured && !model.isOn) || model.restarting)
                     serviceStatus
                 } header: {
                     Text("서버")
