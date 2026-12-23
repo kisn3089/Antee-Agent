@@ -155,6 +155,21 @@ private func soulFrames(_ fake: FakeConnector) -> [Envelope] {
         #expect(other.soul.needsBegin("hermes"))
     }
 
+    /// 화면의 `.task(id:)`는 begin이 needsBegin을 바꾸면 취소된다. 그 취소가 요청까지 번지면 응답 없이 "불러오는 중"에 멈춘다.
+    @Test func beginIfNeededSurvivesCallerCancel() async throws {
+        let rig = try await Rig()
+        let slow = SlowTransport(inner: InMemoryTransport(connector: rig.fake))
+        rig.soul.transport = slow
+        rig.fake.replyFrames(.status(200, Data(antee(session("asking", current: "name")).utf8)))
+        rig.chat.apply(.frame(welcome(soul: "needed")))
+        let caller = Task { await rig.soul.beginIfNeeded("hermes") }
+        await eventually { !rig.soul.needsBegin("hermes") } // 보내는 중
+        caller.cancel() // 화면이 task id 변경으로 취소한 것과 같다
+        await caller.value
+        #expect(rig.soul.sessions["hermes"] != nil)
+        #expect(rig.soul.screen(of: "hermes") != .loading)
+    }
+
     /// 처리 메시지는 큐로 간다. 한 번에 하나: 앞 것이 커넥터에 닿기 전에는 다음 요청을 받지 않는다(커넥터가 마지막 봉투 id로 멱등).
     /// "이대로 쓰기"(soul.keep)·"일부 고치기"(soul.reask)의 baseRevision은 받은 revision, 이름은 바꿨을 때만 보낸다.
     @Test func actionsGoThroughOutboxOneAtATime() async throws {
@@ -562,4 +577,15 @@ private func soulFrames(_ fake: FakeConnector) -> [Envelope] {
         #expect(chat.soul.isSoulThread("st2") && !chat.canSend(to: "hermes", in: "st2"))
         #expect(chat.send("안녕", to: "hermes", in: "st2") == nil)
     }
+}
+
+/// 응답 전에 잠시 머무는 전송. 부른 Task가 취소되면 URLSessionTransport처럼 CancellationError를 던진다.
+private struct SlowTransport: ConnectorTransport {
+    let inner: InMemoryTransport
+    func pair(token: String) async throws { try await inner.pair(token: token) }
+    func send(_ frame: Envelope) async throws -> Envelope? {
+        try await Task.sleep(for: .milliseconds(200))
+        return try await inner.send(frame)
+    }
+    func openStream(lastEventID: String?) async throws -> AsyncThrowingStream<StreamItem, any Error> { try await inner.openStream(lastEventID: lastEventID) }
 }

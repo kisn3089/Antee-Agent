@@ -358,9 +358,12 @@ public final class SoulStore {
     }
 
     /// 온보딩 화면이 열렸는데 진행이 없으면 시작한다. 이 기기에서 고치기를 시작했으면 edit, 아니면 onboarding.
+    /// 요청은 저장소가 가진 Task에서 보낸다: begin이 needsBegin을 바꿔 화면의 `.task(id:)`가 취소돼도 요청은 끝까지 간다
+    /// (구조화된 Task로 부르면 취소가 URLSession 요청까지 번져 응답 없이 "불러오는 중"에 멈췄다).
     public func beginIfNeeded(_ agentId: String) async {
         guard needsBegin(agentId) else { return }
-        await begin(agentId, purpose: begun.contains(agentId) ? "edit" : "onboarding")
+        let purpose = begun.contains(agentId) ? "edit" : "onboarding"
+        await Task { await self.begin(agentId, purpose: purpose) }.value
     }
 
     /// 실패한 begin을 다시 하게 지운다.
