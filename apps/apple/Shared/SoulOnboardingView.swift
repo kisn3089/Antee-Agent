@@ -131,6 +131,7 @@ private struct SoulAskingView<Notices: View>: View {
     @ViewBuilder let notices: Notices
     @Environment(ChatStore.self) private var chat
     @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 입력 중인 답. 화면이 다시 만들어져도(재연결·큐 대기) 남게 SoulStore 메모리에 둔다.
     private var text: String { chat.soul.answerText(agentId) }
@@ -191,9 +192,11 @@ private struct SoulAskingView<Notices: View>: View {
                     .accessibilityLabel(step.prompt)
                 Button(action: send) {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 28)).frame(width: 44, height: 44)
+                        .foregroundStyle(canSend ? AnyShapeStyle(.blue) : AnyShapeStyle(.tertiary)) // 대화 입력창 보내기와 같은 색(ChatView.composer)
                 }
                 .buttonStyle(.borderless)
                 .disabled(!canSend)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canSend)
                 .accessibilityLabel("보내기")
             }
             HStack {

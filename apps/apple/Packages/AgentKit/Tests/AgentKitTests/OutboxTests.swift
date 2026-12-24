@@ -112,6 +112,16 @@ private func files(_ box: Outbox) throws -> [String] {
         #expect(try files(box).isEmpty)
     }
 
+    /// App Group은 entitlement가 있고 경로가 있을 때만. 아니면 Application Support/<번들 id>(경로만 계산, 실제 ~/Library에 만들지 않음).
+    @Test func containerUsesGroupOnlyWhenEntitled() throws {
+        let group = URL(filePath: "/nonexistent/group.com.antee", directoryHint: .isDirectory)
+        #expect(try Outbox.container(groupURL: group, entitled: true) == group)
+        let fallback = try Outbox.container(groupURL: group, entitled: false)
+        #expect(fallback.lastPathComponent == (Bundle.main.bundleIdentifier ?? "antee"))
+        #expect(fallback.deletingLastPathComponent().lastPathComponent == "Application Support")
+        #expect(try Outbox.container(groupURL: nil, entitled: true) == fallback)
+    }
+
     /// 쓰다가 죽어 남은 .tmp: 1분 넘은 것만 다음에 열 때 지운다(지금 쓰는 중인 것은 둔다).
     @Test func staleTempsAreRemovedOnOpen() throws {
         let container = try tempContainer()

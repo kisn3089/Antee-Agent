@@ -1,6 +1,9 @@
 // 손으로 쓴 파일. 앱 → 커넥터 오프라인 큐(DESIGN.md ADR-021, PROTOCOL.md §2 "앱→커넥터").
 import Foundation
 import os
+#if os(macOS)
+import Security
+#endif
 
 /// App Group 컨테이너의 `outbox/`에 봉투 하나당 파일 하나(`<시각>-<봉투 id>.json`)를 두는 큐.
 ///
@@ -45,16 +48,36 @@ public struct Outbox: Sendable {
     /// 앱들이 함께 쓸 App Group id. entitlement는 서명 설정 때 켠다(ADR-024).
     public static let appGroup = "group.com.antee"
 
-    /// 큐를 둘 컨테이너: App Group 컨테이너가 있으면 그것, 없으면 이 앱의 Application Support.
-    /// shortcut: 서명·App Group entitlement 전(ADR-024)에는 App Group 컨테이너가 nil이라 앱 전용 폴더에 쌓이고
-    /// 위젯·NSE·App Intents와 나눌 수 없다. 서명을 켜면 같은 코드로 App Group으로 옮겨 가며, 그때 앱 폴더에 남은 파일을 옮기는 처리를 넣는다.
+    /// 큐를 둘 컨테이너: App Group을 쓸 수 있으면 그것, 아니면 이 앱의 Application Support/<번들 id>.
+    /// 쓸 수 있는지는 디스크를 건드려 보지 않고 정한다(macOS의 다른 앱 데이터 접근 묻기·실행마다 위치가 바뀌는 일을 피한다):
+    /// iOS는 entitlement가 없으면 경로가 nil, macOS는 entitlement가 없어도 경로를 주므로 자기 entitlement에 appGroup이 있는지 본다.
+    /// shortcut: App Group entitlement가 없는 빌드(ADR-024 서명 전, 개인 팀 서명)는 앱 폴더에 쌓여 위젯·NSE·App Intents와 나눌 수 없다.
+    /// entitlement를 켠 빌드를 내기 전에 앱 폴더 outbox/에 남은 파일을 App Group으로 옮기는 처리를 먼저 넣는다(안 그러면 보내지 못한 봉투가 버려진다).
     public static func defaultContainer() throws -> URL {
-        let fm = FileManager.default
-        if let group = fm.containerURL(forSecurityApplicationGroupIdentifier: appGroup) { return group }
+        let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
+        #if os(macOS)
+        return try container(groupURL: group, entitled: hasAppGroupEntitlement())
+        #else
+        return try container(groupURL: group, entitled: true)
+        #endif
+    }
+
+    static func container(groupURL: URL?, entitled: Bool) throws -> URL {
+        if entitled, let groupURL { return groupURL }
         // 번들 id 폴더: 샌드박스 밖 macOS에서는 Application Support가 모든 앱의 공용 폴더라 outbox/가 섞이지 않게 한다.
-        return try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        return try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             .appending(path: Bundle.main.bundleIdentifier ?? "antee", directoryHint: .isDirectory)
     }
+
+    #if os(macOS)
+    /// 이 프로세스 서명의 `com.apple.security.application-groups`에 appGroup이 있는가.
+    private static func hasAppGroupEntitlement() -> Bool {
+        guard let task = SecTaskCreateFromSelf(nil),
+              let groups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil) as? [String]
+        else { return false }
+        return groups.contains(appGroup)
+    }
+    #endif
 
     /// 봉투를 큐에 넣는다. 돌아오면 디스크에 있다(프로세스가 죽어도 남는다).
     /// 봉투 id는 파일 이름이 되므로 영문·숫자·`-`·`_`·`.`만 받는다(`/`·`..`로 폴더 밖에 쓰지 못하게). UUID는 통과한다.

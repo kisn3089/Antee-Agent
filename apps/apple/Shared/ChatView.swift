@@ -194,11 +194,12 @@ struct ChatView<Notice: View>: View {
                 .frame(minHeight: 44)
             if running {
                 inputButton("stop.circle.fill", label: "실행 중단") { chat.cancel(agentId: agentId, in: conversation) }
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(.blue) // 보내기와 같은 파랑
             } else {
-                // 보낼 수 있을 때만 강조색으로 채운다. 기본 흐림이 없는 IconButtonStyle이라 회색↔강조색을 직접 칠해 부드럽게 바꾼다.
+                // 보낼 수 있을 때만 시스템 파랑으로 채운다. 기본 흐림이 없는 IconButtonStyle이라 회색↔파랑을 직접 칠해 부드럽게 바꾼다.
+                // .tint가 아닌 .blue: macOS 강조색이 그래파이트면 .tint가 회색이라 보낼 수 있는지 구분되지 않는다.
                 inputButton("arrow.up.circle.fill", label: "보내기", action: send)
-                    .foregroundStyle(canSend ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(canSend ? AnyShapeStyle(.blue) : AnyShapeStyle(.tertiary))
                     .disabled(!canSend)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: canSend)
             }
