@@ -112,18 +112,14 @@ private func files(_ box: Outbox) throws -> [String] {
         #expect(try files(box).isEmpty)
     }
 
-    /// macOS는 entitlement 없이도 App Group 경로를 주지만 쓰지 못한다: 그러면 앱 폴더로 간다. 쓸 수 있으면 그대로.
-    /// 앱 폴더 쪽은 경로만 확인한다(만들지 않음: 테스트가 실제 ~/Library에 쓰지 않게).
-    @Test func defaultContainerFallsBackWhenGroupIsUnwritable() throws {
-        let fm = FileManager.default
-        let writable = try tempContainer()
-        #expect(try Outbox.defaultContainer(group: writable) == writable)
-        let locked = try tempContainer()
-        try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: locked.path)
-        defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path) }
-        #expect(try Outbox.defaultContainer(group: locked) != locked)
-        #expect(!fm.fileExists(atPath: locked.appending(path: "outbox").path))
-        #expect(try Outbox.defaultContainer(group: nil) != locked)
+    /// App Group은 entitlement가 있고 경로가 있을 때만. 아니면 Application Support/<번들 id>(경로만 계산, 실제 ~/Library에 만들지 않음).
+    @Test func containerUsesGroupOnlyWhenEntitled() throws {
+        let group = URL(filePath: "/nonexistent/group.com.antee", directoryHint: .isDirectory)
+        #expect(try Outbox.container(groupURL: group, entitled: true) == group)
+        let fallback = try Outbox.container(groupURL: group, entitled: false)
+        #expect(fallback.lastPathComponent == (Bundle.main.bundleIdentifier ?? "antee"))
+        #expect(fallback.deletingLastPathComponent().lastPathComponent == "Application Support")
+        #expect(try Outbox.container(groupURL: nil, entitled: true) == fallback)
     }
 
     /// 쓰다가 죽어 남은 .tmp: 1분 넘은 것만 다음에 열 때 지운다(지금 쓰는 중인 것은 둔다).
