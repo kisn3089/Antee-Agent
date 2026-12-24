@@ -44,6 +44,23 @@ func (m *Manager) ensureMain(ctx context.Context) {
 	}
 }
 
+// mainThread는 에이전트의 기본 채팅 id다. 시작 때 만들지 못했으면 지금 만든다(계약 6: 이미 있으면 처음 것이 남는다).
+func (m *Manager) mainThread(ctx context.Context, agentID string) (string, error) {
+	id := rand.Text()
+	if _, err := m.store.CreateThread(ctx, store.Thread{ID: id, AgentID: agentID, AgentSessionID: id, Main: true,
+		Title: mainTitle, TitleSource: protocol.TitleAuto, CreatedAt: time.Now()}); err != nil {
+		return "", err
+	}
+	p, err := m.store.Threads(ctx, store.ThreadQuery{AgentID: agentID, Limit: 1}) // 기본 채팅이 맨 앞이다
+	if err != nil {
+		return "", err
+	}
+	if len(p.Threads) == 0 || !p.Threads[0].Main {
+		return "", errors.New("기본 채팅이 없음")
+	}
+	return p.Threads[0].ID, nil
+}
+
 // Queries는 server.Config.Queries에 넣을 읽기 요청 처리기들이다.
 func (m *Manager) Queries() map[string]server.Query {
 	return map[string]server.Query{

@@ -24,7 +24,8 @@ import (
 
 // SOUL 온보딩(DESIGN.md ADR-032, PROTOCOL.md §6C): 질문은 커넥터가 정하고(soul.Steps), Hermes는 분석·초안만(agent.OneShot),
 // 저장은 커넥터가 백업 후 원자적으로(agent.Persona). 진행(SoulSession·답·초안)은 store.SoulProgress에, 상태·표시 이름은
-// store.SoulState에, 질문과 답은 "에이전트 성격 정하기" 대화(평범한 Thread)에 남긴다. SOUL.md 전문은 대화 기록·진행·로그에 넣지 않는다.
+// store.SoulState에, 질문과 답은 에이전트의 기본 채팅에 남긴다(2026-12-24 사용자 결정: 따로 대화를 만들지 않는다. 그 전 설치가 만든
+// "에이전트 성격 정하기" 대화는 지우지 않고 읽기 전용으로 둔다). SOUL.md 전문은 대화 기록·진행·로그에 넣지 않는다.
 //
 // 진행 저장(2026-12-22 사용자 결정, ADR-032): 단계가 바뀔 때마다 publish가 먼저 store에 쓰고(revision +1, 조건부) 그다음 앱에 보낸다.
 // 쓰지 못하면 진행을 바꾸기 전 모양으로 되돌린다(atomic): 저장하지 못한 전이는 없던 일이다. 진행은 끝날 때(done·cancelled)만 지우고
@@ -53,8 +54,8 @@ type Soul struct {
 type soulRun struct {
 	s        protocol.SoulSession
 	locale   *soul.Locale
-	loc      string // soul.begin이 준 로캘(다시 불러올 때 같은 문구를 고른다)
-	threadID string
+	loc      string     // soul.begin이 준 로캘(다시 불러올 때 같은 문구를 고른다)
+	threadID string     // 질문·답을 남길 대화(새 진행은 기본 채팅). 저장한다: 기본 채팅이 아닌 옛 대화로 시작한 진행도 그 대화에서 이어 간다
 	device   string     // 시작한 기기(접근 로그)
 	file     agent.Soul // 진행을 시작할 때 읽은 SOUL.md. Content는 메모리에만(저장하지 않고 이어 갈 때 다시 읽는다)
 	answers  map[string]*string
@@ -77,6 +78,7 @@ type soulSaved struct {
 	V       int                  `json:"v"`
 	Session protocol.SoulSession `json:"session"`
 	Locale  string               `json:"locale,omitempty"`
+	Thread  string               `json:"thread,omitempty"` // 비면 SoulState.ThreadID(이 값을 저장하기 전 버전의 진행)
 	Device  string               `json:"device,omitempty"`
 	File    struct {
 		Exists    bool   `json:"exists"`
@@ -94,7 +96,7 @@ type soulSaved struct {
 
 // saved는 r을 저장할 모양으로 만든다. JSON으로 옮기므로 되돌리기(restore)에 써도 r과 메모리를 나누지 않는다.
 func (r *soulRun) saved() []byte {
-	v := soulSaved{V: savedV, Session: r.s, Locale: r.loc, Device: r.device, Answers: r.answers, Name: r.name,
+	v := soulSaved{V: savedV, Session: r.s, Locale: r.loc, Thread: r.threadID, Device: r.device, Answers: r.answers, Name: r.name,
 		Drafts: r.drafts, Revises: r.revises, Writing: r.writing, Applier: r.applier, Frame: r.frame}
 	v.File.Exists, v.File.IsDefault, v.File.SHA256 = r.file.Exists, r.file.IsDefault, r.file.SHA256
 	v.Session.Existing.Content = "" // 원문은 저장하지 않는다(늘 비어 있지만 한 번 더)
@@ -116,6 +118,9 @@ func (r *soulRun) restore(b []byte) bool {
 		content = r.file.Content
 	}
 	r.s, r.loc, r.device, r.answers, r.name = v.Session, v.Locale, v.Device, v.Answers, v.Name
+	if v.Thread != "" {
+		r.threadID = v.Thread
+	}
 	r.drafts, r.revises, r.writing, r.applier, r.frame = v.Drafts, v.Revises, v.Writing, v.Applier, v.Frame
 	r.file = agent.Soul{Content: content, Exists: v.File.Exists, IsDefault: v.File.IsDefault, SHA256: v.File.SHA256}
 	if r.answers == nil {
@@ -378,33 +383,19 @@ func (s *Soul) begin(ctx context.Context, device string, f protocol.Envelope) (a
 	if r != nil { // resume이 done으로 끝낸 진행이면 끝난 진행을 돌려준다(새로 만들지 않는다)
 		return protocol.SoulSessionUpdate{Type: protocol.MsgSoulSession, Session: wire(r)}, nil
 	}
-	st, err := s.state(sctx, b.AgentID)
-	if err != nil {
-		return nil, err
-	}
 	file, err := p.ReadSoul(ctx)
 	if err != nil {
 		s.m.log.Error("SOUL.md를 읽지 못함", "agent", b.AgentID, "err", err)
 		return nil, reject(http.StatusUnprocessableEntity, protocol.CodeSoulInvalid, "SOUL.md를 읽지 못했습니다(일반 파일이 아니거나, 권한이 없거나, 4MiB를 넘음)")
 	}
 	loc := s.steps.For(b.Locale)
-	if st.ThreadID == "" {
-		st.ThreadID = rand.Text()
-	}
-	r = &soulRun{locale: loc, loc: b.Locale, threadID: st.ThreadID, device: device, answers: map[string]*string{},
-		s: protocol.SoulSession{SessionID: newSessionID(), AgentID: b.AgentID, Purpose: b.Purpose, Texts: loc.Texts}}
-	if err := s.m.store.SaveSoulState(sctx, st); err != nil {
-		return nil, err
-	}
-	// 같은 id로 만들기는 멱등이다: 지난번에 상태만 저장되고 대화를 못 만들었어도 여기서 생긴다. 고친 제목·보관은 그대로 둔다.
-	created, err := s.m.store.CreateThread(sctx, store.Thread{ID: st.ThreadID, AgentID: b.AgentID, AgentSessionID: st.ThreadID,
-		Title: loc.ThreadTitle, TitleSource: protocol.TitleAuto, CreatedAt: time.Now()})
+	// 질문·답은 기본 채팅에 남긴다. 대화는 사용자가 따로 만들거나 이어 가자고 할 때만 나뉜다(ADR-032).
+	thread, err := s.m.mainThread(sctx, b.AgentID)
 	if err != nil {
 		return nil, err
 	}
-	if created {
-		s.m.announce(sctx, st.ThreadID)
-	}
+	r = &soulRun{locale: loc, loc: b.Locale, threadID: thread, device: device, answers: map[string]*string{},
+		s: protocol.SoulSession{SessionID: newSessionID(), AgentID: b.AgentID, Purpose: b.Purpose, Texts: loc.Texts}}
 	s.runs[b.AgentID] = r
 	if err := s.decide(sctx, r, file); err != nil {
 		delete(s.runs, b.AgentID)

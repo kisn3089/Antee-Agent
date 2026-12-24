@@ -77,8 +77,6 @@ public final class SoulStore {
     private(set) var answerTexts: [String: String] = [:]
     /// 미리보기에서 고친 글: sessionId → (고친 바탕 초안, 고친 글). 바탕과 다른 새 초안이 오면 새 초안을 보인다.
     private(set) var editedTexts: [String: (base: String, text: String)] = [:]
-    /// "에이전트 성격 정하기" 기록(`antee.soul`)을 받은 대화. 첫 진행 중에는 welcome에 soulThreadId가 아직 없어 함께 본다.
-    private var activityThreads: Set<String> = []
     /// 보낸 soul.* 봉투 id → 에이전트·진행과 다시 보낼 본문(비밀 확인용). 메모리에만 두고 진행이 끝나면 지운다.
     @ObservationIgnored private var requests: [String: Request] = [:]
     @ObservationIgnored private var pendingSecret: (agentId: String, resend: Resend)?
@@ -94,6 +92,8 @@ public final class SoulStore {
     /// 처리 메시지를 큐에 넣는 길(ChatStore가 Outbox에 넣고 비우기를 시작한다). 넣었으면 true.
     @ObservationIgnored var enqueue: ((Envelope) -> Bool)?
     @ObservationIgnored private let appVersion: String
+    /// 대화 언어 설정(`AgentLanguage`)을 읽는 곳.
+    @ObservationIgnored private let defaults: UserDefaults
 
     private struct Request {
         let agentId: String
@@ -107,8 +107,9 @@ public final class SoulStore {
         case apply(Antee.SoulApply)
     }
 
-    public init(appVersion: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0") {
+    public init(appVersion: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0", defaults: UserDefaults = .standard) {
         self.appVersion = appVersion
+        self.defaults = defaults
     }
 
     // MARK: - 화면이 읽는 값
@@ -145,10 +146,11 @@ public final class SoulStore {
         names[agentId] ?? agent(agentId)?.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? agentId
     }
 
-    /// "에이전트 성격 정하기" 대화인가(읽기 전용). welcome의 `soulThreadId` 또는 `antee.soul` 기록을 받은 대화(제목·순서로 추측하지 않음).
+    /// 옛 버전이 만든 "에이전트 성격 정하기" 대화인가(읽기 전용). welcome의 `soulThreadId`만 본다(제목·순서로 추측하지 않음).
+    /// 지금 커넥터는 온보딩 기록을 기본 채팅에 남기므로(`antee.soul` 기록이 있어도) 기본 채팅은 쓸 수 있다(ADR-032).
     public func isSoulThread(_ threadId: String?) -> Bool {
         guard let threadId else { return false }
-        return activityThreads.contains(threadId) || agents.contains { $0.soulThreadId == threadId }
+        return agents.contains { $0.soulThreadId == threadId }
     }
 
     /// 설정의 "성격 다시 정하기"를 쓸 수 있는가. 커넥터가 지원하지 않는다고 했거나(unsupported) 상태를 모르면 막는다.
@@ -157,9 +159,10 @@ public final class SoulStore {
         return soul != "unsupported"
     }
 
-    /// 지금 단계에 입력 중인 답(메모리에만).
+    /// 지금 단계에 입력 중인 답(메모리에만). 아직 고치지 않았으면 커넥터가 준 `defaultAnswer`(예: 이름 antee).
     public func answerText(_ agentId: String) -> String {
-        sessions[agentId].flatMap { s in s.current.flatMap { answerTexts["\(s.sessionId).\($0)"] } } ?? ""
+        guard let s = sessions[agentId], let step = s.current else { return "" }
+        return answerTexts["\(s.sessionId).\(step)"] ?? s.steps.first { $0.id == step }?.defaultAnswer ?? ""
     }
 
     public func setAnswerText(_ agentId: String, _ text: String) {
@@ -345,7 +348,7 @@ public final class SoulStore {
         beginFailure[agentId] = nil
         defer { beginning.remove(agentId) }
         do {
-            let frame = try Envelope(ch: Channel.antee, body: Antee.SoulBegin(agentId: agentId, purpose: purpose, locale: Locale.current.identifier(.bcp47)), agentId: agentId)
+            let frame = try Envelope(ch: Channel.antee, body: Antee.SoulBegin(agentId: agentId, purpose: purpose, locale: AgentLanguage.current(defaults).rawValue), agentId: agentId)
             let reply = try await transport.send(frame)
             guard case .soulSession(let u)? = try? reply?.decodeBody(Antee.Message.self) else { throw ConnectorError.invalidResponse }
             apply(u)
@@ -471,11 +474,6 @@ public final class SoulStore {
             return false
         }
         return true
-    }
-
-    /// 성격 정하기 기록(`antee.soul`)을 받은 대화를 기억한다(읽기 전용 표시).
-    func noteSoulThread(_ threadId: String) {
-        if !activityThreads.contains(threadId) { activityThreads.insert(threadId) }
     }
 
     /// welcome을 다시 받는다(hello, PROTOCOL.md §6). 진행이 끝난 뒤 상태·표시 이름·soulThreadId를 커넥터에서 읽는다. 실패하면 다음 연결의 welcome을 기다린다.

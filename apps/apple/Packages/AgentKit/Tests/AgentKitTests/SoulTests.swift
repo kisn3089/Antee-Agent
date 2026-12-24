@@ -140,7 +140,7 @@ private func soulFrames(_ fake: FakeConnector) -> [Envelope] {
         rig.chat.apply(.frame(welcome(soul: "needed")))
         await rig.soul.begin("hermes", purpose: "onboarding")
         #expect(rig.fake.frames.first?.body["purpose"] == .string("onboarding"))
-        #expect(rig.fake.frames.first?.body["locale"] != nil)
+        #expect(rig.fake.frames.first?.body["locale"] == .string(AgentLanguage.current().rawValue)) // 기기 로캘이 아니라 대화 언어 설정
         #expect(rig.outbox.pendingCount == 0 && rig.chat.pendingCount == 0)
         #expect(rig.soul.screen(of: "hermes") != .loading)
         #expect(!rig.soul.needsBegin("hermes"))
@@ -567,15 +567,35 @@ private func soulFrames(_ fake: FakeConnector) -> [Envelope] {
         #expect(n == "나중에 하기로 건너뛰었습니다.")
     }
 
-    /// 첫 진행 중에는 welcome에 soulThreadId가 아직 없다: antee.soul 기록을 받은 대화도 읽기 전용으로 본다.
-    @Test func soulActivityMarksThreadReadOnly() throws {
+    /// 온보딩 기록은 기본 채팅에 남는다(ADR-032): antee.soul 기록을 받아도 그 대화는 계속 쓸 수 있다.
+    @Test func soulActivityKeepsThreadWritable() throws {
         let chat = ChatStore(outbox: nil)
         chat.apply(.frame(welcome(soul: "needed")))
-        #expect(chat.canSend(to: "hermes", in: "st2") && !chat.soul.isSoulThread("st2"))
         let q = #"{"type":"ACTIVITY_SNAPSHOT","messageId":"s1.name.q","activityType":"antee.soul","content":{"kind":"question","sessionId":"s1","stepId":"name","prompt":"저를 뭐라고 부를까요?"}}"#
-        chat.apply(.frame(env(#"{"v":1,"id":"\#(UUID().uuidString)","ch":"agui","ts":"2026-12-22T09:00:00Z","agentId":"hermes","threadId":"st2","body":\#(q)}"#)))
-        #expect(chat.soul.isSoulThread("st2") && !chat.canSend(to: "hermes", in: "st2"))
-        #expect(chat.send("안녕", to: "hermes", in: "st2") == nil)
+        chat.apply(.frame(env(#"{"v":1,"id":"\#(UUID().uuidString)","ch":"agui","ts":"2026-12-22T09:00:00Z","agentId":"hermes","threadId":"main","body":\#(q)}"#)))
+        #expect(chat.items(in: "main").count == 1)
+        #expect(!chat.soul.isSoulThread("main") && chat.canSend(to: "hermes", in: "main"))
+    }
+
+    /// 입력칸은 커넥터가 준 defaultAnswer로 미리 채운다. 사용자가 지우면 빈 글 그대로 둔다.
+    @Test func answerTextStartsWithDefault() {
+        let chat = ChatStore(outbox: nil)
+        let steps = #"[{"id":"name","prompt":"저를 뭐라고 부를까요?","suggestions":["모모"],"defaultAnswer":"antee","maxChars":40,"keepable":false}]"#
+        let body = #"{"type":"soul.session","session":{"sessionId":"s1","agentId":"hermes","purpose":"onboarding","phase":"asking","revision":1,"existing":{"exists":false,"isDefault":true,"chars":0,"tooLarge":false},"covered":[],"steps":\#(steps),"texts":\#(texts),"current":"name"}}"#
+        chat.apply(sessionFrame(body))
+        #expect(chat.soul.answerText("hermes") == "antee")
+        chat.soul.setAnswerText("hermes", "")
+        #expect(chat.soul.answerText("hermes") == "")
+    }
+
+    /// 대화 언어는 기기 설정이고 기본은 한국어다(모르는 값도 한국어).
+    @Test func agentLanguageDefaultsToKorean() throws {
+        let d = try #require(UserDefaults(suiteName: "soul-lang-\(UUID().uuidString)"))
+        #expect(AgentLanguage.current(d) == .ko)
+        d.set("en", forKey: AgentLanguage.key)
+        #expect(AgentLanguage.current(d) == .en)
+        d.set("xx", forKey: AgentLanguage.key)
+        #expect(AgentLanguage.current(d) == .ko)
     }
 }
 

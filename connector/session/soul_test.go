@@ -162,7 +162,17 @@ func (r *soulRig) answer(id string, s protocol.SoulSession, text string) {
 	r.send(id, protocol.SoulAnswer{Type: protocol.MsgSoulAnswer, SessionID: s.SessionID, StepID: s.Current, Text: text, BaseRevision: s.Revision})
 }
 
-// history는 온보딩 대화의 저장된 메시지 원문들이다.
+// main은 기본 채팅 id다(온보딩 기록이 남는 곳).
+func (r *soulRig) main() string {
+	r.t.Helper()
+	id, err := r.m.mainThread(context.Background(), "mini")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return id
+}
+
+// history는 대화의 저장된 메시지 원문들이다.
 func (r *soulRig) history(threadID string) []string {
 	r.t.Helper()
 	var out []string
@@ -211,7 +221,7 @@ func TestSoulFirstPairing(t *testing.T) {
 		t.Fatalf("SOUL 계약 없는 에이전트: %+v", a)
 	}
 	s := r.begin("onboarding")
-	if s.Phase != protocol.SoulPhaseAsking || s.Current != "name" || len(s.Steps) != 4 || s.Existing.Exists || s.Steps[0].Keepable {
+	if s.Phase != protocol.SoulPhaseAsking || s.Current != "name" || len(s.Steps) != 4 || s.Existing.Exists || s.Steps[0].Keepable || s.Steps[0].DefaultAnswer != "antee" {
 		t.Fatalf("시작: %+v", s)
 	}
 	if again := r.begin("onboarding"); again.SessionID != s.SessionID {
@@ -249,10 +259,10 @@ func TestSoulFirstPairing(t *testing.T) {
 	}
 	// 둘째 기기: welcome이 done과 이름을 알려 다시 묻지 않는다.
 	a := r.agentInfo("mini")
-	if a.Soul != protocol.SoulDone || a.DisplayName != "토리" || a.SoulThreadID == "" {
+	if a.Soul != protocol.SoulDone || a.DisplayName != "토리" || a.SoulThreadID != "" {
 		t.Fatalf("저장 뒤: %+v", a)
 	}
-	raws := r.history(a.SoulThreadID)
+	raws := r.history(r.main()) // 따로 대화를 만들지 않고 기본 채팅에 남긴다
 	want := []string{"question:name", "question:persona", "question:user", "question:rules", "draft", "result:applied"}
 	if got := kinds(activities(t, raws)); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("기록 %v, 원함 %v", got, want)
@@ -272,10 +282,29 @@ func TestSoulFirstPairing(t *testing.T) {
 	if !strings.Contains(string(log), `"action":"write"`) || strings.Contains(string(log), "토리") {
 		t.Errorf("접근 로그: %s", log)
 	}
-	// 온보딩 대화로 온 run.start는 거절한다(Hermes 세션이 아니다).
-	r.send("rs", protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini", ThreadID: a.SoulThreadID, Input: "hi"})
-	if c := r.failed("rs"); c != protocol.CodeInvalidBody {
-		t.Errorf("온보딩 대화 run.start → %s", c)
+	if sides := r.sides(); len(sides) != 0 {
+		t.Errorf("기본 채팅 말고 대화가 생김: %+v", sides)
+	}
+	// 기본 채팅은 온보딩 뒤에도 쓸 수 있다(에이전트에 실행이 닿는다).
+	r.start("rs", r.main(), "hi")
+	select {
+	case got := <-r.d.inputs:
+		if !strings.HasSuffix(got, ": hi") {
+			t.Errorf("기본 채팅 실행 입력 %q", got)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("기본 채팅 run.start가 에이전트에 닿지 않음")
+	}
+	// 옛 버전이 만든 "에이전트 성격 정하기" 대화로 온 run.start는 거절한다(Hermes 세션이 아니다).
+	st, _ := r.m.store.SoulState(context.Background(), "mini")
+	st.ThreadID = "old-soul"
+	r.m.store.SaveSoulState(context.Background(), st)
+	if a := r.agentInfo("mini"); a.SoulThreadID != "old-soul" {
+		t.Errorf("옛 온보딩 대화 id를 welcome에 싣지 않음: %+v", a)
+	}
+	r.send("rs2", protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini", ThreadID: "old-soul", Input: "hi"})
+	if c := r.failed("rs2"); c != protocol.CodeInvalidBody {
+		t.Errorf("옛 온보딩 대화 run.start → %s", c)
 	}
 }
 
@@ -386,11 +415,7 @@ func TestSoulSecretAndConflict(t *testing.T) {
 	if c := r.failed("sec"); c != protocol.CodeSoulSecretLike {
 		t.Fatalf("비밀 같은 답 → %s", c)
 	}
-	st, err := r.m.store.SoulState(context.Background(), "mini")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, raw := range r.history(st.ThreadID) {
+	for _, raw := range r.history(r.main()) {
 		if strings.Contains(raw, "sk-proj") {
 			t.Fatal("확인 전 비밀 같은 답이 기록됨")
 		}
@@ -445,7 +470,7 @@ func TestSoulApplyFailures(t *testing.T) {
 			t.Errorf("다시 읽지 않았거나 같은 진행 id: %+v", s)
 		}
 		n := 0
-		for _, k := range kinds(activities(t, r.history(r.agentInfo("mini").SoulThreadID))) {
+		for _, k := range kinds(activities(t, r.history(r.main()))) {
 			if k == protocol.SoulKindConfirmExisting {
 				n++
 			}
@@ -602,7 +627,7 @@ func TestSoulResumeAsking(t *testing.T) {
 	if _, _, ok := r2.progress(); ok {
 		t.Error("done 뒤 진행이 남음(초안·답)")
 	}
-	kinds := kinds(activities(t, r2.history(r2.agentInfo("mini").SoulThreadID)))
+	kinds := kinds(activities(t, r2.history(r2.main())))
 	if strings.Join(kinds, ",") != "question:name,question:persona,question:user,question:rules,draft,result:applied" {
 		t.Errorf("기록 %v(질문이 겹치거나 빠짐)", kinds)
 	}
@@ -700,7 +725,7 @@ func TestSoulResumeApplying(t *testing.T) {
 		if _, _, ok := r.progress(); ok {
 			t.Error("진행이 남음")
 		}
-		if got := kinds(activities(t, r.history(a.SoulThreadID))); got[len(got)-1] != "result:applied" {
+		if got := kinds(activities(t, r.history(r.main()))); got[len(got)-1] != "result:applied" {
 			t.Errorf("기록 %v", got)
 		}
 		if st, _ := r.m.store.SoulState(context.Background(), "mini"); st.DoneBy != "mac-applier" {
@@ -863,7 +888,7 @@ func TestSoulRetransmitHarmless(t *testing.T) {
 	r2.answer("a2", got, "차분하게")
 	r2.session(asking("user"))
 	n := 0
-	for _, raw := range r2.history(r2.agentInfo("mini").SoulThreadID) {
+	for _, raw := range r2.history(r2.main()) {
 		if strings.Contains(raw, "토리") {
 			n++
 		}
@@ -985,7 +1010,7 @@ func TestSoulCancelDeletesProgress(t *testing.T) {
 	if _, _, ok := r.progress(); ok {
 		t.Error("취소 뒤 진행이 남음")
 	}
-	raws := r.history(r.agentInfo("mini").SoulThreadID)
+	raws := r.history(r.main())
 	if strings.Join(kinds(activities(t, raws)), ",") != "question:name,question:persona,result:skipped" {
 		t.Errorf("기록 %v", kinds(activities(t, raws)))
 	}
