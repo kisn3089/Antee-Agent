@@ -66,6 +66,7 @@ type Manager struct {
 	mu         sync.Mutex
 	lastHalt   time.Time          // 마지막으로 정지한 시각(재개 뒤에도 남는다). 이보다 먼저 보낸·받은 run.start는 실행하지 않는다
 	runs       map[string]string  // 진행 중인 runId → agentId
+	runThreads map[string]string  // 진행 중인 runId → threadId(온보딩 기록이 실행과 섞이지 않게 soul.begin이 본다)
 	cancelling map[string]bool    // 앱이 중단을 요청한 runId
 	answers    map[string]*answer // approvalId → 앱이 보낸(보내는 중인) 응답. 기록으로 옮기면 지운다
 	finished   map[string][]string
@@ -88,7 +89,7 @@ type haltState struct {
 // 커넥터가 꺼진 사이 누가 게이트웨이를 켰을 수 있다.
 func New(ctx context.Context, hub Hub, st store.Store, drivers map[string]agent.Driver, log *slog.Logger, haltPath string) *Manager {
 	m := &Manager{ctx: ctx, hub: hub, store: st, drivers: drivers, log: log, haltPath: haltPath, titleDelays: titleDelays,
-		runs: map[string]string{}, cancelling: map[string]bool{}, answers: map[string]*answer{}, finished: map[string][]string{}}
+		runs: map[string]string{}, runThreads: map[string]string{}, cancelling: map[string]bool{}, answers: map[string]*answer{}, finished: map[string][]string{}}
 	sctx, cancel := m.storeCtx()
 	defer cancel()
 	if err := st.ExpireApprovals(sctx); err != nil {
@@ -237,6 +238,7 @@ func (m *Manager) start(device string, f protocol.Envelope, received time.Time) 
 	}
 	m.mu.Lock()
 	m.runs[runID] = b.AgentID
+	m.runThreads[runID] = thread.ID
 	m.mu.Unlock()
 	rec := &recorder{m: m, agentID: b.AgentID, threadID: thread.ID, runID: runID, input: input, started: time.Now()}
 	rec.begin()
@@ -246,6 +248,13 @@ func (m *Manager) start(device string, f protocol.Envelope, received time.Time) 
 		m.retitle(d, thread.ID, thread.AgentSessionID)
 	})
 	return nil
+}
+
+// threadBusy는 threadID 대화에 진행 중인 실행이 있는가다.
+func (m *Manager) threadBusy(threadID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Contains(slices.Collect(maps.Values(m.runThreads)), threadID)
 }
 
 const msgHalted = "킬 스위치가 켜져 있습니다. 확인 후 재개하세요"
@@ -494,6 +503,7 @@ func (m *Manager) emit(envs ...protocol.Envelope) {
 func (m *Manager) end(agentID, runID string) {
 	m.mu.Lock()
 	delete(m.runs, runID)
+	delete(m.runThreads, runID)
 	delete(m.cancelling, runID)
 	done := append(m.finished[agentID], runID)
 	var drop []string

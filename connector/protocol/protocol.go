@@ -116,6 +116,7 @@ const (
 	CodeSoulWriteFailed   = "soul_write_failed"    // 쓰기 실패 → 원본 그대로
 	CodeSoulToolRefused   = "soul_tool_refused"    // 분석·초안 실행이 도구를 쓰려 해 멈춤(§6C)
 	CodeSoulRefreshFailed = "soul_refresh_failed"  // 저장은 됐지만 이어지는 대화에 반영 요청을 못 함(새 대화부터 반영)
+	CodeSoulBusy          = "soul_busy"            // 기본 채팅에 실행이 진행 중이라 새 진행을 시작하지 않음(기록이 섞이지 않게)
 )
 
 // NewEnvelope는 커넥터가 직접 만드는 봉투다(id는 무작위, ts는 지금). 앱은 이 봉투를 순번(seq)으로 이어 받으므로

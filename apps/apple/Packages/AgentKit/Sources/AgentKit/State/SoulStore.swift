@@ -160,6 +160,8 @@ public final class SoulStore {
     }
 
     /// 지금 단계에 입력 중인 답(메모리에만). 아직 고치지 않았으면 커넥터가 준 `defaultAnswer`(예: 이름 antee).
+    /// shortcut: 답을 큐에 넣은 채 앱이 다시 켜지면 입력 중이던 글이 메모리에서 사라져, 커넥터가 다음 단계로 넘어가기 전까지
+    /// 큐의 답 대신 기본값이 보인다(보낸 답은 그대로 처리된다). 거슬리면 restore에서 큐의 soul.answer 글로 answerTexts를 채운다.
     public func answerText(_ agentId: String) -> String {
         guard let s = sessions[agentId], let step = s.current else { return "" }
         return answerTexts["\(s.sessionId).\(step)"] ?? s.steps.first { $0.id == step }?.defaultAnswer ?? ""

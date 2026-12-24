@@ -36,9 +36,7 @@ const (
 // 승인·킬 스위치는 기본 채팅 없이도 써야 한다. 다음 시작 때 다시 만든다.
 func (m *Manager) ensureMain(ctx context.Context) {
 	for agentID := range m.drivers {
-		id := rand.Text() // 에이전트 이름에서 계산하면 다른 컴퓨터의 같은 이름과 겹친다
-		if _, err := m.store.CreateThread(ctx, store.Thread{ID: id, AgentID: agentID, AgentSessionID: id, Main: true,
-			Title: mainTitle, TitleSource: protocol.TitleAuto, CreatedAt: time.Now()}); err != nil {
+		if _, err := m.mainThread(ctx, agentID); err != nil {
 			m.log.Error("기본 채팅을 만들지 못함(목록에 없음)", "agent", agentID, "err", err)
 		}
 	}
@@ -46,7 +44,7 @@ func (m *Manager) ensureMain(ctx context.Context) {
 
 // mainThread는 에이전트의 기본 채팅 id다. 시작 때 만들지 못했으면 지금 만든다(계약 6: 이미 있으면 처음 것이 남는다).
 func (m *Manager) mainThread(ctx context.Context, agentID string) (string, error) {
-	id := rand.Text()
+	id := rand.Text() // 에이전트 이름에서 계산하면 다른 컴퓨터의 같은 이름과 겹친다
 	if _, err := m.store.CreateThread(ctx, store.Thread{ID: id, AgentID: agentID, AgentSessionID: id, Main: true,
 		Title: mainTitle, TitleSource: protocol.TitleAuto, CreatedAt: time.Now()}); err != nil {
 		return "", err

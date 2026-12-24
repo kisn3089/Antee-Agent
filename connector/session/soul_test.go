@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -285,6 +286,16 @@ func TestSoulFirstPairing(t *testing.T) {
 	if sides := r.sides(); len(sides) != 0 {
 		t.Errorf("기본 채팅 말고 대화가 생김: %+v", sides)
 	}
+	// 고치기는 이름 입력칸에 antee가 아니라 정한 이름을 채운다(분석이 실패해 4항목을 다 물어도).
+	r.d.analyze = func() (string, error) { return "", errors.New("분석 실패") }
+	e := r.begin("edit")
+	<-r.d.calls
+	e = r.session(asking("name"))
+	if e.Steps[0].DefaultAnswer != "토리" {
+		t.Errorf("고치기 이름 기본값 %q", e.Steps[0].DefaultAnswer)
+	}
+	r.send("ce", protocol.SoulCancel{Type: protocol.MsgSoulCancel, SessionID: e.SessionID})
+	r.session(phase(protocol.SoulPhaseCancelled))
 	// 기본 채팅은 온보딩 뒤에도 쓸 수 있다(에이전트에 실행이 닿는다).
 	r.start("rs", r.main(), "hi")
 	select {
@@ -294,6 +305,10 @@ func TestSoulFirstPairing(t *testing.T) {
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("기본 채팅 run.start가 에이전트에 닿지 않음")
+	}
+	// 기본 채팅에 실행이 도는 동안에는 새 진행을 시작하지 않는다(질문 기록이 실행 메시지 사이에 끼지 않게).
+	if code, body := r.post("busy", protocol.SoulBegin{Type: protocol.MsgSoulBegin, AgentID: "mini", Purpose: protocol.SoulPurposeEdit}); code != 409 || !strings.Contains(string(body), protocol.CodeSoulBusy) {
+		t.Errorf("실행 중 soul.begin → %d %s", code, body)
 	}
 	// 옛 버전이 만든 "에이전트 성격 정하기" 대화로 온 run.start는 거절한다(Hermes 세션이 아니다).
 	st, _ := r.m.store.SoulState(context.Background(), "mini")
@@ -305,6 +320,65 @@ func TestSoulFirstPairing(t *testing.T) {
 	r.send("rs2", protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini", ThreadID: "old-soul", Input: "hi"})
 	if c := r.failed("rs2"); c != protocol.CodeInvalidBody {
 		t.Errorf("옛 온보딩 대화 run.start → %s", c)
+	}
+}
+
+// 고치기에서 정한 이름이 없으면(분석에도 없음) 이름 입력칸을 비운다: antee는 처음 온보딩에만.
+func TestSoulEditWithoutNameHasNoDefault(t *testing.T) {
+	user := "차분한 비서."
+	r, _ := newSoulRig(t, t.TempDir(), &user)
+	r.d.analyze = func() (string, error) {
+		return `{"name":{"present":false},"persona":{"present":true},"user":{"present":false},"rules":{"present":false}}`, nil
+	}
+	r.begin("edit")
+	s := r.session(asking("name"))
+	if s.Steps[0].DefaultAnswer != "" {
+		t.Errorf("이름 없는 고치기 기본값 %q", s.Steps[0].DefaultAnswer)
+	}
+}
+
+// 이 버전 전에 시작한 진행(저장된 thread 없음)은 재시작 뒤 옛 "에이전트 성격 정하기" 대화에서 이어 간다.
+// 옛 대화는 계속 run.start를 거절하고, 기본 채팅은 그대로 쓴다.
+func TestSoulLegacyProgressKeepsOldThread(t *testing.T) {
+	dir := t.TempDir()
+	r, stop := newSoulRig(t, dir, nil)
+	s := r.begin("onboarding")
+	main := r.main()
+	stop()
+	rewriteProgress(t, dir, func(v *soulSaved, _ *store.SoulProgress) { v.Thread = "" })
+	db := openStore(t, dir)
+	ctx := context.Background()
+	if _, err := db.CreateThread(ctx, store.Thread{ID: "old-soul", AgentID: "mini", AgentSessionID: "old-soul", Title: "에이전트 성격 정하기",
+		TitleSource: protocol.TitleAuto, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveSoulState(ctx, store.SoulState{AgentID: "mini", Status: protocol.SoulNeeded, ThreadID: "old-soul"}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	r2, _ := newSoulRig(t, dir, nil)
+	got := r2.begin("onboarding")
+	if got.SessionID != s.SessionID || got.Current != "name" {
+		t.Fatalf("재시작 뒤 %+v", got)
+	}
+	r2.answer("a1", got, "토리")
+	r2.session(asking("persona"))
+	if raws := r2.history("old-soul"); !slices.Contains(kinds(activities(t, raws)), "question:persona") {
+		t.Errorf("옛 대화에 이어 가지 않음: %v", raws)
+	}
+	if kinds := kinds(activities(t, r2.history(main))); len(kinds) != 1 { // 이 버전에서 시작할 때 쓴 첫 질문뿐
+		t.Errorf("기본 채팅 기록 %v", kinds)
+	}
+	r2.send("rs", protocol.RunStart{Type: protocol.MsgRunStart, AgentID: "mini", ThreadID: "old-soul", Input: "hi"})
+	if c := r2.failed("rs"); c != protocol.CodeInvalidBody {
+		t.Errorf("옛 대화 run.start → %s", c)
+	}
+	r2.start("rs2", main, "hi")
+	select {
+	case <-r2.d.inputs:
+	case <-time.After(15 * time.Second):
+		t.Fatal("기본 채팅 run.start가 에이전트에 닿지 않음")
 	}
 }
 
@@ -345,8 +419,8 @@ func TestSoulAllPresent(t *testing.T) {
 		s := r.session(phase(protocol.SoulPhaseConfirmExisting))
 		r.send("re", protocol.SoulReask{Type: protocol.MsgSoulReask, SessionID: s.SessionID, BaseRevision: s.Revision})
 		s = r.session(asking("name"))
-		if len(s.Steps) != 4 || !s.Steps[0].Keepable {
-			t.Fatalf("일부 고치기: %+v", s.Steps)
+		if len(s.Steps) != 4 || !s.Steps[0].Keepable || s.Steps[0].DefaultAnswer != "토리" {
+			t.Fatalf("일부 고치기(이름 입력칸은 지금 이름): %+v", s.Steps)
 		}
 		var input string
 		r.d.draft = func(in string) (string, error) { input = in; return fakeDraft, nil }

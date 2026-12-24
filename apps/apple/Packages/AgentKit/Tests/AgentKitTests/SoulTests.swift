@@ -64,9 +64,9 @@ private func soulFrames(_ fake: FakeConnector) -> [Envelope] {
     let chat: ChatStore
     private var stream: Task<Void, Never>?
 
-    init(outbox existing: Outbox? = nil) async throws {
+    init(outbox existing: Outbox? = nil, soul: SoulStore = SoulStore()) async throws {
         outbox = try existing ?? Outbox(container: FileManager.default.temporaryDirectory.appending(path: "soul-test-\(UUID().uuidString)"))
-        chat = ChatStore(outbox: outbox, backoff: Backoff(base: .seconds(60)))
+        chat = ChatStore(outbox: outbox, backoff: Backoff(base: .seconds(60)), soul: soul)
         let chat = chat, fake = fake
         stream = Task { await chat.run(transport: InMemoryTransport(connector: fake)) }
         await eventually { chat.connection == .connected }
@@ -577,15 +577,34 @@ private func soulFrames(_ fake: FakeConnector) -> [Envelope] {
         #expect(!chat.soul.isSoulThread("main") && chat.canSend(to: "hermes", in: "main"))
     }
 
-    /// 입력칸은 커넥터가 준 defaultAnswer로 미리 채운다. 사용자가 지우면 빈 글 그대로 둔다.
+    /// 입력칸은 커넥터가 준 defaultAnswer로 미리 채운다. 사용자가 지우거나 고친 글은 같은 단계의 새 revision에도 남고,
+    /// 기본값은 다음 단계로 새지 않는다.
     @Test func answerTextStartsWithDefault() {
         let chat = ChatStore(outbox: nil)
-        let steps = #"[{"id":"name","prompt":"저를 뭐라고 부를까요?","suggestions":["모모"],"defaultAnswer":"antee","maxChars":40,"keepable":false}]"#
-        let body = #"{"type":"soul.session","session":{"sessionId":"s1","agentId":"hermes","purpose":"onboarding","phase":"asking","revision":1,"existing":{"exists":false,"isDefault":true,"chars":0,"tooLarge":false},"covered":[],"steps":\#(steps),"texts":\#(texts),"current":"name"}}"#
-        chat.apply(sessionFrame(body))
+        let steps = #"[{"id":"name","prompt":"저를 뭐라고 부를까요?","suggestions":["모모"],"defaultAnswer":"antee","maxChars":40,"keepable":false},{"id":"persona","prompt":"어떤 성격?","suggestions":[],"maxChars":2000,"keepable":false}]"#
+        func body(_ rev: Int, _ current: String) -> String {
+            #"{"type":"soul.session","session":{"sessionId":"s1","agentId":"hermes","purpose":"onboarding","phase":"asking","revision":\#(rev),"existing":{"exists":false,"isDefault":true,"chars":0,"tooLarge":false},"covered":[],"steps":\#(steps),"texts":\#(texts),"current":"\#(current)"}}"#
+        }
+        chat.apply(sessionFrame(body(1, "name")))
         #expect(chat.soul.answerText("hermes") == "antee")
         chat.soul.setAnswerText("hermes", "")
         #expect(chat.soul.answerText("hermes") == "")
+        chat.soul.setAnswerText("hermes", "토리")
+        chat.apply(sessionFrame(body(2, "name"))) // 같은 단계(거절·다른 기기 변경 등): 고친 글을 둔다
+        #expect(chat.soul.answerText("hermes") == "토리")
+        chat.apply(sessionFrame(body(3, "persona")))
+        #expect(chat.soul.answerText("hermes") == "")
+    }
+
+    /// soul.begin의 locale은 기기 로캘이 아니라 대화 언어 설정이다.
+    @Test func beginSendsLanguageSetting() async throws {
+        let d = try #require(UserDefaults(suiteName: "soul-lang-\(UUID().uuidString)"))
+        d.set("en", forKey: AgentLanguage.key)
+        let rig = try await Rig(soul: SoulStore(defaults: d))
+        rig.fake.replyFrames(.status(200, Data(antee(session("asking", current: "name")).utf8)))
+        rig.chat.apply(.frame(welcome(soul: "needed")))
+        await rig.soul.begin("hermes", purpose: "onboarding")
+        #expect(rig.fake.frames.first?.body["locale"] == .string("en"))
     }
 
     /// 대화 언어는 기기 설정이고 기본은 한국어다(모르는 값도 한국어).

@@ -18,7 +18,7 @@ struct SettingsView: View {
     /// 로그아웃 요청 중. 시트가 닫히면 실패 알림을 띄울 곳이 없어지므로 끝날 때까지 조작과 닫기를 막는다.
     @State private var loggingOut = false
     /// 에이전트와 나눌 대화 언어(이 기기 설정, 기본 한국어). soul.begin의 locale로 간다.
-    @AppStorage(AgentLanguage.key) private var language = AgentLanguage.default.rawValue
+    @AppStorage(AgentLanguage.key) private var language: AgentLanguage = .default
 
     var body: some View {
         NavigationStack {
@@ -36,7 +36,7 @@ struct SettingsView: View {
                 }
                 Section {
                     Picker("대화 언어", selection: $language) {
-                        ForEach(AgentLanguage.allCases) { Text($0.label).tag($0.rawValue) }
+                        ForEach(AgentLanguage.allCases) { Text($0.label).tag($0) }
                     }
                 } footer: {
                     Text("성격 정하기 질문과 에이전트의 대답 언어입니다. 이미 정한 성격에는 다시 정할 때 반영됩니다.")

@@ -394,6 +394,9 @@ func (s *Soul) begin(ctx context.Context, device string, f protocol.Envelope) (a
 	if err != nil {
 		return nil, err
 	}
+	if s.m.threadBusy(thread) { // 질문 기록이 답하는 중인 실행의 메시지 사이에 끼지 않게
+		return nil, reject(http.StatusConflict, protocol.CodeSoulBusy, "대화가 진행 중이에요. 답이 끝난 뒤 다시 시도해 주세요.")
+	}
 	r = &soulRun{locale: loc, loc: b.Locale, threadID: thread, device: device, answers: map[string]*string{},
 		s: protocol.SoulSession{SessionID: newSessionID(), AgentID: b.AgentID, Purpose: b.Purpose, Texts: loc.Texts}}
 	s.runs[b.AgentID] = r
@@ -450,11 +453,34 @@ func (s *Soul) analyzed(ctx context.Context, r *soulRun, out string, err error) 
 	}
 	for _, id := range soul.Items {
 		if !slices.Contains(covered, id) {
-			r.s.Steps = append(r.s.Steps, r.locale.Step(id))
+			r.s.Steps = append(r.s.Steps, s.step(ctx, r, id))
 		}
 	}
 	r.s.Phase = protocol.SoulPhaseAsking
 	return s.ask(ctx, r)
+}
+
+// step은 항목 id의 단계다. 이름 입력칸 기본값(리소스의 antee)은 처음 정하는 온보딩에서 이름이 아직 없을 때만 둔다:
+// 이름이 있으면(분석의 이름 후보 또는 전에 정한 표시 이름) 그 이름을 채워 고치기·일부 고치기가 정한 이름을 antee로 덮지 않게 하고,
+// 고치기(edit)인데 이름이 없으면 비운다.
+func (s *Soul) step(ctx context.Context, r *soulRun, id string) protocol.SoulStep {
+	st := r.locale.Step(id)
+	if id != protocol.SoulItemName {
+		return st
+	}
+	name := r.name
+	if name == "" {
+		if saved, err := s.state(ctx, r.s.AgentID); err == nil {
+			name = saved.DisplayName
+		}
+	}
+	switch {
+	case name != "":
+		st.DefaultAnswer = name
+	case r.s.Purpose != protocol.SoulPurposeOnboarding:
+		st.DefaultAnswer = ""
+	}
+	return st
 }
 
 // confirm은 "이대로 쓰기 / 일부 고치기"를 묻는다(4항목이 모두 있거나 너무 길어 확인하지 못함).
@@ -473,7 +499,7 @@ func (s *Soul) confirm(ctx context.Context, r *soulRun) error {
 func (s *Soul) askAll(ctx context.Context, r *soulRun, keepable bool) error {
 	r.answers, r.s.Covered, r.s.Steps = map[string]*string{}, []string{}, nil
 	for _, id := range soul.Items {
-		st := r.locale.Step(id)
+		st := s.step(ctx, r, id)
 		st.Keepable = keepable
 		r.s.Steps = append(r.s.Steps, st)
 	}
