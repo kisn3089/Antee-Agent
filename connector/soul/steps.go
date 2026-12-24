@@ -38,7 +38,7 @@ const (
 
 // Locale은 한 언어의 문구 묶음이다.
 type Locale struct {
-	ThreadTitle string              `json:"threadTitle"`
+	ThreadTitle string              `json:"threadTitle,omitempty"` // 쓰지 않음: 온보딩은 기본 채팅에 남는다(ADR-032). 옛 soul-steps.json이 시작을 막지 않게 받기만 한다
 	Steps       []protocol.SoulStep `json:"steps"`
 	Texts       protocol.SoulTexts  `json:"texts"`
 	Status      struct {
@@ -129,16 +129,15 @@ func (l *Locale) validate() error {
 			return fmt.Errorf("%s: answer·kept·keepable은 커넥터가 채운다", st.ID)
 		case slices.Contains(st.Suggestions, ""):
 			return fmt.Errorf("%s: 빈 보기", st.ID)
+		case st.DefaultAnswer != "" && (CheckText(st.DefaultAnswer, st.MaxChars) != nil || st.ID == protocol.SoulItemName && !ValidName(st.DefaultAnswer)):
+			return fmt.Errorf("%s: defaultAnswer가 답으로 쓸 수 없는 글", st.ID)
 		}
 	}
 	t := l.Texts
-	for _, v := range []string{l.ThreadTitle, t.ConfirmExisting, t.Keep, t.Reask, t.Later, t.Consent, t.SecretWarning, t.TooLarge, l.Status.Analyzing, l.Status.Drafting, l.Draft.Language} {
+	for _, v := range []string{t.ConfirmExisting, t.Keep, t.Reask, t.Later, t.Consent, t.SecretWarning, t.TooLarge, l.Status.Analyzing, l.Status.Drafting, l.Draft.Language} {
 		if strings.TrimSpace(v) == "" {
-			return errors.New("빈 문구가 있음(threadTitle·texts·status·draft.language)")
+			return errors.New("빈 문구가 있음(texts·status·draft.language)")
 		}
-	}
-	if len([]rune(l.ThreadTitle)) > 100 {
-		return errors.New("threadTitle은 100자 이하")
 	}
 	if len(l.Draft.Headings) != len(Items) || slices.Contains(l.Draft.Headings, "") {
 		return fmt.Errorf("draft.headings는 빈 것 없이 %d개", len(Items))

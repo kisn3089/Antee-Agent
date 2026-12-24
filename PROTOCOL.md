@@ -584,7 +584,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 결정 근거·요구사항·보안은 DESIGN.md ADR-032. 스키마는 `proto/schema/antee.schema.json`(`soul.*`·`SoulSession`)과 `proto/schema/soul-activity.schema.json`(기록 `content`)이 원천이고, Go·Swift 생성 코드가 함께 있다. 커넥터 구현은 `connector/session/soul.go`(진행·기록), `connector/soul/`(단계 리소스·프롬프트·검증·접근 로그), `connector/agent/persona.go`·`soulfile.go`(계약·파일 쓰기), `connector/adapters/hermes/soul.go`(Hermes 구현). 앱(2026-12-22)은 AgentKit `State/SoulStore.swift`(진행 반영·전송, 처리 메시지는 `ChatStore`의 Outbox로)와 `Shared/SoulOnboardingView.swift`(화면).
 
 **구현하며 초안에서 바뀐 것 (2026-12-22):**
-- `soul.begin`은 조회(Query)다: 응답 본문(200)에 `soul.session`이 오고 수신함에 남기지 않는다(다시 보내면 같은 진행). `locale`(선택, BCP 47, 예 `ko-KR`)을 받아 단계 문구 언어를 고른다(없거나 모르면 `ko`).
+- `soul.begin`은 조회(Query)다: 응답 본문(200)에 `soul.session`이 오고 수신함에 남기지 않는다(다시 보내면 같은 진행). `locale`(선택, BCP 47, 예 `ko-KR`)을 받아 단계 문구·초안 언어를 고른다(없거나 모르면 `ko`). 앱은 기기 로캘이 아니라 앱 설정 "대화 언어"(기본 `ko`)를 보낸다(2026-12-24).
 - `SoulSession`에 `texts`(확인 화면 문구·버튼 이름·동의 문구·비밀 경고·너무 김 안내)를 더했다. 앱은 문구를 하드코딩하지 않는다. 각 단계에 `keepable`(그대로 두기 가능, "일부 고치기"에서만 true)과 `kept`를 더했다.
 - `phase: failed`: 첫 초안을 못 만들었을 때. `soul.revise`로 다시 시도한다(앞 초안이 있으면 `review`에 `error`).
 - 오류 코드 `soul_refresh_failed`를 더했다: 저장은 됐고 `refresh-prompts`만 실패(새 대화부터 반영). 이 경우에도 `phase: done`.
@@ -615,7 +615,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 { "id": "hermes", "kind": "hermes",
   "displayName": "모모",          // 없으면 앱은 id를 보인다
   "soul": "needed",               // needed | done | skipped | unsupported
-  "soulThreadId": "Zr8…" }        // "에이전트 성격 정하기" 대화. 첫 soul.begin 전에는 없음
+  "soulThreadId": "Zr8…" }        // 옛 버전이 만든 "에이전트 성격 정하기" 대화(읽기 전용). 2026-12-24부터 새로 만들지 않아 새 설치에는 없음
 ```
 
 재연결 스냅샷(§2)에는 진행 중인 `soul.session`이 있으면 함께 넣는다(실시간과 같이 봉투 `agentId`를 채운다).
@@ -645,7 +645,7 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
   "covered": ["persona"],     // 기존 SOUL.md에 이미 있어 묻지 않는 항목 (name | persona | user | rules)
   "steps": [                  // 커넥터 리소스의 문구(앱 로캘). 앱은 순서대로 말풍선으로 그린다
     { "id": "name", "prompt": "저를 뭐라고 부를까요?", "hint": "앱과 아바타에 보이는 이름이에요",
-      "suggestions": [], "maxChars": 40, "answer": "모모" },
+      "suggestions": [], "defaultAnswer": "antee", "maxChars": 40, "answer": "모모" },  // defaultAnswer: 입력칸에 미리 채울 글(2026-12-24)
     { "id": "user", "prompt": "당신에 대해 알려 주세요. 어떻게 부르면 될까요? 무슨 일을 하세요?",
       "hint": "비밀번호·API 키·카드 번호는 넣지 마세요", "suggestions": [], "maxChars": 2000 }
   ],
@@ -659,11 +659,13 @@ AG-UI 범위 밖의 메시지. `body.type`으로 구분한다.
 - `confirmExisting`: 4항목이 모두 있을 때. 앱은 커넥터 문구와 버튼 둘("이대로 쓰기" = `soul.keep` / "일부 고치기" = `soul.reask`)을 그리고 기존 전문 보기를 둔다. 문구는 커넥터 리소스에 있다.
 - 기존 SOUL.md 전문은 `review`·`confirmExisting`에서만 보낸다(`existing.content`). 페어링된 기기에만 가는 스트림이다.
 - **진행 표시:** 분석·초안 중 상태 레코드 `{id: "soul", state: "working", msg}`, 끝나면 `clear`, 실패면 `error`(§4).
-- **오류 코드**(`error`, requestId = 원 프레임 봉투 id): `unknown_agent`, `soul_unsupported`(어댑터에 SOUL 계약 없음), `unknown_soul_session`(없거나 끝남), `soul_conflict`(revision 불일치 → 최신 `soul.session`을 다시 보냄), `soul_secret_like`(답에 비밀 모양, 저장 안 함), `soul_changed`(진행 시작 뒤 파일이 바뀜 → 다시 분석), `soul_invalid`(UTF-8·제어 문자·빈 글), `soul_too_large`(20,000자 초과), `soul_invalid`는 SOUL.md를 읽지 못할 때도(일반 파일 아님·권한·4MiB 초과), `soul_limit`(다시 쓰기 횟수 초과), `soul_draft_failed`(분석 실패는 오류가 아니라 4항목 묻기로 떨어진다), `soul_backup_failed`·`soul_write_failed`(쓰지 않음), `soul_refresh_failed`(저장됨, 새 대화부터 반영), `soul_tool_refused`(`SoulSession.error`에만, 분석·초안 실행이 도구를 쓰려 해 멈춤), `halted`(킬 스위치 중에는 `soul.cancel` 외 모두 거절).
+- **오류 코드**(`error`, requestId = 원 프레임 봉투 id): `unknown_agent`, `soul_unsupported`(어댑터에 SOUL 계약 없음), `unknown_soul_session`(없거나 끝남), `soul_conflict`(revision 불일치 → 최신 `soul.session`을 다시 보냄), `soul_secret_like`(답에 비밀 모양, 저장 안 함), `soul_changed`(진행 시작 뒤 파일이 바뀜 → 다시 분석), `soul_invalid`(UTF-8·제어 문자·빈 글), `soul_too_large`(20,000자 초과), `soul_invalid`는 SOUL.md를 읽지 못할 때도(일반 파일 아님·권한·4MiB 초과), `soul_limit`(다시 쓰기 횟수 초과), `soul_draft_failed`(분석 실패는 오류가 아니라 4항목 묻기로 떨어진다), `soul_backup_failed`·`soul_write_failed`(쓰지 않음), `soul_refresh_failed`(저장됨, 새 대화부터 반영), `soul_tool_refused`(`SoulSession.error`에만, 분석·초안 실행이 도구를 쓰려 해 멈춤), `soul_busy`(409, 기본 채팅에 실행이 진행 중이라 새 진행을 시작하지 않음), `halted`(킬 스위치 중에는 `soul.cancel` 외 모두 거절).
 - **유실 금지:** `soul.answer`·`soul.revise`·`soul.apply`·`soul.keep`·`soul.reask`·`soul.cancel`은 다른 앱→커넥터 메시지처럼 **앱 오프라인 큐(Outbox)에 넣어 재전송한다**(예외 없음, 2026-12-22 사용자 결정). 진행이 커넥터 DB에 남아 커넥터 재시작 뒤에도 같은 진행으로 처리된다. 봉투 `id`로 멱등 처리한다(위 "멱등"). 같은 `soul.apply`가 다시 와도 한 번만 쓴다. `soul.begin`은 조회라 큐에 넣지 않고 연결될 때 다시 부른다.
-- **온보딩 대화 (2026-12-21 사용자 결정: 기록을 남긴다).** Thread 스키마와 커넥터 `store` 계약은 바꾸지 않는다. 상세 근거: DESIGN.md ADR-032 "온보딩 대화".
-  - 에이전트마다 대화 하나(`main: false`, 제목 "에이전트 성격 정하기", 보관 가능). 첫 `soul.begin` 때 만들고 `thread.upserted`로 알린다. 이후 고치기도 같은 대화에 이어 붙인다. 어느 대화인지는 `welcome.agents[].soulThreadId`로만 알린다.
-  - 읽기 전용: Hermes 세션이 아니다. 이 `threadId`로 온 `run.start`는 `error(invalid_body)`.
+- **온보딩 대화 (2026-12-21 사용자 결정: 기록을 남긴다. 2026-12-24: 기본 채팅에).** Thread 스키마와 커넥터 `store` 계약은 바꾸지 않는다. 상세 근거: DESIGN.md ADR-032 "온보딩 대화".
+  - 기록은 에이전트의 기본 채팅(`main: true`)에 남는다. `soul.begin`은 사이드 채팅을 만들지 않는다(기본 채팅이 아직 없으면, 예를 들어 시작 때 만들지 못했으면 그때 만든다).
+  - 기본 채팅에 진행 중인 실행이 있으면 새 진행을 만드는 `soul.begin`은 409 `error(soul_busy)`("대화가 진행 중이에요. 답이 끝난 뒤 다시 시도해 주세요.")로 거절한다: 질문 기록이 답하는 중인 실행의 메시지 사이에 끼지 않게. 이미 있는 진행을 돌려주는 `soul.begin`은 막지 않는다.
+  - 이름 단계의 `defaultAnswer`(리소스 값 `antee`)는 처음 정하는 온보딩(`purpose: onboarding`)에서 이름이 아직 없을 때만 보낸다. 이름이 있으면(분석의 이름 후보·전에 정한 표시 이름) 그 이름을, 고치기(`edit`)인데 이름이 없으면 보내지 않는다(정한 이름을 antee로 덮지 않게). 대화는 사용자가 사이드 채팅을 만들거나 그쪽에서 이어 가자고 할 때만 나뉜다. 기본 채팅은 온보딩 뒤에도 쓸 수 있다(`run.start` 그대로).
+  - 옛 버전이 만든 "에이전트 성격 정하기" 대화는 그대로 두고(지우지 않음) `welcome.agents[].soulThreadId`로 계속 알린다. 그 대화만 읽기 전용: Hermes 세션이 아니다. 그 `threadId`로 온 `run.start`는 `error(invalid_body)`. 그 전에 시작해 끝나지 않은 진행은 그 대화에서 이어 간다(진행에 대화 id를 저장한다).
   - 기록 메시지(§6B와 같은 저장·에코):
 
 | 무엇 | AG-UI `Message` | id | 실시간 |

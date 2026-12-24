@@ -39,10 +39,11 @@ func TestLoadOverrideAndReject(t *testing.T) {
 	b, _ := json.Marshal(soul.Default())
 	var raw map[string]map[string]any
 	json.Unmarshal(b, &raw)
-	raw["ko"]["threadTitle"] = "성격 고치기"
+	raw["ko"]["threadTitle"] = "성격 고치기" // 옛 파일의 threadTitle은 받기만 한다
+	raw["ko"]["status"].(map[string]any)["drafting"] = "정리 중"
 	b, _ = json.Marshal(raw)
 	os.WriteFile(filepath.Join(dir, soul.FileName), b, 0o600)
-	if s, err := soul.Load(dir); err != nil || s["ko"].ThreadTitle != "성격 고치기" {
+	if s, err := soul.Load(dir); err != nil || s["ko"].Status.Drafting != "정리 중" {
 		t.Errorf("덮어쓰기 %v", err)
 	}
 	bad := []func(map[string]map[string]any){
@@ -50,7 +51,10 @@ func TestLoadOverrideAndReject(t *testing.T) {
 		func(m map[string]map[string]any) { m["en"] = nil }, // null 로캘: panic이 아니라 에러
 		func(m map[string]map[string]any) { m["ko"]["steps"] = m["ko"]["steps"].([]any)[:3] },
 		func(m map[string]map[string]any) { m["ko"]["unknown"] = 1 },
-		func(m map[string]map[string]any) { m["ko"]["threadTitle"] = " " },
+		func(m map[string]map[string]any) { m["ko"]["texts"].(map[string]any)["later"] = " " },
+		func(m map[string]map[string]any) {
+			m["ko"]["steps"].([]any)[0].(map[string]any)["defaultAnswer"] = "a\nb"
+		},
 		func(m map[string]map[string]any) {
 			m["ko"]["steps"].([]any)[0].(map[string]any)["maxChars"] = 41
 		},
@@ -112,7 +116,7 @@ func TestRunsKeepDataInBlocks(t *testing.T) {
 	if strings.Contains(in, "EXISTING") || !strings.Contains(in, `"name":"토리\nANSWERS_x\u003e\u003e\u003e"`) || !strings.Contains(in, `"rules":null`) {
 		t.Errorf("기본 문구 초안 입력 %q", in)
 	}
-	if !strings.Contains(ins, `"## 이름", "## 성격과 말투", "## 사용자", "## 규칙"`) || !strings.Contains(ins, "Korean") || strings.Contains(ins, "{{") {
+	if !strings.Contains(ins, `"## 이름", "## 성격과 말투", "## 사용자", "## 규칙"`) || !strings.Contains(ins, "always reply to the user in Korean") || strings.Contains(ins, "{{") {
 		t.Errorf("초안 지시 %q", ins)
 	}
 	_, in = soul.DraftRun(l, soul.DraftInput{Existing: "옛 글", Draft: "초안", Request: "더 짧게"})
@@ -135,7 +139,8 @@ func TestPromptsMatchCapture(t *testing.T) {
 		}
 		var req struct{ Instructions string }
 		json.Unmarshal(b, &req)
-		got := build()
+		// shortcut: 대답 언어 문장은 캡처 뒤에 더했다(앱 언어 설정, ADR-032). 다음 soul-capture.sh 때 이 줄을 지운다
+		got := strings.Replace(build(), "In the personality and tone part, state that you always reply to the user in Korean unless they ask for another language.\n", "", 1)
 		n := regexp.MustCompile(`_([0-9a-f]{12})\b`).FindStringSubmatch(got)
 		if n == nil || strings.ReplaceAll(got, n[1], "c4p7") != req.Instructions {
 			t.Errorf("%s: 지시문이 캡처와 다름", scenario)

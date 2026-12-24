@@ -588,16 +588,18 @@ extension Antee {
         public var prompt: String
         public var hint: String?
         public var suggestions: [String]
+        public var defaultAnswer: String?
         public var maxChars: Int
         public var keepable: Bool
         public var answer: String?
         public var kept: Bool?
 
-        public init(id: String, prompt: String, hint: String? = nil, suggestions: [String], maxChars: Int, keepable: Bool, answer: String? = nil, kept: Bool? = nil) {
+        public init(id: String, prompt: String, hint: String? = nil, suggestions: [String], defaultAnswer: String? = nil, maxChars: Int, keepable: Bool, answer: String? = nil, kept: Bool? = nil) {
             self.id = id
             self.prompt = prompt
             self.hint = hint
             self.suggestions = suggestions
+            self.defaultAnswer = defaultAnswer
             self.maxChars = maxChars
             self.keepable = keepable
             self.answer = answer

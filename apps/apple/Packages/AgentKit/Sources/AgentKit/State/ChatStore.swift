@@ -384,9 +384,8 @@ public final class ChatStore {
             guard let s = Self.decode(ToolSummary.self, e.content) else { return }
             updateTool(s.toolCallId, in: thread) { $0.summary = s.summary }
         case .activitySnapshot(let e) where e.activityType == "antee.soul":
-            // 성격 정하기 기록(읽기 전용, §6C). 같은 id의 스냅숏은 교체다.
+            // 성격 정하기 기록(§6C). 같은 id의 스냅숏은 교체다. 기록이 있어도 대화를 읽기 전용으로 만들지 않는다(기본 채팅에 남는다).
             guard let a = Self.decode(SoulActivity.self, e.content) else { return }
-            soul.noteSoulThread(thread)
             upsert(ChatItem(id: e.messageId, runId: nil, kind: Self.soulKind(a)), in: thread, agent: agent)
         case .activitySnapshot(let e) where e.activityType == "antee.approval":
             // 승인·되묻기 기록(읽기 전용, §6B). 같은 id의 스냅숏은 교체다. 버튼은 그리지 않는다: 승인은 고정 네이티브 화면에서만.
@@ -536,7 +535,6 @@ public final class ChatStore {
                 fetched[i].kind = .tool(tool)
             case .activity(let a) where a.activityType == "antee.soul":
                 guard let content = Self.decode(SoulActivity.self, a.content) else { continue }
-                soul.noteSoulThread(thread)
                 add(ChatItem(id: a.id, runId: nil, kind: Self.soulKind(content)))
             case .activity(let a) where a.activityType == "antee.approval":
                 guard let content = Self.decode(ApprovalActivity.self, a.content) else { continue }

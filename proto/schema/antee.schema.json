@@ -63,7 +63,7 @@
         "kind": { "type": "string", "minLength": 1, "description": "어댑터 종류 (예: hermes)" },
         "displayName": {"type": "string", "minLength": 1, "maxLength": 40, "description": "에이전트 표시 이름(SOUL 온보딩, PROTOCOL.md §6C). 없으면 앱은 id를 보인다. 앱은 SOUL.md를 해석하지 않고 이 값만 쓴다"},
         "soul": {"enum": ["needed", "done", "skipped", "unsupported"], "description": "SOUL 온보딩 상태. needed면 앱은 대화 화면 전에 온보딩을 연다. unsupported는 SOUL 계약이 없는 어댑터. 커넥터가 상태를 읽지 못하면 없음"},
-        "soulThreadId": {"type": "string", "minLength": 1, "description": "\"에이전트 성격 정하기\" 대화. 첫 soul.begin 전에는 없음. 앱은 이 값으로만 온보딩 대화를 알아본다"}
+        "soulThreadId": {"type": "string", "minLength": 1, "description": "옛 버전이 만든 \"에이전트 성격 정하기\" 대화(읽기 전용). 지금은 온보딩 기록이 기본 채팅에 남아 새로 생기지 않는다(ADR-032)"}
       },
       "required": ["id", "kind"],
       "additionalProperties": false
@@ -367,6 +367,7 @@
         "prompt": {"type": "string", "minLength": 1},
         "hint": {"type": "string"},
         "suggestions": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "defaultAnswer": {"type": "string", "minLength": 1, "description": "입력칸에 미리 채울 답(예: 이름 antee). 앱은 사용자가 고치기 전까지 이 글을 보인다"},
         "maxChars": {"type": "integer", "minimum": 1, "maximum": 2000},
         "keepable": {"type": "boolean", "description": "\"그대로 두기\"를 보일지(기존 SOUL.md를 초안에 넘길 때만)"},
         "answer": {"type": "string", "description": "받은 답. 그대로 두기면 없고 kept가 true"},

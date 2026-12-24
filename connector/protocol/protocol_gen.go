@@ -469,14 +469,15 @@ type SoulExisting struct {
 
 // SoulStep는 proto/schema/antee.schema.json#/$defs/SoulStep에서 생성했다.
 type SoulStep struct {
-	ID          string   `json:"id"`
-	Prompt      string   `json:"prompt"`
-	Hint        string   `json:"hint,omitempty"`
-	Suggestions []string `json:"suggestions"`
-	MaxChars    int      `json:"maxChars"`
-	Keepable    bool     `json:"keepable"`
-	Answer      string   `json:"answer,omitempty"`
-	Kept        *bool    `json:"kept,omitempty"`
+	ID            string   `json:"id"`
+	Prompt        string   `json:"prompt"`
+	Hint          string   `json:"hint,omitempty"`
+	Suggestions   []string `json:"suggestions"`
+	DefaultAnswer string   `json:"defaultAnswer,omitempty"`
+	MaxChars      int      `json:"maxChars"`
+	Keepable      bool     `json:"keepable"`
+	Answer        string   `json:"answer,omitempty"`
+	Kept          *bool    `json:"kept,omitempty"`
 }
 
 // SoulDraft는 proto/schema/antee.schema.json#/$defs/SoulDraft에서 생성했다.

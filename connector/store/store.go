@@ -128,7 +128,7 @@ type SoulState struct {
 	AgentID     string
 	Status      string // protocol.SoulNeeded·SoulDone·SoulSkipped
 	DisplayName string
-	ThreadID    string // "에이전트 성격 정하기" 대화. 첫 soul.begin 전에는 빔
+	ThreadID    string // 옛 버전이 만든 "에이전트 성격 정하기" 대화. 지금은 채우지 않는다(온보딩 기록은 기본 채팅에, ADR-032)
 	SHA256      string // 마지막으로 저장(또는 이대로 쓰기)한 SOUL.md의 SHA-256
 	DoneAt      time.Time
 	DoneBy      string // 끝낸 기기
